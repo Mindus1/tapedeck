@@ -146,7 +146,7 @@ export function checks({ settings: s, services, ai, notify, extensions, thisDevi
     );
     if (system.root_in_image) add("system", t("User"), "warn", t("Runs as root: set PUID and PGID so its files belong to you"));
     const exported = system.backup_exported_at;
-    if (!exported) add("system", t("Backup"), "warn", t("No backup exported yet"));
+    if (!exported) add("system", t("Backup"), "warn", t("No backup of your settings and channels yet"));
     else add("system", t("Backup"), Date.now() / 1000 - exported > 30 * 86400 ? "warn" : "ok", t("Last exported {when}", { when: relativeDate(exported, t, lang, true) }));
   }
   return out;

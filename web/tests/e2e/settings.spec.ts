@@ -113,6 +113,28 @@ test("imported settings take the place of edits that weren't saved, and a refuse
   }
 });
 
+test("an import says what became of the file's channels, and changes none that is here", async ({ page }) => {
+  const file = await (await page.request.post("/api/settings/export", { data: { password: null } })).json();
+  // rules alone: nothing is polled for them
+  const channel = (key: string, min_minutes = 5) => ({ key, name: key, rules: { min_minutes } });
+  await page.goto("/settings?section=system");
+  await page.getByRole("button", { name: "Import…" }).click();
+  await expect(page.getByText("Channels that are here already stay as they are.")).toBeVisible();
+  for (const [channels, answer] of [
+    [[channel("backedup")], "Settings imported · 1 channel added"],
+    [[channel("backedup", 60), channel("secondone"), channel("thirdone"), channel("not a channel")],
+      "Settings imported · 2 channels added · 1 was here already · 1 left out (see the log)"],
+    [[], "Settings imported"],
+  ] as const) {
+    const buffer = Buffer.from(JSON.stringify({ ...file, settings: { ...file.settings, channels } }));
+    await page.getByLabel("Settings file").setInputFiles({ name: "settings.json", mimeType: "application/json", buffer });
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    await expect(page.getByText(answer, { exact: true })).toBeVisible();
+  }
+  const rules = await (await page.request.get("/api/channels/backedup/rules")).json();
+  expect(rules.min_minutes).toBe(5);
+});
+
 test("unsaved settings wait while another page is open, and the navigation marks them", async ({ page }) => {
   await page.goto("/settings?section=recording");
   await page.getByLabel("Interval").fill("7");

@@ -89,7 +89,8 @@ fn router() -> Router<St> {
         .fallback(async || StatusCode::NOT_FOUND)
         .route("/settings", get(get_settings).put(put_settings))
         .route("/settings/export", post(export_settings))
-        .route("/settings/import", post(import_settings))
+        // a list of a few thousand channels is larger than the 2 MB a body may have elsewhere
+        .route("/settings/import", post(import_settings).layer(axum::extract::DefaultBodyLimit::max(auth::MAX_BODY)))
         .route("/folders", get(list_folders))
         .route("/live", get(live))
         .route("/channels", get(list_schedules).post(add_channel))
