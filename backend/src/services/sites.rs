@@ -8,6 +8,7 @@ use crate::{
     twitch::{StreamInfo, User},
 };
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -94,9 +95,11 @@ pub fn free_key(slug: &str, taken: impl Fn(&str) -> bool) -> String {
 }
 
 /// What records a site, and what says whether it is live.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Tool {
+    #[serde(rename = "streamlink")]
     Streamlink,
+    #[serde(rename = "yt-dlp")]
     YtDlp,
 }
 

@@ -1,10 +1,11 @@
+use crate::{channels::Rules, plan::Plan, sites::Tool, storage::Policy};
 use aws_lc_rs::{
     aead, pbkdf2,
     rand::{SecureRandom, SystemRandom},
 };
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde::{Deserialize, Serialize};
-use std::num::NonZeroU32;
+use std::{collections::BTreeMap, num::NonZeroU32};
 
 const FORMAT: &str = "tapedeck-settings";
 // OWASP's recommendation for PBKDF2-HMAC-SHA256; many tests log in, and it takes a third of a second in a debug build
@@ -20,7 +21,56 @@ pub struct Settings {
     /// The transcription, AI and storage settings (`ai::SETTING_KEYS`, `storage::SETTING_KEYS`), the API
     /// key included; files from before they existed have none.
     #[serde(default)]
-    pub ai: std::collections::BTreeMap<String, String>,
+    pub ai: BTreeMap<String, String>,
+    /// Each a `Channel`, read one by one so that a damaged one costs only itself. Files from before they were in it have none.
+    #[serde(default)]
+    pub channels: Vec<serde_json::Value>,
+}
+
+/// What it takes to record a channel on another install.
+#[derive(Serialize, Deserialize)]
+pub struct Channel {
+    pub key: String,
+    pub name: String,
+    /// By their kind. A pause isn't in it, nor is "this stream": both are over with the stream they are about.
+    #[serde(default)]
+    pub schedules: BTreeMap<String, Schedule>,
+    #[serde(default)]
+    pub rules: Rules,
+    #[serde(default)]
+    pub cleanup: Policy,
+    /// The address of the picture its platform gave.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    /// The page its extension named.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site: Option<Site>,
+}
+
+impl Channel {
+    pub fn is_empty(&self) -> bool {
+        self.schedules.is_empty() && self.rules == Rules::default() && self.cleanup == Policy::default()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Schedule {
+    pub quality: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Plan>,
+    /// The stream that was on when "next stream" was asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skip: Option<String>,
+}
+
+/// Another site as `sites` keeps it, its address whole: the tools need the token that may be in it.
+#[derive(Serialize, Deserialize)]
+pub struct Site {
+    pub url: String,
+    pub tool: Tool,
+    pub judge: Tool,
 }
 
 /// The exported file: `settings` in plain text, or `encrypted` with AES-256-GCM under a
@@ -107,6 +157,7 @@ mod tests {
             poll_interval_secs: 60,
             download_path: "/recordings".into(),
             ai: [("ai_engine".to_string(), "cloud".to_string())].into(),
+            channels: vec![serde_json::json!({ "key": "vexa", "name": "Vexa" })],
         }
     }
 
