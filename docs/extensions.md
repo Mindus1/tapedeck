@@ -39,12 +39,14 @@ ffmpeg -nostdin -loglevel error -re -f lavfi -i testsrc2=s=1280x720:r=30 -f lavf
 python3 -m http.server 9000
 ```
 
-**2. Install the extension.** Copy the folder into Tapedeck's config folder and restart Tapedeck:
+**2. Install the extension.** Copy the folder into Tapedeck's config folder:
 
 ```bash
 mkdir -p config/extensions
 cp -r docs/examples/demo config/extensions/
 ```
+
+Then press **Reload** under *Settings › Extensions*. Tapedeck reads the folder again, without a restart (0.2.0 needs one).
 
 **3. Set it up.** *Settings › Services* now has **Demo**. Enter `http://127.0.0.1:9000` as the server and save.
 
@@ -74,7 +76,9 @@ echo '{"user": "Mia", "text": "Good morning!"}' >> anna.chat
 4. Change `resolve()`, so a pasted link finds the channel.
 5. If ffmpeg can open your service's streams, `capture()` can stay as it is.
 6. Change `chat()` so it reads your service's chat, or remove it and the `"chat": true` in `installed.json`.
-7. Restart Tapedeck. *Settings › Backup and system* shows the log, with every line your program writes to stderr.
+7. Press **Reload** under *Settings › Extensions*, now and after every change. *Settings › Backup and system* shows the log, with every line your program writes to stderr.
+
+**Reload** starts every program anew. What is being recorded meanwhile goes on with the old one. If a changed `installed.json` can't be used, what ran before stays in service, and the page says what is wrong.
 
 ## The folder
 
@@ -375,7 +379,7 @@ What you append to `anna.chat` meanwhile comes out as messages here:
 
 | If … | look at |
 |---|---|
-| the service doesn't appear | *Settings › Extensions* after a restart: what is wrong with the manifest stands beside its name, and in the log |
+| the service doesn't appear | *Settings › Extensions* after **Reload**: what is wrong with the manifest stands beside its name, and in the log |
 | "The extension's program can't start: Permission denied" | `chmod +x program`; and whether the config folder is mounted with `noexec` |
 | "it sent a line that isn't an answer" | something else writes to stdout: a stray `print`, or a library that logs there. Only answers belong there. |
 | "no answer for 120 s" | a request that was never answered to the end: an error in a thread, for instance, so that the `done` never came |

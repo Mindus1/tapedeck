@@ -291,7 +291,7 @@ mod tests {
     #[ignore = "runs python"]
     async fn saves_the_chat_of_a_recorded_channel_and_of_a_twin() {
         let s = crate::test_state();
-        let code = "json.dump(job, open('part', 'w'))\nos.rename('part', job['channel'])\n\
+        let code = "with open(job['channel'] + ' part', 'w') as part: json.dump(job, part)\nos.rename(part.name, job['channel'])\n\
                     say(user='Bo', text='before it began', sent_at=job['since'] - 1)\nprint('nonsense')\n\
                     say(user='Mia', text='Hi', sent_at=job['since'] + 1)\n\
                     for line in lines: pass\nopen(job['channel'] + ' ended', 'w').close()\n";
