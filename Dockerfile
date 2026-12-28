@@ -33,7 +33,7 @@ FROM python:3.15-alpine3.25@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfd
 ARG TARGETARCH
 ARG PORTABLE=""
 RUN apk add --no-cache build-base cmake git
-RUN git clone --depth 1 --branch v1.9.5 https://github.com/ggml-org/whisper.cpp /whisper
+RUN git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp /whisper
 WORKDIR /whisper
 RUN if [ -n "$PORTABLE" ]; then set -- -DGGML_NATIVE=OFF; fi \
  && if [ -n "$PORTABLE" ] && [ "$TARGETARCH" = amd64 ]; then \
