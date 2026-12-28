@@ -1147,7 +1147,7 @@ mod tests {
         assert_eq!(Platform::of("web:example.tv-somebody"), Platform::Other);
         assert_eq!((Platform::Other.prefix(), Platform::Other.name()), ("web:", "Other"));
         // what their chat lines are marked with, also for a service that was removed
-        assert_eq!(["vexa", "yt:UCx", "kick:xqc", "zx:anna"].map(chat::src_of), [None, Some("yt"), Some("kick"), Some("zx")]);
+        assert_eq!(["vexa", "yt:UCx", "kick:xqc", "zx:anna"].map(crate::chat::src_of), [None, Some("yt"), Some("kick"), Some("zx")]);
         assert!(Platform::BUILT_IN.contains(&Platform::Other));
         assert_eq!(Platform::of("webby"), Platform::Twitch); // a login, not the prefix
     }
