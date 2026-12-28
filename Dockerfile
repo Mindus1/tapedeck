@@ -1,7 +1,7 @@
 FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS web
 # Node ships without corepack since 25; it installs the pnpm version package.json names, by its checksum there
-ADD --checksum=sha256:9128cfe26aee0c99f4fc68c15c6b8b12309a68be0de2c012cdfea2a463cb722f \
-    https://registry.npmjs.org/corepack/-/corepack-0.36.0.tgz /tmp/corepack.tgz
+ADD --checksum=sha256:6d6d915f2ff791d251248003ba839842735be525adec278f7058755c51f5ef60 \
+    https://registry.npmjs.org/corepack/-/corepack-0.37.0.tgz /tmp/corepack.tgz
 RUN mkdir /opt/corepack && tar -xzf /tmp/corepack.tgz -C /opt/corepack --strip-components 1 \
  && node /opt/corepack/dist/corepack.js enable --install-directory /usr/local/bin
 WORKDIR /web
