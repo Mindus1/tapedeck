@@ -25,6 +25,7 @@ export function PlanDialog({
   const weekdayOptions = WEEKDAYS.map((d, i): [number, string] => [i + 1, t(d)]);
   const nthOptions = [1, 2, 3, 4, -1].map((n): [number, string] => [n, nthLabel(n, t)]);
 
+  // oxlint-disable-next-line react/purity -- the day it is
   const now = new Date();
   const today = isoDate(now);
   const [dates, setDates] = useState(() => target.plan?.dates.filter((d) => d >= today) ?? []);

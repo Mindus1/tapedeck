@@ -38,6 +38,7 @@ export default function CalendarPage() {
   const { t, lang } = useT();
 
   const cells = monthCells(month);
+  // oxlint-disable-next-line react/purity -- the day it is
   const today = isoDate(new Date());
   const load = useCallback(async (current: () => boolean) => {
     const cells = monthCells(month);
