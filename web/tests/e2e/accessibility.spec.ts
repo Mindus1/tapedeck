@@ -118,6 +118,23 @@ test.describe("the focus", () => {
     await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link").first()).toBeFocused();
   });
 
+  test("is kept from the first key on, also where the mouse had put it", async ({ page }) => {
+    await page.goto("/channel?name=focusmouse");
+    await page.getByText("After recording").click();
+    await page.getByLabel("Throw away recordings shorter than").fill("7");
+    const save = page.getByRole("button", { name: "Save rules" });
+    // a click that was taken back: the button has the focus, and nothing shows it
+    await save.hover();
+    await page.mouse.down();
+    await page.mouse.move(0, 0);
+    await page.mouse.up();
+    await expect(save).toBeFocused();
+    const form = await save.elementHandle();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => form!.evaluate((el) => el.isConnected)).toBe(false);
+    await expect(save).toBeFocused();
+  });
+
   test("moves for the keyboard only", async ({ page }) => {
     await page.goto("/library?starred=true");
     await page.getByRole("button", { name: "Reset filters" }).first().click();
@@ -158,6 +175,7 @@ test.describe("the focus", () => {
   });
 
   test("is never behind the bars at the page's edges", async ({ page }) => {
+    test.slow(); // some 200 steps, each looked at
     for (const n of [1, 2, 3, 4]) seedRecording({ title: `Edge ${n}` });
     const walk = async (steps: number) => {
       const hidden: string[] = [];

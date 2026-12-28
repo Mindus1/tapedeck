@@ -92,6 +92,17 @@ Recordings made since stay on the disk without being in the Library, and those t
 </details>
 
 <details>
+<summary><b>"… where the earlier recordings are missing. Is its drive connected?"</b></summary>
+
+A stream is being recorded into a folder in which none of the earlier recordings is there. Usually its drive isn't mounted, and the folder is only the place where it belongs. New recordings go onto the disk below then: better there than lost, but out of sight once the drive is back.
+
+1. Mount the drive. In a Docker or Proxmox container, Tapedeck sees it only after the container was restarted.
+2. What was recorded meanwhile is hidden under the mount point. Once nothing is being recorded, stop Tapedeck, unmount the drive and move those files out of the folder. Mount the drive again, copy them to the same place on it with `rsync -a` or `cp -a` (`mv` doesn't put a folder over one that is there already), and start Tapedeck. They play again.
+
+If you deleted the files yourself, remove those recordings from the Library too.
+</details>
+
+<details>
 <summary><b>I forgot the admin password</b></summary>
 
 Take it out of the database on the server, while Tapedeck runs. With Docker, in the folder with `compose.yaml`:

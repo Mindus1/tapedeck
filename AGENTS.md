@@ -96,7 +96,7 @@ Go through all steps without stopping to ask: merge each pull request only once 
 - One schedule per `(login, kind)`; kinds `current` | `next` | `always` | `planned`. `planned` is `always` restricted to the days its `plan` matches (local time); the UI asks `POST /api/plan/days`, so the rules live only in Rust.
 - `Rules` (`channels::allows`) and plan days can hold back `always`/`planned` starts; `current`/`next` ignore them. A recording whose capture ended goes on while its stream does, whatever they say.
 - With `Rules.pause`, a skip word in a running `always`/`planned` recording's title stops its capture after the run-out (`run_out`, `Recording.pausing`); `history.paused_for` keeps the word until the next part has video, and the gap before that part is `paused` (never backfilled).
-- One status call per platform per tick. The pure `pick` chooses a row's stream, the pure `decide` returns Start / Done / Nothing.
+- One status call per platform per tick. Without a recording limit Kick is polled beside the others (`Part`, `kick_loop`), as it is asked for one channel after the other. The pure `pick` chooses a row's stream, the pure `decide` returns Start / Done / Nothing.
 - `recorder::check(login)` is a tick of one channel, run beside the regular poll when a channel is added or EventSub says it went live (while the recording limit holds something back, it leaves the decision to the poll, which it wakes, so a held stream isn't passed over). `AppState::deciding` lets one tick decide at a time; never hold it across `.await`.
 - `last_stream_id` is the claimed stream; a non-NULL `skip_stream_id` on `always`/`planned` means **paused**, resumed by `pause_step` after `PAUSE_OFFLINE_SECS` offline.
 - `Schedule::wants` decides which schedules own a running recording (Stop and Remove use it).
@@ -105,7 +105,7 @@ Go through all steps without stopping to ask: merge each pull request only once 
 
 **Recording lifecycle:**
 - One running capture per channel, in the in-memory `recordings` map keyed by history id.
-- A recording (one `history` row per stream) is a folder of parts (`recording_parts`): `streamlink --stdout` piped into ffmpeg's segmenter (6 s `.ts` + `index.m3u8`); streamlink's `-o` is deliberately avoided.
+- A recording (one `history` row per stream) is a folder of parts (`recording_parts`): `streamlink --stdout` piped into ffmpeg's segmenter (6 s `.ts` + `index.m3u8`; a YouTube part's last segment number is in `last_seq` beside them, not in the database, where each would be a commit); streamlink's `-o` is deliberately avoided.
 - A capture that ends leaves the row `recording`; the poller starts the next part if the stream goes on (the time between is a `gaps` row) and finalizes once `finalize_ready`. `claim_finalize` makes sure only one task finalizes. A capture stopped for a title pause (`paused_for`) or the recording limit (`limited_at`) isn't finalized by `finish_part`: the poller goes on with it.
 - A platform may still call a stream live just after it ended: a part that gets no video is dropped (`finalize::close_part`), its gap runs on to the next part (`open_recording`), and a restart is announced only once its part has video.
 - `finalize()` backfills gaps, joins all segments in wall-clock order into `<folder>.mp4` (a part's segments as one entry, with the timestamps the capture wrote: `capture::concat_list`) with tags and chapters; on failure the folder stays.

@@ -269,6 +269,7 @@ const SERVER_TEXTS = [
   "{name}: \"{title}\" is for channel members only; add a member's cookies in Settings › YouTube to record it",
   "{name}: not recording, the disk is almost full",
   "{name}: recording, but less than 20 GB are free",
+  "{name}: recording to {folder}, where the earlier recordings are missing. Is its drive connected?",
   "{name}: cleanup moved 1 recording to the trash",
   "{name}: cleanup moved {n} recordings to the trash",
   "1 recording moved to the archive folder",

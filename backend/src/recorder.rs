@@ -18,7 +18,7 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     process::{Child, Command},
-    sync::oneshot,
+    sync::{oneshot, watch},
 };
 
 pub(crate) type BoxErr = Box<dyn std::error::Error + Send + Sync>;
@@ -178,16 +178,55 @@ pub fn download_rate(s: &St) -> Option<u64> {
     download_rate_mb(s).map(|mb| ((mb * 1e6).round() as u64).max(1))
 }
 
+/// Which channels' platforms a poll asks. The others are unknown to it.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Part {
+    All,
+    AllButKick,
+    /// Beside a poll of the others, and when that one began: `sites::polled` goes by the answers of both.
+    Kick(Instant),
+}
+
+impl Part {
+    fn asks(self, login: &str) -> bool {
+        match self {
+            Part::All => true,
+            Part::AllButKick => Platform::of(login) != Platform::Kick,
+            Part::Kick(_) => Platform::of(login) == Platform::Kick,
+        }
+    }
+}
+
 pub async fn poll_loop(s: St) {
+    let (due, kick) = watch::channel(Instant::now());
+    tokio::spawn(kick_loop(s.clone(), kick));
     loop {
         let started = tokio::time::Instant::now();
-        if let Err(e) = tick(&s, None).await {
+        // who gets one of a limited number of slots takes every platform's answers
+        let part = if max_recordings(&s).is_some() {
+            Part::All
+        } else {
+            due.send_replace(started.into_std());
+            Part::AllButKick
+        };
+        if let Err(e) = tick_part(&s, None, part).await {
             warn!("poll: {e}");
         }
         tokio::select! {
             _ = tokio::time::sleep_until(started + Duration::from_secs(poll_interval(&s))) => {}
             // a wake while the tick ran is kept, so the next tick follows at once
             _ = s.wake.notified() => {}
+        }
+    }
+}
+
+/// Polls Kick's channels each time a poll of the others begins, beside it: Kick is asked for one channel after the other,
+/// which takes a while for many. Polls that begin during a round make one more right after it, not one each.
+async fn kick_loop(s: St, mut due: watch::Receiver<Instant>) {
+    while due.changed().await.is_ok() {
+        let began = *due.borrow_and_update();
+        if let Err(e) = tick_part(&s, None, Part::Kick(began)).await {
+            warn!("poll: Kick: {e}");
         }
     }
 }
@@ -268,15 +307,19 @@ fn captures(s: &St, only: Option<&str>) -> Vec<(String, i64, String)> {
 
 /// One poll of all channels, or of `only` one.
 pub(crate) async fn tick(s: &St, only: Option<&str>) -> Result<(), BoxErr> {
+    tick_part(s, only, Part::All).await
+}
+
+pub(crate) async fn tick_part(s: &St, only: Option<&str>, part: Part) -> Result<(), BoxErr> {
     let schedules = db::schedules(&s.db.lock().unwrap(), only)?;
     let unfinished = unfinished(s, only)?;
-    if schedules.is_empty() && unfinished.is_empty() {
-        if only.is_none() {
+    if !schedules.iter().map(|sch| &sch.login).chain(unfinished.iter().map(|u| &u.1)).any(|login| part.asks(login)) {
+        if only.is_none() && !matches!(part, Part::Kick(_)) {
             note_errors(s, Default::default());
         }
         return Ok(());
     }
-    let mut polled = poll_platforms(s, only, &schedules, &unfinished).await;
+    let mut polled = poll_platforms(s, only, part, &schedules, &unfinished).await;
     // while this waited for the platforms, the other poll may have started a capture and someone changed a schedule
     let _turn = s.deciding.lock().unwrap();
     let k = Known::read(s, only)?;
@@ -295,9 +338,9 @@ struct Polled {
     live: HashMap<String, Vec<twitch::StreamInfo>>,
     /// The scheduled YouTube videos.
     upcoming: HashSet<String>,
-    /// The channels whose platform didn't answer, or whose schedules changed meanwhile (`tick`): unknown this tick, not offline,
-    /// and nothing about them is decided. Those whose service isn't installed are here too, though their recordings are saved
-    /// (`to_join`).
+    /// The channels whose platform didn't answer or wasn't asked (`Part`), or whose schedules changed meanwhile (`tick`):
+    /// unknown this tick, not offline, and nothing about them is decided. Those whose service isn't installed are here too, though
+    /// their recordings are saved (`to_join`).
     unknown: HashSet<String>,
 }
 
@@ -315,15 +358,16 @@ fn note_errors(s: &St, errors: crate::PollErrors) {
     }
 }
 
-async fn poll_platforms(s: &St, only: Option<&str>, schedules: &[db::Schedule], unfinished: &[Unfinished]) -> Polled {
+async fn poll_platforms(s: &St, only: Option<&str>, part: Part, schedules: &[db::Schedule], unfinished: &[Unfinished]) -> Polled {
     let mut logins: Vec<String> = schedules.iter().map(|sch| sch.login.clone()).chain(unfinished.iter().map(|u| u.1.clone())).collect();
     logins.sort();
     logins.dedup();
+    let not_asked: Vec<String> = logins.extract_if(.., |login| !part.asks(login)).collect();
     let of = |platform| logins.iter().filter(|l| Platform::of(l) == platform).cloned().collect::<Vec<String>>();
     let (twitch_logins, youtube_keys, kick_keys, other_keys) =
         (of(Platform::Twitch), of(Platform::YouTube), of(Platform::Kick), of(Platform::Other));
     let running = captures(s, only);
-    let began = std::time::Instant::now();
+    let began = if let Part::Kick(began) = part { began } else { Instant::now() };
     let mut live: HashMap<String, Vec<twitch::StreamInfo>> = HashMap::new();
     let mut unknown: HashSet<String> = HashSet::new();
     // videos YouTube's /live address may not lead to: claimed, unfinished or being captured
@@ -350,6 +394,8 @@ async fn poll_platforms(s: &St, only: Option<&str>, schedules: &[db::Schedule], 
         if kick_keys.is_empty() {
             return None;
         }
+        // one round at a time, also when a recording limit is set while Kick is polled on its own
+        let _round = if only.is_none() { Some(s.kick.round.lock().await) } else { None };
         Some(crate::kick::status(s, &kick_keys).await)
     };
     // all of them at the same time: a platform that answers slowly then holds up nothing but the tick's end
@@ -379,17 +425,18 @@ async fn poll_platforms(s: &St, only: Option<&str>, schedules: &[db::Schedule], 
         live.extend(status.live);
         unknown.extend(status.unknown);
     }
-    // one channel's check says nothing about the others
-    if only.is_none() {
+    // one channel's check says nothing about the others, nor does Kick's, which keeps its own
+    if only.is_none() && !matches!(part, Part::Kick(_)) {
         note_errors(s, errors);
     }
     // nobody to ask, so nothing is decided about their schedules; their recordings are saved (`to_join`)
     unknown.extend(logins.iter().filter(|l| matches!(Platform::of(l), Platform::Missing(_))).cloned());
-    let mut extensions = false;
+    // an extension's answers, and Kick's where it is polled beside this
+    let mut later = part == Part::AllButKick && !not_asked.is_empty();
     for program in s.extensions.all() {
         let keys = of(Platform::Extension(program.manifest));
         if !keys.is_empty() {
-            extensions = true;
+            later = true;
             let status = services::extension::status(s, &program, &keys, only.is_none().then_some(began));
             live.extend(status.live);
             unknown.extend(status.unknown);
@@ -397,13 +444,14 @@ async fn poll_platforms(s: &St, only: Option<&str>, schedules: &[db::Schedule], 
     }
     // whether those platforms answered tells a site that is down from Tapedeck's own connection being down
     if only.is_none() {
-        crate::sites::polled(s, began, extensions);
+        crate::sites::polled(s, began, later);
     }
     if !other_keys.is_empty() {
         let status = crate::sites::status(s, &other_keys);
         live.extend(status.live);
         unknown.extend(status.unknown);
     }
+    unknown.extend(not_asked);
     Polled { live, upcoming, unknown }
 }
 
@@ -1074,9 +1122,11 @@ pub fn limited_without_room(s: &St) -> HashSet<String> {
 fn start(s: &St, login: &str, quality: &str, stream: &twitch::StreamInfo, rules: &crate::channels::Rules) {
     let name = display_name(login, &stream.user_name);
     let root = crate::storage::root_of_channel(s, login);
-    if let Ok(capture::Disk::Low) = disk_for(s, login, &root) {
-        disk_warning(s, login, &format!("{name}: recording, but less than 20 GB are free"));
-    }
+    // it decides nothing, and drives that sleep or don't answer would hold up this start and all others
+    tokio::task::spawn_blocking({
+        let (s, login, name, root) = (s.clone(), login.to_string(), name.clone(), root.clone());
+        move || warn_of_disk(&s, &login, &name, &root)
+    });
     let layout = crate::naming::Layout::of(s, Platform::of(login), root);
     let opened = match open_recording(&s.db.lock().unwrap(), login, &name, quality, stream, &layout, rules) {
         Ok(o) => o,
@@ -1218,15 +1268,20 @@ fn first_segment(s: &St, history_id: i64, part_dir: &Path, n: i64) {
             db.query_row("SELECT started_at FROM recording_parts WHERE history_id = ?1 AND dir = ?2", params![history_id, dir], |r| {
                 r.get(0)
             })?;
-        let (previous, previous_end): (Option<i64>, Option<i64>) = db
+        let previous: Option<(String, Option<i64>, Option<i64>)> = db
             .query_row(
-                "SELECT last_seq, ended_at FROM recording_parts WHERE history_id = ?1 AND from_vod = 0 AND started_at < ?2
+                "SELECT dir, last_seq, ended_at FROM recording_parts WHERE history_id = ?1 AND from_vod = 0 AND started_at < ?2
                  ORDER BY idx DESC LIMIT 1",
                 params![history_id, started_at],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
-            .optional()?
-            .unwrap_or_default();
+            .optional()?;
+        // a network share takes its time to answer
+        drop(db);
+        // up to 0.2.0 a capture saved the number in the database: a part that has one there got no file
+        let (last, previous_end) =
+            previous.map_or((None, None), |(dir, saved, end)| (saved.or_else(|| capture::last_segment(Path::new(&dir))), end));
+        let db = s.db.lock().unwrap();
         // Where nothing was recorded before this part (the captures before it got no video), the missed start runs up to it.
         // Not over a pause, which isn't wanted.
         let tx = db.unchecked_transaction()?;
@@ -1249,7 +1304,7 @@ fn first_segment(s: &St, history_id: i64, part_dir: &Path, n: i64) {
             "UPDATE gaps SET from_seq = CASE cause WHEN 'head' THEN 0 ELSE ?3 END, to_seq = ?4
              WHERE history_id = ?1 AND to_at = ?2 AND filled = 0 AND cause IN ('head', 'interrupted', 'limit')
              AND (cause = 'head' OR from_at = ?5)",
-            params![history_id, started_at, previous.map(|last| last + 1), n, previous_end],
+            params![history_id, started_at, last.map(|last| last + 1), n, previous_end],
         )
     })();
     match marked {
@@ -1277,6 +1332,21 @@ fn members_warnings(s: &St, schedules: &[db::Schedule], members: &[(String, Stri
                 ),
             );
         }
+    }
+}
+
+/// Says so when a recording that starts goes where it may not be found, or may not fit. A drive that is away doesn't keep it
+/// from starting: on the disk below its mount point is better than not at all.
+fn warn_of_disk(s: &St, login: &str, name: &str, root: &Path) {
+    if crate::storage::Folders::read(s).away(s, root) {
+        let folder = root.display();
+        disk_warning(
+            s,
+            login,
+            &format!("{name}: recording to {folder}, where the earlier recordings are missing. Is its drive connected?"),
+        );
+    } else if let Ok(capture::Disk::Low) = disk_for(s, login, root) {
+        disk_warning(s, login, &format!("{name}: recording, but less than 20 GB are free"));
     }
 }
 
@@ -1817,10 +1887,8 @@ async fn run(
                     }
                     // each as it comes: a server that is stopped or killed never sees the capture end, and the gap after the
                     // part is only fetched when this says where it begins
-                    let _ = state.db.lock().unwrap().execute(
-                        "UPDATE recording_parts SET last_seq = ?3 WHERE history_id = ?1 AND dir = ?2",
-                        params![history_id, dir.to_string_lossy(), n],
-                    );
+                    let part = dir.clone();
+                    let _ = tokio::task::spawn_blocking(move || capture::note_last_segment(&part, n)).await;
                 }
                 Some(capture::LogEvent::AdStart) => *seen.ad_since.lock().unwrap() = Some(now()),
                 Some(capture::LogEvent::AdEnd) => {
@@ -2188,6 +2256,12 @@ pub(crate) mod tests {
         tick(&s, None).await.unwrap();
         assert_eq!(told(), 0, "the same again is no news");
         assert_eq!(s.poll_errors.lock().unwrap().youtube, None);
+        // nor does Kick's own poll say anything about it, with or without channels there
+        tick_part(&s, None, Part::Kick(Instant::now())).await.unwrap();
+        seed(&s, "INSERT INTO schedules(login, kind, quality) VALUES ('kick:gone', 'always', 'best')");
+        tick_part(&s, None, Part::Kick(Instant::now())).await.unwrap();
+        assert!(twitch().is_some());
+        assert_eq!(told(), 0);
         *live.lock().unwrap() = Some(vec![]);
         tick(&s, None).await.unwrap();
         assert_eq!((twitch(), told()), (None, 1));
@@ -2735,6 +2809,25 @@ pub(crate) mod tests {
         assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM recording_parts WHERE history_id = 2"), 1);
         assert!(one::<Option<i64>>(&s, "SELECT limited_at FROM history WHERE id = 2").is_some());
         assert_eq!(texts(&s, "limit").len(), 1);
+    }
+
+    #[test]
+    fn says_that_a_recording_goes_where_the_earlier_ones_are_missing() {
+        let s = crate::test_state();
+        let root = crate::test_dir("drive");
+        s.set_setting("download_path", &root.to_string_lossy()).unwrap();
+        let said = || {
+            seed(&s, "DELETE FROM activity");
+            super::warn_of_disk(&s, "chan", "Chan", &root);
+            texts(&s, "disk").iter().any(|text| {
+                *text == format!("Chan: recording to {}, where the earlier recordings are missing. Is its drive connected?", root.display())
+            })
+        };
+        assert!(!said(), "nothing was recorded there yet");
+        crate::saved(&s, 1, "chan", 0, &root.join("old.mp4"));
+        assert!(said());
+        std::fs::write(root.join("old.mp4"), "video").unwrap();
+        assert!(!said());
     }
 
     #[tokio::test]
@@ -3302,6 +3395,87 @@ pub(crate) mod tests {
         assert!(s.token.lock().await.is_none());
     }
 
+    /// A state as `mock`'s, with chan live on Twitch, whose Kick answers a request once the semaphore has a permit for it;
+    /// the most requests Kick had at once, and how many in all.
+    async fn slow_kick() -> (St, Arc<tokio::sync::Semaphore>, Arc<Mutex<(usize, usize)>>) {
+        let (answers, asked) = (Arc::new(tokio::sync::Semaphore::new(0)), Arc::new(Mutex::new((0, 0))));
+        let (turn, log, open) = (answers.clone(), asked.clone(), Arc::new(Mutex::new(0)));
+        let answer = get(move |slug: axum::extract::Path<String>| async move {
+            {
+                let (mut open, mut log) = (open.lock().unwrap(), log.lock().unwrap());
+                *open += 1;
+                *log = (log.0.max(*open), log.1 + 1);
+            }
+            turn.acquire().await.unwrap().forget();
+            *open.lock().unwrap() -= 1;
+            crate::kick::tests::channel_answer(slug).await
+        });
+        let (mut s, _) = mock(&[stream("chan", "s1")]).await;
+        let kick = crate::test_serve(axum::Router::new().route("/api/v2/channels/{slug}", answer)).await;
+        Arc::get_mut(&mut s).unwrap().urls.kick = kick;
+        (s, answers, asked)
+    }
+
+    #[tokio::test]
+    async fn the_other_platforms_do_not_wait_for_kick() {
+        let (s, answers, asked) = slow_kick().await;
+        seed(
+            &s,
+            "INSERT INTO schedules(login, kind, quality, last_stream_id) VALUES ('chan', 'always', 'best', NULL), ('kick:xqc', 'always', 'best', NULL),
+                ('kick:trainwreckstv', 'current', 'best', 's0')",
+        );
+        let poller = tokio::spawn(poll_loop(s.clone()));
+        let recorded = || one::<Option<String>>(&s, "SELECT group_concat(login) FROM (SELECT login FROM history ORDER BY login)");
+        let started = until(|| recorded().as_deref() == Some("chan"));
+        tokio::time::timeout(Duration::from_secs(10), started).await.expect("the poll waited for Kick");
+        // Kick's channels are unknown until their answers are in, not offline: the "this stream" of one stays
+        assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM schedules"), 3);
+        // settings saved while Kick is being asked: it is asked once more after, however often the others are
+        for _ in 0..3 {
+            s.wake.notify_one();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        answers.add_permits(2);
+        until(|| recorded().as_deref() == Some("chan,kick:xqc")).await;
+        assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM schedules"), 2);
+        answers.add_permits(10);
+        until(|| asked.lock().unwrap().1 == 3).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        poller.abort();
+        assert_eq!(*asked.lock().unwrap(), (1, 3));
+    }
+
+    #[tokio::test]
+    async fn a_slot_is_given_out_once_kick_has_answered_too() {
+        let (s, answers, _) = slow_kick().await;
+        s.set_setting("max_recordings", "1").unwrap();
+        seed(&s, "INSERT INTO schedules(login, kind, quality) VALUES ('chan', 'always', 'best'), ('kick:xqc', 'always', 'best')");
+        // a restart ended xqc's capture, whose slot is still its own
+        waiting_as(&s, 1, "kick:xqc", "135685949");
+        let poller = tokio::spawn(poll_loop(s.clone()));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM history WHERE login = 'chan'"), 0, "Kick hasn't answered yet");
+        answers.add_permits(1);
+        until(|| texts(&s, "limit") == ["Not recording chan: the recording limit (1) is reached"]).await;
+        poller.abort();
+        assert!(tried(&s, 1));
+    }
+
+    #[tokio::test]
+    async fn one_poll_at_a_time_asks_kick_about_every_channel() {
+        let (s, answers, asked) = slow_kick().await;
+        seed(&s, "INSERT INTO schedules(login, kind, quality) VALUES ('kick:xqc', 'always', 'best')");
+        // a recording limit is set while Kick is polled on its own
+        let let_go = async {
+            until(|| asked.lock().unwrap().1 > 0).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            answers.add_permits(2);
+        };
+        let (alone, all, ()) = tokio::join!(tick_part(&s, None, Part::Kick(Instant::now())), tick(&s, None), let_go);
+        assert!(alone.is_ok() && all.is_ok());
+        assert_eq!(*asked.lock().unwrap(), (1, 2));
+    }
+
     #[tokio::test]
     async fn marks_the_segments_a_gap_misses() {
         let s = crate::test_state();
@@ -3326,6 +3500,78 @@ pub(crate) mod tests {
         assert_eq!(gaps, [(0, 10), (42, 50)]);
         let firsts: Vec<i64> = crate::rows(&db, "SELECT first_seq FROM recording_parts ORDER BY idx");
         assert_eq!(firsts, [10, 50]);
+    }
+
+    #[tokio::test]
+    async fn a_gap_begins_where_the_part_before_it_noted_its_last_segment() {
+        let whole = |n: i64| format!("{n:019}");
+        // what its folder has, what the database has, and the gap after it
+        for (why, noted, saved, expected) in [
+            ("ended or killed", Some(whole(41)), "NULL", "42-50"),
+            ("after a power cut, older than the video: some of it twice, none left out", Some(whole(35)), "NULL", "36-50"),
+            ("recorded by 0.2.0", None, "41", "42-50"),
+            ("recorded by an older version in the folder of a part that was dropped", Some(whole(35)), "41", "42-50"),
+            ("lost", None, "NULL", "unknown"),
+            ("empty", Some(String::new()), "NULL", "unknown"),
+            ("half of it", Some("0000000000".into()), "NULL", "unknown"),
+        ] {
+            let s = crate::test_state();
+            let dir = crate::test_dir("noted");
+            let _ = std::fs::remove_dir_all(dir.join("p1"));
+            std::fs::create_dir_all(dir.join("p1")).unwrap();
+            if let Some(noted) = noted {
+                std::fs::write(dir.join("p1/last_seq"), noted).unwrap();
+            }
+            // no video id: the fetch this sets off gives up at once instead of asking YouTube
+            seed(
+                &s,
+                &format!(
+                    "INSERT INTO history(id, login, started_at, status) VALUES (1, 'yt:UCSJ4gkVC6NrvII8umztf0Ow', 100, 'recording');
+                     INSERT INTO recording_parts(history_id, idx, dir, started_at, ended_at, first_seq, last_seq)
+                        VALUES (1, 1, '{d}/p1', 100, 200, 10, {saved}), (1, 2, '{d}/p2', 260, NULL, NULL, NULL);
+                     INSERT INTO gaps(history_id, from_at, to_at, cause) VALUES (1, 200, 260, 'interrupted');",
+                    d = dir.display()
+                ),
+            );
+            first_segment(&s, 1, Path::new(&format!("{}/p2", dir.display())), 50);
+            assert_eq!(one::<String>(&s, "SELECT COALESCE(from_seq || '-' || to_seq, 'unknown') FROM gaps"), expected, "{why}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_killed_server_finds_the_last_segment_once_the_drive_is_there() {
+        for mounted in [true, false] {
+            let s = crate::test_state();
+            let (dir, away) = (crate::test_path("killed").join("rec"), crate::test_path("killed").join("away"));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("p1")).unwrap();
+            std::fs::write(dir.join("p1/seg00000.ts"), "x").unwrap();
+            capture::note_last_segment(&dir.join("p1"), 41).unwrap();
+            // no video id: the fetch this sets off gives up at once instead of asking YouTube
+            seed(
+                &s,
+                &format!(
+                    "INSERT INTO history(id, login, file, started_at, status) VALUES (1, 'yt:UCSJ4gkVC6NrvII8umztf0Ow', '{d}', 100, 'recording');
+                     INSERT INTO recording_parts(history_id, idx, dir, started_at, first_seq) VALUES (1, 1, '{d}/p1', 100, 10);",
+                    d = dir.display()
+                ),
+            );
+            if !mounted {
+                std::fs::rename(&dir, &away).unwrap();
+            }
+            crate::finalize::leftovers(&s);
+            if !mounted {
+                std::fs::rename(&away, &dir).unwrap();
+            }
+            seed(
+                &s,
+                "INSERT INTO gaps(history_id, from_at, to_at, cause) SELECT 1, ended_at, ended_at + 60, 'interrupted' FROM recording_parts;
+                 INSERT INTO recording_parts(history_id, idx, dir, started_at) SELECT 1, 2, 'p2', ended_at + 60 FROM recording_parts",
+            );
+            first_segment(&s, 1, Path::new("p2"), 50);
+            let gap = one::<String>(&s, "SELECT COALESCE(from_seq || '-' || to_seq, 'unknown') FROM gaps");
+            assert_eq!(gap, "42-50", "mounted: {mounted}");
+        }
     }
 
     #[tokio::test]
@@ -4162,7 +4408,9 @@ pub(crate) mod pipeline_test {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
         assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM gaps"), 1);
-        assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM recording_parts WHERE first_seq = 0 AND last_seq = 5"), 2);
+        assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM recording_parts WHERE first_seq = 0 AND last_seq IS NULL"), 2);
+        let dirs = crate::all::<String>(&s, "SELECT dir FROM recording_parts");
+        assert_eq!(dirs.iter().map(|dir| crate::capture::last_segment(dir.as_ref())).collect::<Vec<_>>(), [Some(5); 2]);
 
         // a third part, stopped by the user right away: the recording is joined without waiting for the poller
         let opened = open(&s, &download);
@@ -4200,8 +4448,7 @@ pub(crate) mod pipeline_test {
         let (streamlink, ffmpeg) = spawn_capture(&s, &format!("hls://{base}/index.m3u8"), "best", &args, &part, None, None).unwrap();
         let (_kill, kill_rx) = tokio::sync::oneshot::channel();
         let running = tokio::spawn(run(s.clone(), "chan".into(), id, part.clone(), streamlink, ffmpeg, kill_rx, false));
-        let last = "SELECT last_seq FROM recording_parts";
-        crate::until(|| one::<Option<i64>>(&s, last) == Some(5) && crate::capture::has_video(&part)).await;
+        crate::until(|| crate::capture::last_segment(&part) == Some(5) && crate::capture::has_video(&part)).await;
         running.abort();
         let _ = running.await;
         crate::finalize::leftovers(&s);

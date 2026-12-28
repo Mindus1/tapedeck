@@ -8,7 +8,7 @@ const TITLES = {
   recording_saved: { en: "Recording saved", de: "Aufnahme gespeichert" },
   recording_failed: { en: "Recording failed", de: "Aufnahme fehlgeschlagen" },
   damaged: { en: "Recording is damaged", de: "Aufnahme ist beschädigt" },
-  disk: { en: "Disk space is low", de: "Wenig Speicherplatz" },
+  disk: { en: "Problem with a disk", de: "Problem mit einem Laufwerk" },
   source_gone: { en: "No longer available online", de: "Nicht mehr online verfügbar" },
   login_locked: { en: "Login locked", de: "Anmeldung gesperrt" },
   limit: { en: "Recording limit reached", de: "Aufnahmelimit erreicht" },
