@@ -23,8 +23,12 @@ use tokio::{
     sync::mpsc,
 };
 
-/// The longest line it may send.
+/// The longest line it may send, and how many in a minute: far more than the busiest chat has. A program caught in a loop
+/// would fill the disk.
 const LINE: u64 = 64 * 1024;
+const FLOOD: u32 = if cfg!(test) { 1000 } else { 60_000 };
+/// How often the chat of a stream is asked about whether it is still that stream.
+const LOOK: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 
 /// A recording whose folder a channel's chat goes to.
 struct Recorded {
@@ -46,7 +50,7 @@ pub async fn chat_loop(s: St) {
                 going_on
             });
         }
-        tokio::time::sleep(Duration::from_secs(if cfg!(test) { 1 } else { 5 })).await;
+        tokio::time::sleep(LOOK).await;
     }
 }
 
@@ -76,15 +80,15 @@ async fn follow(s: St, key: String, recorded: Recorded, mut over: mpsc::Receiver
             Some(program) => match program.look_up(&s, &key).await {
                 Ok(_) => program.live(&key),
                 Err(e) => {
-                    warn!("[{key}] chat: {e}");
+                    debug!("[{key}] chat: {e}");
                     None
                 }
             },
             None => None,
         };
-        let wait = if let (Some(program), Some((stream, back))) = (program, live) {
+        let wait = if let (Some(program), Some((stream, back))) = (&program, live) {
             let began = Instant::now();
-            if let Err(e) = session(&s, &program, &key, (&stream.id, &back.chat), &recorded, &mut over).await {
+            if let Err(e) = session(&s, program, &key, (&stream.id, &back.chat), &recorded, &mut over).await {
                 warn!("[{key}] chat: {e}");
             }
             failed = if began.elapsed() >= HELD { 0 } else { failed + 1 };
@@ -92,8 +96,16 @@ async fn follow(s: St, key: String, recorded: Recorded, mut over: mpsc::Receiver
         } else {
             Duration::from_secs(60)
         };
+        let replaced = async {
+            match &program {
+                Some(program) => program.over().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             _ = over.recv() => return,
+            // what the old one did says nothing about the new one
+            () = replaced => failed = 0,
             () = tokio::time::sleep(wait) => {}
         }
     }
@@ -129,7 +141,15 @@ async fn session(
     let dirs = vec![recorded.dir.clone()];
     let messages = async {
         let (mut from, mut line, mut told) = (BufReader::new(stdout), Vec::new(), false);
+        let (mut minute, mut lines) = (Instant::now(), 0);
         while let Ok(true) = next_line(&mut from, &mut line, LINE).await {
+            if minute.elapsed() >= Duration::from_secs(60) {
+                (minute, lines) = (Instant::now(), 0);
+            }
+            lines += 1;
+            if lines > FLOOD {
+                return Err(format!("the extension's program sent more than {FLOOD} lines in a minute"));
+            }
             let message = serde_json::from_slice(&line).ok().and_then(|said| parse_message(&said, &manifest.prefix, now()));
             match message {
                 Some(message) if message.t > since => save(s, Some(&dirs), key, &message),
@@ -141,6 +161,7 @@ async fn session(
                 None => {}
             }
         }
+        Ok(())
     };
     let told_to_end = async {
         let job = async {
@@ -148,22 +169,30 @@ async fn session(
             let _ = stdin.flush().await;
             std::future::pending::<()>().await
         };
+        let another_stream = async {
+            while program.live(key).is_none_or(|(now, _)| now.id == stream) {
+                tokio::time::sleep(LOOK).await;
+            }
+        };
         tokio::select! {
             () = job => {}
             _ = over.recv() => {}
+            () = another_stream => {}
             // the next version goes on with it
             () = program.over() => {}
         }
         drop(stdin);
         tokio::time::sleep(GOODBYE).await;
     };
-    tokio::select! {
-        () = messages => {}
-        () = told_to_end => {}
-    }
-    let status = tokio::time::timeout(GOODBYE, child.wait()).await;
+    let flood = tokio::select! {
+        read = messages => read,
+        () = told_to_end => Ok(()),
+    };
+    // a flood has nobody reading it any more, so there is nothing to wait for
+    let status = tokio::time::timeout(if flood.is_ok() { GOODBYE } else { Duration::ZERO }, child.wait()).await;
     crate::recorder::kill_group(pid).await;
     let _ = child.kill().await;
+    flood?;
     match status {
         Ok(Ok(status)) if !status.success() => Err(format!("the extension's program stopped: {status}")),
         _ => Ok(()),
@@ -175,7 +204,7 @@ fn now() -> i64 {
 }
 
 /// A message as a program sends it, for the chat with the mark `src`. One without a time was written `now`, and so was one
-/// from the future, as a chat is as long as its last message says.
+/// from the future, as a chat is as long as its last message says; clocks may differ by a little.
 pub fn parse_message(said: &Value, src: &str, now: i64) -> Option<ChatLine> {
     let user = clean(&text(&said["user"]), 100);
     let words = clean(&text(&said["text"]), 2000);
@@ -190,7 +219,7 @@ pub fn parse_message(said: &Value, src: &str, now: i64) -> Option<ChatLine> {
     // a picture stands for a whole word
     let emoji = said["emoji"].as_object().into_iter().flatten().filter(|(name, _)| words.split_whitespace().any(|w| w.contains(*name)));
     Some(ChatLine {
-        t: said["sent_at"].as_f64().map_or(now, |at| (at * 1000.0).round() as i64).min(now),
+        t: said["sent_at"].as_f64().map(|at| (at * 1000.0).round() as i64).filter(|at| *at < now + 60_000).unwrap_or(now),
         color: Some(text(&said["color"])).filter(hex).unwrap_or_default(),
         badges: badges.collect::<Vec<_>>().join(","),
         emoji: emoji.filter(|(name, _)| !name.is_empty()).filter_map(|(name, url)| Some((name.clone(), https(url)?))).collect(),
@@ -238,6 +267,8 @@ mod tests {
         for at in [json!(null), json!("soon"), json!(NOW), json!(1e300)] {
             assert_eq!(read(json!({ "sent_at": at, "user": "Mia", "text": "gg" })).unwrap().t, NOW, "{at}");
         }
+        let ahead = json!({ "sent_at": NOW / 1000 + 5, "user": "Mia", "text": "gg" });
+        assert_eq!(read(ahead).unwrap().t, NOW + 5000, "its clock is a little ahead");
         assert_eq!(read(json!({ "user": "Mia", "text": "gg", "color": "red" })).unwrap().color, "");
         let kind = |said: Value| read(said).map(|m| (m.kind.unwrap_or_default(), m.amount.unwrap_or_default()));
         assert_eq!(kind(json!({ "user": "Mia", "amount": "5 €" })), Some(("superchat".into(), "5 €".into())));
@@ -249,8 +280,11 @@ mod tests {
         }
     }
 
-    const SERVE: &str = "if sys.argv[1] == 'serve':\n    for line in lines:\n        for asked in line.get('check', []):\n\
-        \x20           say(id=line['id'], channel=asked['channel'], state='live', stream=dict(id='7', chat='room of ' + asked['channel']))\n\
+    /// Its channels are live with the stream that the file `stream` names, 7 without one.
+    const SERVE: &str = "if sys.argv[1] == 'serve':\n    for line in lines:\n\
+        \x20       now = open('stream').read() if os.path.exists('stream') else '7'\n\
+        \x20       for name in [asked['channel'] for asked in line.get('check', [])] + ([line['renew']] if 'renew' in line else []):\n\
+        \x20           say(id=line['id'], channel=name, state='live', stream=dict(id=now, chat='room of ' + name))\n\
         \x20       if 'check' in line: say(id=line['id'], done=True)\n    sys.exit()\njob = next(lines)\n";
 
     #[tokio::test]
@@ -276,12 +310,19 @@ mod tests {
         assert_eq!((&job["stream"], &job["chat"], &job["since"]), (&json!("7"), &json!("room of anna"), &json!(1000.0)));
         assert!(!program.data.join("off").exists(), "its rules say no");
 
-        // each is told to end: with its recording, and by an update
+        // each is told to end: with its stream, with its recording, and by an update
+        let ended = |name: &str| program.data.join(format!("{name} ended"));
+        std::fs::write(program.data.join("stream"), "8").unwrap();
+        program.renew(&s, "juliet3:anna").await.unwrap();
+        until(|| ended("anna").exists()).await;
+        std::fs::remove_file(ended("anna")).unwrap();
+        std::fs::remove_file(program.data.join("anna")).unwrap();
+        until(|| program.data.join("anna").exists()).await;
         s.recordings.lock().unwrap().remove(&1);
-        until(|| program.data.join("anna ended").exists()).await;
-        assert!(!program.data.join("bob ended").exists());
+        until(|| ended("anna").exists()).await;
+        assert!(!ended("bob").exists());
         scripted(&s, "juliet3", SERVE);
-        until(|| program.data.join("bob ended").exists()).await;
+        until(|| ended("bob").exists()).await;
         task.abort();
     }
 
@@ -301,6 +342,20 @@ mod tests {
             assert!(ended.unwrap_err().starts_with("the extension's program stopped: exit"));
             assert_eq!(lines(&dir.join("chat.jsonl")).iter().map(|l| l.t).collect::<Vec<_>>(), times);
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "runs python"]
+    async fn a_program_caught_in_a_loop_is_ended() {
+        let s = crate::test_state();
+        let program = scripted(&s, "oscar4", &format!("{SERVE}while True: say(user='Mia', text='Hi')\n"));
+        let dir = crate::test_dir("extension-chat-flood");
+        crate::capturing_into(&s, "oscar4:anna", 1, "7", 1, dir.clone());
+        let (_going_on, mut over) = mpsc::channel(1);
+        let recorded = Recorded { dir: dir.clone(), started_at: 1 };
+        let ended = session(&s, &program, "oscar4:anna", ("7", ""), &recorded, &mut over).await;
+        assert_eq!(ended.unwrap_err(), "the extension's program sent more than 1000 lines in a minute");
+        assert_eq!(lines(&dir.join("chat.jsonl")).len(), 1000);
     }
 
     #[tokio::test]

@@ -324,8 +324,8 @@ async fn join(s: &St, id: i64) {
             Some(why) => format!("ffmpeg remux failed: {why}"),
             None => {
                 // off the async threads: a long stream's chat takes seconds to go through
-                let (chat, own_src) = (dir.join("chat.jsonl"), Platform::of(&login).chat_src());
-                let aligned = tokio::task::spawn_blocking(move || crate::chat::align_twins(&chat, own_src)).await;
+                let (chat, login) = (dir.join("chat.jsonl"), login.clone());
+                let aligned = tokio::task::spawn_blocking(move || crate::chat::align_twins(&chat, crate::chat::src_of(&login))).await;
                 if let Err(e) = aligned.map_err(std::io::Error::from).flatten()
                     && e.kind() != std::io::ErrorKind::NotFound
                 {

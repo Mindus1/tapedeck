@@ -56,8 +56,8 @@ export function channelUrlText(login: string, name: string, url?: string | null)
   return platformOf(login) === "other" ? text : text.replace(/^www\./, "").replace(/\/$/, "");
 }
 
-// Where a saved chat line came from: its `src` is what its service's keys start with, without the colon (Platform::chat_src
-// on the server); Twitch's lines have none.
+// Where a saved chat line came from: its `src` is what its service's keys start with, without the colon (chat::src_of on
+// the server); Twitch's lines have none.
 export const chatPlatform = (src?: string): Platform => platformOf(src ? `${src}:` : "");
 
 // A simulcast twin's field as the server reads channel inputs, which take a bare name for a Twitch login; and what the field

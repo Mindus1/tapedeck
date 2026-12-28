@@ -139,6 +139,14 @@ test("an extension's chat is replayed and its channels can be simulcast twins, w
   await saveRules(page);
   await page.reload();
   await expect(twin).toHaveValue("demo:anna");
+  // each is linked to its own page, also where the extension names one
+  const user = { display_name: "Anna", profile_image_url: "", url: "https://demo.example/user/anna" };
+  await page.route("**/api/live?*", (route) => route.fulfill({ json: { login: "demo:anna", live: false, stream: null, user } }));
+  await page.goto("/channel?name=demo:anna");
+  const header = page.locator("section").first();
+  await expect(header.getByRole("link", { name: "demo.example/user/anna" })).toHaveAttribute("href", user.url);
+  await expect(header.getByRole("link", { name: "twitch.tv/twinned" })).toHaveAttribute("href", "https://www.twitch.tv/twinned");
+  await page.goto("/channel?name=twinned");
 
   await page.request.delete("/api/extensions/demo");
   await page.reload();

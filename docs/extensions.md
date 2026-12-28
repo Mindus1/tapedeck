@@ -10,7 +10,7 @@ An extension is two things: a **manifest**, which describes the service, and a *
 - `program capture` sends the video of one stream.
 - `program chat` sends what is written in its chat, if your extension offers that.
 
-Everything else stays Tapedeck's work: schedules, rules, parts and gaps, joining, chapters, the library, notifications, disk space, the interface. You can write the program in any language. The example is about 160 lines of Python without a single dependency.
+Everything else stays Tapedeck's work: schedules, rules, parts and gaps, joining, chapters, the library, notifications, disk space, the interface. You can write the program in any language. The example is about 165 lines of Python without a single dependency.
 
 - [Try the example](#try-the-example)
 - [Make it your own](#make-it-your-own)
@@ -320,17 +320,18 @@ Only with `"chat": true` in the manifest. Tapedeck runs one process for each cha
 
 | Field | |
 |---|---|
-| `user` | required: who wrote it |
+| `user` | required: who wrote it, up to 100 bytes |
 | `text` | what they wrote, up to 2,000 bytes; it can only be missing with a `kind` or an `amount` |
 | `sent_at` | when, in Unix seconds, with decimals if you have them. Without it, it is the moment the line arrives. |
 | `color` | the color of the name, like `#1e90ff`, if the service has one |
 | `badges` | any of `broadcaster`, `moderator`, `vip`, `subscriber`, `member`, `founder` and `verified` |
 | `emoji` | the pictures in the text: each word that is one, with its `https` address |
-| `amount` | what was paid with the message, as the service writes it (`"5 €"`). It makes the message stand out, and the seek bar marks it. |
+| `amount` | what was paid with the message, as the service writes it (`"5 €"`), up to 40 bytes. It makes the message stand out, and the seek bar marks it. |
 | `kind` | `member` for someone who became one, `gift` for something given to others |
 
-- **Messages from before `since`** are left out. That is when the recording started or, if the program runs again, when the last message was written that is saved. So you can send the latest messages when you connect, and if your service keeps older ones, all that were written after `since`.
+- **Messages from `since` or before** are left out. That is when the recording started or, if the program runs again, when the last message was written that is saved. So you can send the latest messages when you connect, and if your service keeps older ones, all that were written after `since`. Send them in the order they were written.
 - **Each message once.** Within one run, Tapedeck doesn't look for repeated ones.
+- **End when the stream is over.** Tapedeck starts you again with the channel's next one. It may not notice by itself that a twin's stream has changed.
 - **stdin stays open,** as with `capture`: when it closes, end within 5 seconds. That happens when the recording is over, but also when its rules change or your extension is updated.
 - **If the program ends by itself**, Tapedeck starts it again while the channel is live, after 5 seconds at the earliest and up to 5 minutes later if it keeps ending soon after its start. So when the connection breaks, you can just end, with an exit code other than 0 if something went wrong. A chat may be quiet for hours, so only you can tell when a connection is dead.
 - **stderr** is for the log.
@@ -346,7 +347,7 @@ Only with `"chat": true` in the manifest. Tapedeck runs one process for each cha
 
 ## Testing and finding mistakes
 
-**Without Tapedeck.** Both commands are ordinary programs, so you can talk to them in a terminal:
+**Without Tapedeck.** All three commands are ordinary programs, so you can talk to them in a terminal:
 
 ```bash
 cd config/extensions/demo/1.0.0
@@ -407,7 +408,7 @@ For the next version, change the files and write the next release. Whoever has y
 > [!TIP]
 > Try a catalog before you publish it, in a copy of the repository: put your program into `dist/any`, run `python3 publish.py 1.0.0 http://127.0.0.1:9100/dist dist` and `python3 -m http.server 9100`, and add `http://127.0.0.1:9100/catalog.json` in Tapedeck. Plain `http` works only for the computer Tapedeck runs on. With Docker that is the container, so run Tapedeck for this [from its source](development.md).
 
-**An update while a recording runs** leaves that capture to the old program, but its questions for a [new address](#a-new-address) go to the new one. So what `capture` means has to stay the same, or the capture ends and the next one starts with the new version. A chat starts again with the new program at once.
+**An update while a recording runs** leaves that capture to the old program, but its questions for a [new address](#a-new-address) go to the new one. So what `capture` means has to stay the same, or the capture ends and the next one starts with the new version. A chat goes on with the new program as soon as the old one has ended.
 
 **An automatic update** is tried before it replaces anything: Tapedeck starts the new `program serve` beside the one that is running, in the same `data` folder, and sends it a `check` of all the channels, whose list is empty if there are none. Every channel needs an answer, where `unknown` is one. If a line can't be used, a channel is left out, the `done` doesn't come (nothing for 2 minutes, or not within 10), or Tapedeck stops meanwhile, the old version stays, Tapedeck tells the user why, and that version isn't tried again: fix it in a new one. So leave what is in `data` in a form that the version before can still read, and don't lock it. A version with a setting that the one before didn't have is never installed automatically, as someone may have to fill it in.
 
@@ -462,6 +463,7 @@ Whatever your program sends is checked like any other input from outside, and it
 | | |
 |---|---|
 | One line | up to 1 MB, a chat message up to 64 KB |
+| Chat messages | up to 60,000 in a minute, then the program is ended and started again |
 | No line for a request for 2 minutes | the program is ended and started again |
 | The program ends | the next check starts it again, after 5 seconds at the earliest, then after 10, 20 … up to 5 minutes; a finished check sets that back |
 | `urgent`, `resolve`, `renew` | 20 seconds, then only that request fails |
