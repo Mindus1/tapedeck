@@ -448,7 +448,8 @@ test("a channel's recordings move to the current folders after a preview", async
   await expect(page.getByText("Moving recordings to the current folders")).toBeVisible();
   const moved = async () => (await (await page.request.get(`/api/history/${id}`)).json()).file as string;
   await expect.poll(moved).toContain(join("recordings", "Twitch", "RelayoutE2E"));
-  expect(existsSync(file) || existsSync(dirname(file))).toBe(false);
+  // the empty folder goes right after the recording points to its new place
+  await expect.poll(() => existsSync(file) || existsSync(dirname(file))).toBe(false);
   expect(readFileSync(await moved(), "utf8")).toBe("video");
   // its job ends a moment after the recording says where it is, and until then it can't move again
   const waiting = async () => (await (await page.request.get("/api/storage/relayout?channel=relayout_e2e")).json()).left_out;
