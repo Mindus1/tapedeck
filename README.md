@@ -52,7 +52,7 @@ Recordings are saved as MP4 with chapters and chat, and play right in the browse
 **Running it**
 - **One container, one port,** a prebuilt image, `PUID`/`PGID` for NAS systems, or Coolify, Proxmox and bare metal; outside Docker, streamlink and yt-dlp update from Settings.
 - **Optional login** with admin and viewer passwords, or single sign-on (OIDC: Authentik, Keycloak, Authelia …), where each person has their own progress and stars.
-- **Notifications** (push to your browser or phone, ntfy, Discord, Telegram, webhooks), Prometheus metrics and settings backups; German and English, light and dark, and it installs as an app on phones.
+- **Notifications** (push to your browser or phone, ntfy, Discord, Telegram, webhooks), Prometheus metrics and backups of the settings and channels; German and English, light and dark, and it installs as an app on phones.
 
 **[→ All features in detail](docs/features.md)**
 
