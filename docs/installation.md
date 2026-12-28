@@ -10,7 +10,7 @@
 | 🖥️ **[Without Docker](#without-docker)** | Bare metal Linux (systemd), Windows | One script on Linux; build it yourself on Windows |
 | ▲ **[Vercel](#vercel-ui-only)** | Hosting only the UI on Vercel | Backend still needs a server |
 
-Docker is recommended. The image includes the exact Streamlink (8.6.3), yt-dlp and ffmpeg versions the app is tested with, and it runs the UI and backend as one process.
+Docker is recommended. The image includes the exact Streamlink, yt-dlp and ffmpeg versions the app is tested with, and it runs the UI and backend as one process.
 
 ## Docker Compose
 

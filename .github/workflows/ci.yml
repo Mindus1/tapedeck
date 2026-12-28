@@ -63,12 +63,16 @@ jobs:
           dockerfile: Dockerfile
           config: .hadolint.yaml
       - name: actionlint
-        run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12 -color .github/workflows/*.yml docs/examples/catalog/.github/workflows/*.yml
+        run: |
+          image=$(docker build --quiet --target actionlint - < .github/tools/Dockerfile)
+          docker run --rm -v "$PWD:/repo:ro" -w /repo "$image" -color .github/workflows/*.yml docs/examples/catalog/.github/workflows/*.yml
       - name: zizmor
         uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           inputs: .github docs/examples/catalog/.github
           advanced-security: false
+      - name: Every pinned version is where the weekly check looks for it
+        run: python3 scripts/pinned-versions.py --check
 
   dependencies:
     name: New dependencies
@@ -136,13 +140,8 @@ jobs:
       # the tests run the real programs, in the image's versions; Ubuntu's ffmpeg is older and takes minutes to install
       - &ffmpeg
         name: ffmpeg
-        env:
-          FFMPEG: mwader/static-ffmpeg:9.1@sha256:dd09509d8c2152bfa601c8c20e3dd166bde906d37951b9f7e8bbd922267f5ac9
         run: |
-          mkdir "$RUNNER_TEMP/ffmpeg"
-          container=$(docker create --quiet "$FFMPEG")
-          docker cp --quiet "$container:/ffmpeg" "$RUNNER_TEMP/ffmpeg/"
-          docker cp --quiet "$container:/ffprobe" "$RUNNER_TEMP/ffmpeg/"
+          docker build --quiet --target ffmpeg --output "$RUNNER_TEMP/ffmpeg" - < "$GITHUB_WORKSPACE/.github/tools/Dockerfile"
           echo "$RUNNER_TEMP/ffmpeg" >> "$GITHUB_PATH"
       - name: streamlink and yt-dlp
         run: |

@@ -1,6 +1,7 @@
 # Weekly update pull requests, one per ecosystem for minor and patch versions. A version has to be a week old, by when a
 # compromised one has usually been pulled; security updates come at once. The titles follow Conventional Commits:
 # what ships in Tapedeck is `deps`, which the release notes list, and what only CI uses is `ci`.
+# What Dependabot can't see is in scripts/pinned-versions.py.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -24,15 +25,25 @@ updates:
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     commit-message: { prefix: deps }
-  # streamlink and yt-dlp in the image: requirements.txt is pip-compiled with hashes from requirements.in
+  # streamlink and yt-dlp in the image: requirements.txt is pip-compiled with hashes from requirements.in. Sooner than the
+  # rest: when a platform changes something, nothing is recorded there until these two know about it.
   - package-ecosystem: pip
     directory: /docker
-    schedule: { interval: weekly }
-    cooldown: { default-days: 7 }
+    schedule: { interval: daily }
+    cooldown: { default-days: 2 } # zizmor: ignore[dependabot-cooldown]
     commit-message: { prefix: deps }
     groups:
       tools:
         patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /.github/tools
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: ci }
+    ignore:
+      # goes with the ffmpeg of the image's Alpine release, so only its rebuilds
+      - dependency-name: mwader/static-ffmpeg
+        update-types: [version-update:semver-major, version-update:semver-minor]
   - package-ecosystem: github-actions
     directories: [/, /docs/examples/catalog/.github/workflows]
     schedule: { interval: weekly }
