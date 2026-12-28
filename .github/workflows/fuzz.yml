@@ -34,7 +34,7 @@ jobs:
       - name: Rust and cargo-fuzz
         run: |
           rustup toolchain install nightly --profile minimal
-          cargo install --locked cargo-fuzz@0.13.2
+          cargo install --locked cargo-fuzz # the latest: it has to keep up with nightly Rust
       - name: Fuzz for 15 minutes
         run: |
           mkdir -p fuzz/corpus/text fuzz/corpus/json

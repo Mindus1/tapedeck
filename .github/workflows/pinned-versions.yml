@@ -1,0 +1,69 @@
+# What Dependabot does, for the few versions it can't see (scripts/pinned-versions.py): once a week, one pull request for
+# each that has a newer release. A version is proposed once; closing its pull request turns it down.
+name: Pinned versions
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pinned-versions
+
+jobs:
+  update:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the pull request's branch
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: whisper.cpp, notes: "https://github.com/ggml-org/whisper.cpp/releases" }
+          - { name: s6-overlay, notes: "https://github.com/just-containers/s6-overlay/releases" }
+          - { name: corepack, notes: "https://github.com/nodejs/corepack/releases" }
+          - { name: pnpm, notes: "https://github.com/pnpm/pnpm/releases" }
+          - { name: gum, notes: "https://github.com/charmbracelet/gum/releases" }
+    env:
+      NAME: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: update
+        name: Look for a newer version
+        env:
+          # updating pnpm runs the new pnpm, which has no business with the token
+          GH_TOKEN: ${{ matrix.name != 'pnpm' && github.token || '' }}
+        run: |
+          title=$(python3 scripts/pinned-versions.py "$NAME")
+          echo "title=$title" | tee -a "$GITHUB_OUTPUT"
+      - name: Open the pull request
+        if: steps.update.outputs.title != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ steps.update.outputs.title }}
+          NOTES: ${{ matrix.notes }}
+        run: |
+          branch=deps/$NAME
+          if gh pr list --state all --head "$branch" --json title --jq '.[].title' | grep -qxF "$TITLE"; then
+            echo "Proposed before: $TITLE"
+            exit
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --quiet -b "$branch"
+          git commit --quiet --all --message "$TITLE"
+          gh auth setup-git
+          git push --quiet --force origin "$branch"
+          body="Release notes: $NOTES
+
+          Found by the weekly check (\`scripts/pinned-versions.py\`), which waits until a release is a week old. The checks start with **Update branch**, or with **Approve workflows to run** when the branch is up to date."
+          gh pr edit "$branch" --title "$TITLE" --body "$body" 2>/dev/null ||
+            gh pr create --head "$branch" --title "$TITLE" --body "$body"

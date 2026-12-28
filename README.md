@@ -10,7 +10,7 @@ Recordings are saved as MP4 with chapters and chat, and play right in the browse
 ![Rust](https://img.shields.io/badge/backend-Rust%20%2B%20axum-b7410e?logo=rust&logoColor=white)
 ![Next.js](https://img.shields.io/badge/frontend-Next.js%2016-000000?logo=nextdotjs&logoColor=white)
 ![SQLite](https://img.shields.io/badge/storage-SQLite-003b57?logo=sqlite&logoColor=white)
-![Streamlink](https://img.shields.io/badge/powered%20by-Streamlink%208.6-6441a5?logo=twitch&logoColor=white)
+![Streamlink](https://img.shields.io/badge/powered%20by-Streamlink-6441a5?logo=twitch&logoColor=white)
 ![Docker](https://img.shields.io/badge/deploy-Docker-2496ed?logo=docker&logoColor=white)
 [![CI](https://img.shields.io/github/actions/workflow/status/Mindus1/tapedeck/release.yml?branch=main&label=CI)](https://github.com/Mindus1/tapedeck/actions/workflows/release.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Mindus1/tapedeck/badge)](https://scorecard.dev/viewer/?uri=github.com/Mindus1/tapedeck)
