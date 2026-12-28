@@ -1,4 +1,4 @@
-FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS web
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS web
 # Node ships without corepack since 25; it installs the pnpm version package.json names, by its checksum there
 ADD --checksum=sha256:9128cfe26aee0c99f4fc68c15c6b8b12309a68be0de2c012cdfea2a463cb722f \
     https://registry.npmjs.org/corepack/-/corepack-0.36.0.tgz /tmp/corepack.tgz
@@ -15,7 +15,7 @@ COPY scripts/third-party.py /
 RUN apk add --no-cache python3 && python3 /third-party.py web > /licenses.txt
 
 # Alpine like the runtime image (musl)
-FROM rust:1-alpine@sha256:2f8c15e04967a212aa08ed42123f793030e0db65b3d5da840b54cc48ef4bd51b AS backend
+FROM rust:1-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS backend
 RUN apk add --no-cache musl-dev python3
 WORKDIR /backend
 # the dependencies in a layer of their own, which a change to Tapedeck's code leaves alone
@@ -29,7 +29,7 @@ RUN python3 /third-party.py crates > /licenses.txt
 
 # whisper.cpp for local transcripts, built on the runtime's base so its C++ library matches. ggml optimizes for the
 # CPU it is built on; PORTABLE=1 builds for others too: any x86 since about 2013 (x86-64-v3, AVX2), any 64-bit ARM.
-FROM python:3.15-alpine3.25@sha256:ea999940db7b53a00bca06859e4f9e029f432f6c9a30a5138ef3a6e74925d568 AS whisper
+FROM python:3.15-alpine3.25@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b AS whisper
 ARG TARGETARCH
 ARG PORTABLE=""
 RUN apk add --no-cache build-base cmake git
@@ -45,7 +45,7 @@ RUN if [ -n "$PORTABLE" ]; then set -- -DGGML_NATIVE=OFF; fi \
 # The Alpine release is pinned: it brings ffmpeg (9.1 in 3.25), whose changes Tapedeck's files depend on. Dependabot
 # proposes the next one as a pull request, which the image's smoke test then checks. Base images are pinned by digest,
 # which Dependabot keeps current too.
-FROM python:3.15-alpine3.25@sha256:ea999940db7b53a00bca06859e4f9e029f432f6c9a30a5138ef3a6e74925d568
+FROM python:3.15-alpine3.25@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 ARG TARGETARCH
 # curl reaches Kick, which turns away Tapedeck's own HTTP client; yt-dlp downloads past YouTube
