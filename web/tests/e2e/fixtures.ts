@@ -273,6 +273,14 @@ export function forgetChannel(login: string) {
   db.close();
 }
 
+// Takes the recordings of the tests before out: most never had a video file, and with more of those than of others the folder
+// passes for one whose drive is away.
+export function forgetRecordings() {
+  const db = database();
+  db.exec("DELETE FROM history");
+  db.close();
+}
+
 // A clip of a seeded recording, its file the test video; `missing`: its file is gone.
 export function seedClip(historyId: number, c: { start: number; end: number; name?: string; missing?: boolean }) {
   const file = join(dir, "recordings", "clips", `clip-${historyId}-${c.start}.webm`);

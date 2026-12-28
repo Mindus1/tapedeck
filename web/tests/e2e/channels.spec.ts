@@ -2,10 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Page, Route } from "@playwright/test";
-import {
-  ADDRESS, answerWith, dir, expect, found, menuOf, probed, recordDialog, saveRules, schedule, seedRecording, stubChannels, test, vod,
-  YOUTUBE,
-} from "./fixtures";
+import { answerWith, dir, expect, forgetRecordings, found, menuOf, probed, recordDialog, saveRules, schedule, seedRecording, stubChannels, test, vod, ADDRESS, YOUTUBE } from "./fixtures";
 
 test("channel live state refreshes without reloading the page", async ({ page }) => {
   let checks = 0;
@@ -430,6 +427,7 @@ test("a followed channel that can't be added doesn't keep the others out", async
 });
 
 test("a channel's recordings move to the current folders after a preview", async ({ page }) => {
+  forgetRecordings();
   const id = seedRecording({ login: "relayout_e2e", name: "RelayoutE2E", title: "Old place" });
   const file = join(dir, "recordings", "RelayoutE2E", "Old_place.mp4");
   writeFileSync(file, "video");
