@@ -19,6 +19,8 @@ pnpm dev
 
 **Tests:** `cargo test` in `backend/` (with `-- --ignored`, the ones that run Streamlink, yt-dlp and ffmpeg); in `web/`, `pnpm test` (component tests) and `pnpm test:e2e` (headless browser tests, four at a time, each worker against a test backend of its own; once before: `pnpm exec playwright install --only-shell chromium`). `cargo fmt`, `cargo clippy --all-targets`, `pnpm lint` and `pnpm typecheck` keep CI green.
 
+**Fuzzing:** `backend/fuzz/` has two targets, `text` (chat lines, playlists, addresses, titles) and `json` (the services' answers). They call what `backend/src/fuzzing.rs` lists; a new parser of something from outside belongs there. With nightly Rust and `cargo install cargo-fuzz`, on Linux or macOS: `cargo +nightly fuzz run text` in `backend/`.
+
 To try a production-like setup without Docker, run `pnpm build` in `web/`, then `cargo run --release` in `backend/`. The backend serves `web/out` at http://127.0.0.1:8080.
 
 ## Frontend environment variables
@@ -57,6 +59,8 @@ Everything runs on GitHub's own runners. The workflows are in `.github/workflows
 | `ci.yml` | pull requests, and `main` through `release.yml` | Lints the Rust code, the web UI, the scripts, the Dockerfile and the workflows. Runs the backend's tests (at least 85 % of the lines covered) and the browser tests. Refuses new dependencies with known vulnerabilities. Builds the image for amd64 and arm64, starts each one (`scripts/smoke-test.sh`) and scans it for critical vulnerabilities that have a fix |
 | `pull-request.yml` | pull requests | Checks the title against [Conventional Commits](../CONTRIBUTING.md#pull-requests), and that no [AI tool is credited](../CONTRIBUTING.md#ai-tools) |
 | `release.yml` | `main` | Runs `ci.yml` again, keeps the release pull request up to date, publishes the image and the release |
+| `fuzz.yml` | once a week | Feeds the parsers of everything that comes from outside with random changes of real answers, 15 minutes each |
+| `scorecard.yml` | `main`, once a week | Rates the repository with [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/Mindus1/tapedeck) |
 
 The jobs run side by side, and a change to documentation alone skips those that build or test the code. **CI passed** sums them up. Builds are cached on `main`, and pull requests start from there. When a browser test fails, the run keeps Playwright's report with traces as an artifact.
 
@@ -67,13 +71,13 @@ Actions are pinned to commits, jobs get only the permissions they need, and [ziz
 `main` can be released at any time. There are no release branches and no release candidates: whoever wants to test what is coming runs the `edge` image, which every change to `main` publishes.
 
 1. [Release Please](https://github.com/googleapis/release-please) keeps a pull request open, **chore(main): release 1.2.3**, with the next version number and its changelog, both made from the titles of the merged pull requests. It changes with every merge.
-2. To release, check the changelog and merge it. GitHub holds back the checks of a pull request that a workflow opened: **Approve workflows to run** starts them.
+2. To release, check the changelog, press **Update branch** and merge it once the checks have passed. GitHub holds back the checks of a pull request that a workflow opened; the update starts them, as does **Approve workflows to run** when the branch is up to date already.
 3. `release.yml` tags the commit, publishes the image as `1.2.3`, `1.2` and `latest`, and then publishes the GitHub release.
 4. Write a summary on top of the release's notes when it has more than a few fixes.
 
 `Release-As: 1.2.3` in a commit's description sets the next version by hand. A published release's tag and files can't be changed: a broken one is replaced by the next. If a run on `main` fails for a reason outside the code, run it again.
 
-The image carries an SBOM and signed provenance, so anyone can check that this repository's workflow built it:
+The image carries an SBOM and signed provenance, so anyone can check that this repository's workflow built it (the release has the provenance as a file, too):
 
 ```bash
 gh attestation verify oci://ghcr.io/mindus1/tapedeck:latest --repo Mindus1/tapedeck
@@ -83,8 +87,8 @@ gh attestation verify oci://ghcr.io/mindus1/tapedeck:latest --repo Mindus1/taped
 
 `.github/rulesets/` holds the rules as GitHub enforces them:
 
-- **`main.json`**: `main` changes only through pull requests that pass **CI passed**, **Pull request title** and **No AI credits**, bring no new serious CodeQL finding and have no open review threads. They are squashed, so the history stays a line of one commit per change, each signed by GitHub. No approval is required, so a single maintainer can merge their own pull requests, and admins can bypass the checks in a pull request when CI itself is broken.
-- **`release-tags.json`**: `v*` tags can't be moved or deleted, except by an admin.
+- **`main.json`**: `main` changes only through pull requests that pass **CI passed**, **Pull request title** and **No AI credits**, bring no new serious CodeQL finding and have no open review threads. They are squashed, so the history stays a line of one commit per change, each signed by GitHub. A pull request has to be up to date with `main` first. No approval is required, so a single maintainer can merge their own. The rules hold for admins too: if CI itself is broken, an admin has to switch the ruleset off.
+- **`release-tags.json`**: `v*` tags can't be moved or deleted.
 
 After changing a file, import it under **Settings → Rules → Rulesets**, or with `gh api repos/Mindus1/tapedeck/rulesets/<id> --method PUT --input .github/rulesets/main.json`.
 
