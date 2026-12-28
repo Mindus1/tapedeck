@@ -151,10 +151,13 @@ test("an update that waits is marked until it is installed, and can be left to T
   setSetting("extension_found_demo", "1.2.0");
   await page.goto("/");
   await expect(mark).toBeVisible();
+  // not the menu of a recording called "Recorded …"
+  const record = page.getByRole("button", { name: /^Record\b/ });
+  await expect(record.first()).toBeVisible();
   await meAs(page, { role: "viewer" });
   await page.reload();
   await expect(main.getByRole("link", { name: "Settings" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Record" })).toHaveCount(0);
+  await expect(record).toHaveCount(0);
   await expect(mark).toHaveCount(0);
   expect(errors).toEqual([]);
   shop.close();
