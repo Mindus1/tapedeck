@@ -45,7 +45,9 @@ Everything Tapedeck does, by topic. The [README](../README.md) has the short ver
 
 **More services through extensions**
 - **Settings › Extensions** adds services that aren't built in. They come from catalogs: files on GitHub or any web server that list extensions. Add as many as you like, your own included.
-- Installing, updating and removing works while Tapedeck runs. Updates are offered on that page and installed when you say so. Each download is checked against the checksum in its catalog.
+- Installing, updating and removing works while Tapedeck runs. Each download is checked against the checksum in its catalog.
+- Once a day Tapedeck asks the catalogs you installed something from for updates. One it finds is marked at **Settings** and **Extensions** until it is installed, and Activity says once what is new, which can go out as a notification (among the problems).
+- **Update automatically** is a switch for each extension, off by default: the daily look then installs its updates. An extension runs with Tapedeck's rights, so this trusts its author with every future version. The new version first has to answer a check of the extension's channels; until then, and if it can't, the one before stays in service, Activity says why, and that version isn't tried again. Running recordings go on with the old program. An update that brings new settings, or that couldn't be installed by hand either, is only announced.
 - An added service has its schedules, rules, folders, notifications and filters like the built-in ones, and its own settings under Settings › Services. Where a stream is on but can't be recorded for a while, its recording waits and goes on in the same file; its card and the Watch page say why. Chat, name search and past streams are for the built-in services only.
 - Removing an extension keeps its channels, recordings and settings. Its channels wait until it is installed again, and what is recorded stays playable.
 - An extension runs with Tapedeck's rights, so add only catalogs you trust. [Write an extension](extensions.md) has a tutorial and the reference.

@@ -12,7 +12,7 @@ use crate::{
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
@@ -35,6 +35,8 @@ const CAPTURE: usize = 8 * 1024;
 const PATIENCE: Duration = Duration::from_secs(20);
 /// It counts as stuck once it was asked something and has said nothing at all for this long.
 const STUCK: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 120 });
+/// How long a new version may take for its first round before it is put into service.
+const TRIAL: Duration = Duration::from_secs(600);
 /// How long it stays down after it ended, doubled each time up to the longest, until a round went well.
 const RESTART: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 5000 });
 const LONGEST: Duration = Duration::from_secs(300);
@@ -98,7 +100,7 @@ fn whole(value: &Value) -> Option<i64> {
 }
 
 /// A text from outside for one line of ours, at most `longest` bytes.
-fn clean(text: &str, longest: usize) -> String {
+pub(super) fn clean(text: &str, longest: usize) -> String {
     let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let text = text.trim();
     let end = (0..=longest.min(text.len())).rev().find(|end| text.is_char_boundary(*end)).unwrap_or(0);
@@ -238,6 +240,35 @@ impl Program {
     /// Ends the program for good. A capture that is still running keeps this alive, but asks its successor.
     pub(super) fn stop(&self) {
         let _ = self.asks.send(Ask::Stop);
+    }
+
+    /// Whether the program of a version that isn't in service yet works: it answers a check of the extension's channels to the
+    /// end, each answer one that can be used. Ends it either way.
+    pub(super) async fn works(&self, s: &St) -> Result<(), String> {
+        let schedules = crate::db::schedules(&s.db.lock().unwrap(), None).map_err(|e| e.to_string())?;
+        let keys: BTreeSet<String> =
+            schedules.into_iter().map(|sch| sch.login).filter(|key| key.starts_with(&self.manifest.key_prefix)).collect();
+        let checks: Vec<Value> = keys.iter().map(|key| self.check(s, key)).collect();
+        let mut lines = self.ask(json!({ "check": checks }));
+        let round = async {
+            while let Some(line) = lines.recv().await {
+                if line.done {
+                    return Some(Ok(()));
+                }
+                if let Err(why) = line.answer(self.manifest) {
+                    return Some(Err(why));
+                }
+            }
+            None
+        };
+        let answered = tokio::time::timeout(TRIAL, round).await.ok().flatten();
+        self.stop();
+        // only once it is over is it known why it stopped, and does Windows let go of its file
+        self.asks.closed().await;
+        answered.unwrap_or_else(|| match self.problem() {
+            Some(why) => Err(why.english().to_string()),
+            None => Err(format!("{} didn't answer", self.manifest.name)),
+        })
     }
 
     /// What `key` is after the prefix.

@@ -24,6 +24,8 @@ pub(super) struct ExtensionOut {
     version: String,
     /// The address of the catalog it came from; none for one put in its folder by hand.
     catalog: Option<String>,
+    /// Whether its updates are installed without anyone asking.
+    auto_update: bool,
     about: Option<&'static Text>,
     /// Why its checks fail, or what is only partly working.
     problem: Option<Text>,
@@ -96,6 +98,7 @@ fn out(s: &St, program: &Program) -> ExtensionOut {
         name: &manifest.name,
         version: program.version.clone(),
         catalog: program.catalog.clone(),
+        auto_update: store::updates_itself(s, program),
         about: manifest.about.as_ref(),
         problem: program.problem(),
         settings: manifest.settings.iter().map(setting).collect(),
@@ -177,6 +180,8 @@ pub(super) struct ExtensionSettings {
     /// The secrets to remove.
     #[serde(default)]
     clear: Vec<String>,
+    /// Whether to install its updates without anyone asking; unset, that stays as it is.
+    auto_update: Option<bool>,
 }
 
 /// The rows an extension's changed settings make, unless one isn't one.
@@ -213,6 +218,7 @@ pub(super) async fn put_extension_settings(
     for (id, settings) in &changed {
         let program = s.extensions.of(id).ok_or_else(|| not_found("No such extension"))?;
         all.extend(rows(&s, program.manifest, settings)?);
+        all.extend(settings.auto_update.map(|on| store::update_itself(&program, on)));
         programs.push(program);
     }
     s.set_settings(&all)?;
@@ -269,6 +275,27 @@ mod tests {
             assert_eq!(put(body).await.status, StatusCode::BAD_REQUEST);
         }
         assert_eq!(call(&s, "PUT", "/extensions/settings", Some(json!({ "gone": {} })), None).await.status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn automatic_updates_are_a_switch_for_what_a_catalog_updates() {
+        let s = crate::test_state();
+        demo(&s, "http://nas:9000");
+        let put = async |body: Value| {
+            let saved = call(&s, "PUT", "/extensions/settings", Some(json!({ "demo": body })), None).await.json();
+            saved["installed"][0]["auto_update"].clone()
+        };
+        // one put there by hand has nowhere to get them from
+        assert_eq!(put(json!({ "auto_update": true })).await, false);
+        let installed = s.config_dir.join("extensions/demo/installed.json");
+        let mut from: Value = serde_json::from_slice(&std::fs::read(&installed).unwrap()).unwrap();
+        from["catalog"] = json!("https://github.com/anna/extensions");
+        std::fs::write(&installed, from.to_string()).unwrap();
+        crate::services::extension::load(&s);
+        assert_eq!(put(json!({})).await, false);
+        assert_eq!(put(json!({ "auto_update": true })).await, true);
+        assert_eq!(put(json!({ "values": { "server": "http://nas:9001" } })).await, true);
+        assert_eq!(put(json!({ "auto_update": false })).await, false);
     }
 
     #[tokio::test]

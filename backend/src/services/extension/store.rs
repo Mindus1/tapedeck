@@ -1,14 +1,18 @@
-//! Catalogs: files anyone can publish that list extensions, and getting an extension from one. Nothing here runs unless an
-//! admin asks for it.
+//! Catalogs: files anyone can publish that list extensions, and getting an extension from one. Without an admin asking for it
+//! only `check_updates` runs, once a day, and it installs nothing but what an admin has switched on.
 
-use super::{API, INSTALLED, Icon, Installed, Manifest, Text, folder, start, valid_version};
-use crate::{St, api::system::newer, services};
+use super::{API, INSTALLED, Icon, Installed, Manifest, Program, Text, folder, process::clean, start, valid_version};
+use crate::{
+    St,
+    api::system::newer,
+    services::{self, sites::without_secrets},
+};
 use aws_lc_rs::digest;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -18,6 +22,11 @@ use tokio::io::AsyncWriteExt;
 const PRESET: &str = "https://github.com/Mindus1/tapedeck-extensions";
 /// The setting with the catalogs' addresses, as a JSON list.
 pub const CATALOGS: &str = "extension_catalogs";
+/// What is known of an extension's updates, in settings with its id at the end: the catalog they are installed from without
+/// anyone asking, the version the last daily look found, and one that was tried and didn't work. No backup has them (`owner`).
+const AUTO: &str = "extension_auto_";
+const FOUND: &str = "extension_found_";
+const FAILED: &str = "extension_failed_";
 const FILE: &str = "catalog.json";
 /// How big a catalog and a program may be.
 const CATALOG_MAX: usize = 1024 * 1024;
@@ -294,40 +303,144 @@ pub async fn install(s: &St, catalog: &str, id: &str) -> Result<(), String> {
     let offer = fetch(catalog).await?.offers().into_iter().find(|offer| offer.id == id).ok_or("The catalog doesn't have it any more")?;
     let (release, manifest) = offer.newest()?;
     fits(s, catalog, &manifest)?;
-    let before = s.extensions.of(id).map(|program| program.version.clone());
-    if before.as_ref() == Some(&release.version) {
+    if s.extensions.of(id).is_some_and(|program| program.version == release.version) {
         return Ok(());
     }
-    let dir = folder(&s.config_dir).join(id);
-    let into = dir.join(&release.version);
+    let into = download(s, id, &release).await?;
+    put(s, catalog, &into, release.version, manifest).await
+}
+
+/// The program of a version into a folder of its own, beside what is installed.
+async fn download(s: &St, id: &str, release: &Release) -> Result<PathBuf, String> {
+    let file = file_here(release).ok_or("Not available for this system")?;
+    let into = folder(&s.config_dir).join(id).join(&release.version);
     // what an earlier try left
     let _ = tokio::fs::remove_dir_all(&into).await;
     tokio::fs::create_dir_all(&into).await.map_err(|e| e.to_string())?;
-    let put = async {
-        fetch_program(file_here(&release).ok_or("Not available for this system")?, &into).await?;
-        let installed = Installed { version: release.version.clone(), catalog: Some(catalog.to_string()), manifest };
-        let part = dir.join(format!("{INSTALLED}.part"));
-        let write = async {
-            let mut out = tokio::fs::File::create(&part).await?;
-            out.write_all(&serde_json::to_vec_pretty(&installed).unwrap()).await?;
-            to_disk(out).await?;
-            tokio::fs::rename(&part, dir.join(INSTALLED)).await
-        };
-        write.await.map_err(|e| e.to_string())
-    };
-    if let Err(why) = put.await {
+    if let Err(why) = fetch_program(file, &into).await {
         let _ = tokio::fs::remove_dir_all(&into).await;
         return Err(why);
     }
+    Ok(into)
+}
+
+/// Has the version downloaded `into` its folder take the place of the one that is installed.
+async fn put(s: &St, catalog: &str, into: &Path, version: String, manifest: Manifest) -> Result<(), String> {
+    let id = manifest.id.clone();
+    let dir = folder(&s.config_dir).join(&id);
+    let installed = Installed { version: version.clone(), catalog: Some(catalog.to_string()), manifest };
+    let part = dir.join(format!("{INSTALLED}.part"));
+    let write = async {
+        let mut out = tokio::fs::File::create(&part).await?;
+        out.write_all(&serde_json::to_vec_pretty(&installed).unwrap()).await?;
+        to_disk(out).await?;
+        tokio::fs::rename(&part, dir.join(INSTALLED)).await
+    };
+    if let Err(e) = write.await {
+        let _ = tokio::fs::remove_dir_all(into).await;
+        return Err(e.to_string());
+    }
     start(s, &dir)?;
-    s.extensions.broken.lock().unwrap().remove(id);
-    info!("extension {id}: {} installed from {catalog}", release.version);
-    if captures(s, id).is_empty() {
-        clear(&dir, &release.version);
+    s.extensions.broken.lock().unwrap().remove(&id);
+    info!("extension {id}: {version} installed from {catalog}");
+    if captures(s, &id).is_empty() {
+        clear(&dir, &version);
     }
     s.changed("services");
     s.wake.notify_one();
     Ok(())
+}
+
+/// Where a program's updates come from: the catalog it was installed from, while that is on the list.
+fn updates_from(s: &St, program: &Program) -> Option<String> {
+    program.catalog.clone().filter(|address| catalogs(s).contains(address))
+}
+
+/// Whether the daily look may install its updates. That trust is in one catalog, so another one's extension doesn't have it.
+pub fn updates_itself(s: &St, program: &Program) -> bool {
+    program.catalog.is_some() && s.setting(&format!("{AUTO}{}", program.manifest.id)) == program.catalog
+}
+
+/// The setting that switches `updates_itself`.
+pub fn update_itself(program: &Program, on: bool) -> (String, String) {
+    (format!("{AUTO}{}", program.manifest.id), program.catalog.clone().filter(|_| on).unwrap_or_default())
+}
+
+/// The version of an update that the last daily look found and nobody has installed yet.
+pub fn waiting(s: &St, program: &Program) -> Option<String> {
+    updates_from(s, program)?;
+    s.setting(&format!("{FOUND}{}", program.manifest.id)).filter(|version| newer(&program.version, version))
+}
+
+/// The daily look for updates, in the catalogs that something is installed from.
+pub async fn check_updates(s: &St) {
+    let installed = s.extensions.all();
+    let addresses: BTreeSet<String> = installed.iter().filter_map(|program| updates_from(s, program)).collect();
+    for address in addresses {
+        let offers = match fetch(&address).await {
+            Ok(catalog) => catalog.offers(),
+            Err(why) => {
+                warn!("looking for updates of extensions in {}: {why}", without_secrets(&address));
+                continue;
+            }
+        };
+        for id in installed.iter().filter(|program| program.catalog.as_ref() == Some(&address)).map(|program| &program.manifest.id) {
+            update(s, &address, id, offers.iter().find(|offer| offer.id == *id)).await;
+        }
+    }
+}
+
+/// Tells once of a version that is newer than the installed one, or installs it where that is switched on. One that doesn't
+/// work never takes the installed one's place, and one that asks for something new waits for someone to look at it.
+async fn update(s: &St, address: &str, id: &str, offer: Option<&Offer>) {
+    let _alone = s.extensions.changing.lock().await;
+    // as it is by now: it may have been updated or removed by hand, or its catalog taken off the list
+    let Some(program) = s.extensions.of(id).filter(|program| updates_from(s, program).as_deref() == Some(address)) else { return };
+    let found = format!("{FOUND}{id}");
+    let newest = offer.and_then(|offer| offer.newest().ok()).filter(|(release, _)| newer(&program.version, &release.version));
+    let Some((release, manifest)) = newest else {
+        let _ = s.set_setting(&found, "");
+        return;
+    };
+    let (name, before, version) = (&program.manifest.name, &program.version, release.version.clone());
+    let told = s.setting(&found).as_ref() == Some(&version);
+    if !told {
+        let _ = s.set_setting(&found, &version);
+        s.changed("services");
+    }
+    let failed = format!("{FAILED}{id}");
+    let has = |field: &super::Field| program.manifest.settings.iter().any(|old| old.key == field.key && old.kind == field.kind);
+    let as_before = fits(s, address, &manifest).is_ok() && manifest.settings.iter().all(has);
+    if updates_itself(s, &program) && as_before && s.setting(&failed).as_ref() != Some(&version) {
+        let why = match download(s, id, &release).await {
+            Ok(into) => match super::try_out(s, &into, &version, manifest.clone()).await {
+                Ok(()) => match put(s, address, &into, version.clone(), manifest).await {
+                    Ok(()) => return s.activity("tools", "", None, format!("Updated {name} from {before} to {version}")),
+                    Err(why) => why,
+                },
+                Err(why) => {
+                    let _ = tokio::fs::remove_dir_all(&into).await;
+                    let _ = s.set_setting(&failed, &version);
+                    let text = format!("{name} stays at {before}, as the update to {version} doesn't work: {why}");
+                    return s.activity("extension_failed", "", None, text);
+                }
+            },
+            Err(why) => why,
+        };
+        warn!("extension {id}: {version} isn't installed: {why}");
+    }
+    if !told {
+        let new = release.changes.as_ref().map(news).filter(|new| !new.is_empty());
+        let new = new.map(|new| format!(". New: {new}")).unwrap_or_default();
+        s.activity("extension_update", "", None, format!("{name} has an update to {version}{new}"));
+    }
+}
+
+/// What an author says is new, for one line: in English, and no longer than fits there.
+fn news(changes: &Text) -> String {
+    let whole = changes.english().split_whitespace().collect::<Vec<_>>().join(" ");
+    let start = clean(&whole, 300);
+    if start.len() < whole.len() { format!("{start}…") } else { start }
 }
 
 /// Only the flush tells of an error in the last write, which goes on in the background: a full disk, say.
@@ -388,6 +501,8 @@ pub async fn remove(s: &St, id: &str) -> Result<(), String> {
     if program.is_none() && !known {
         return Err("No such extension".into());
     }
+    // whoever installs it again decides again
+    let _ = s.set_setting(&format!("{AUTO}{id}"), "");
     let running = captures(s, id);
     if let Some(program) = &program {
         services::link(&program.manifest.prefix, &program.manifest.id);
@@ -443,17 +558,26 @@ mod tests {
     struct Server {
         base: String,
         files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+        /// The paths it was asked for.
+        asked: Arc<Mutex<Vec<String>>>,
     }
 
     impl Server {
         async fn start() -> Server {
             let files: Arc<Mutex<HashMap<String, Vec<u8>>>> = Default::default();
-            let served = files.clone();
+            let asked: Arc<Mutex<Vec<String>>> = Default::default();
+            let (served, noted) = (files.clone(), asked.clone());
             let answer = move |uri: axum::http::Uri| {
+                noted.lock().unwrap().push(uri.path().to_string());
                 let file = served.lock().unwrap().get(uri.path()).cloned();
                 async move { file.ok_or(axum::http::StatusCode::NOT_FOUND) }
             };
-            Server { base: crate::test_serve(axum::Router::new().fallback(answer)).await, files }
+            Server { base: crate::test_serve(axum::Router::new().fallback(answer)).await, files, asked }
+        }
+
+        /// What it was asked for since the last time.
+        fn asked(&self) -> Vec<String> {
+            std::mem::take(&mut self.asked.lock().unwrap())
         }
 
         fn put(&self, path: &str, bytes: impl Into<Vec<u8>>) {
@@ -709,6 +833,276 @@ mod tests {
         assert_eq!(install(&s, &address, "sierra").await.unwrap_err(), why[1]);
     }
 
+    /// What Activity says, oldest first.
+    fn told(s: &St) -> Vec<String> {
+        crate::all(s, "SELECT kind || ': ' || text FROM activity ORDER BY id")
+    }
+
+    fn switch(s: &St, id: &str, on: bool) {
+        let (key, value) = update_itself(&s.extensions.of(id).unwrap(), on);
+        s.set_setting(&key, &value).unwrap();
+    }
+
+    fn version(s: &St, id: &str) -> String {
+        s.extensions.of(id).unwrap().version.clone()
+    }
+
+    #[tokio::test]
+    async fn an_update_is_told_of_once_by_the_catalogs_in_use() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let first = |id: &str| server.release(id, "1.0.0", "x");
+        let address =
+            server.list(&s, json!([{ "id": "uma1", "versions": [first("uma1")] }, { "id": "uma2", "versions": [first("uma2")] }]));
+        server.put("/unused.json", json!({ "name": "Unused", "extensions": [] }).to_string());
+        save_catalogs(&s, &[address.clone(), format!("{}/unused.json", server.base)]).unwrap();
+        // nothing is installed, or only by hand
+        super::super::tests::with_manifest(&s, "uma3", json!({}));
+        check_updates(&s).await;
+        assert_eq!(server.asked(), [""; 0]);
+
+        for id in ["uma1", "uma2"] {
+            install(&s, &address, id).await.unwrap();
+        }
+        server.asked();
+        let waits = |id: &str| waiting(&s, &s.extensions.of(id).unwrap());
+        check_updates(&s).await;
+        assert_eq!((server.asked(), told(&s).len(), waits("uma1")), (vec!["/catalog.json".to_string()], 0, None));
+
+        let offer = |id: &str, version: &str, changes: Value| {
+            let mut release = server.release(id, version, "y");
+            release["changes"] = changes;
+            json!({ "id": id, "versions": [first(id), release] })
+        };
+        let long = format!("<b>Faster</b>\r\n\r\n{}", "é".repeat(400));
+        let changes = json!({ "de": "Schneller", "en": long });
+        server.list(&s, json!([offer("uma1", "1.1.0", changes), offer("uma2", "2.0", json!(" "))]));
+        let mut events = s.events.subscribe();
+        // with the daily maintenance, and no sooner again
+        let maintenance = tokio::spawn(crate::storage::maintenance_loop(s.clone()));
+        while events.recv().await.unwrap() != "services" {}
+        until(|| told(&s).len() == 2).await;
+        maintenance.abort();
+        check_updates(&s).await;
+        let short = format!("extension_update: UMA1 has an update to 1.1.0. New: <b>Faster</b> {}…", "é".repeat(143));
+        assert_eq!(told(&s), [short.as_str(), "extension_update: UMA2 has an update to 2.0"]);
+        assert_eq!(
+            (waits("uma1").as_deref(), waits("uma2").as_deref(), version(&s, "uma1").as_str()),
+            (Some("1.1.0"), Some("2.0"), "1.0.0")
+        );
+        assert_eq!(crate::notify::group("extension_update"), Some("problems"));
+
+        // a catalog that is down changes nothing; one that is off the list isn't asked and has no updates
+        server.put("/catalog.json", "<html>");
+        check_updates(&s).await;
+        assert_eq!((told(&s).len(), waits("uma1").as_deref()), (2, Some("1.1.0")));
+        save_catalogs(&s, &[]).unwrap();
+        server.asked();
+        check_updates(&s).await;
+        assert_eq!((server.asked().len(), waits("uma1")), (0, None));
+
+        server.list(&s, json!([offer("uma1", "1.2.0", json!(null)), offer("uma2", "2.0", json!(null))]));
+        check_updates(&s).await;
+        assert_eq!(told(&s)[2..], ["extension_update: UMA1 has an update to 1.2.0"]);
+        // installed by hand, or not there any more, it waits no longer
+        install(&s, &address, "uma1").await.unwrap();
+        assert_eq!(waits("uma1"), None);
+        server.list(&s, json!([]));
+        check_updates(&s).await;
+        assert_eq!((waits("uma2"), told(&s).len()), (None, 3));
+    }
+
+    #[tokio::test]
+    async fn an_update_that_doesnt_work_is_dropped_and_not_tried_again() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let first = server.release("victor1", "1.0.0", "x");
+        let address = server.list(&s, json!([{ "id": "victor1", "versions": [first] }]));
+        install(&s, &address, "victor1").await.unwrap();
+        switch(&s, "victor1", true);
+        let before = s.extensions.of("victor1").unwrap();
+        let dir = folder(&s.config_dir).join("victor1");
+
+        // what can't be fetched now may be tomorrow
+        let second = server.release("victor1", "1.1.0", "it can't start");
+        server.put("/victor1-1.1.0", "something else");
+        server.list(&s, json!([{ "id": "victor1", "versions": [first, second] }]));
+        for _ in 0..2 {
+            check_updates(&s).await;
+        }
+        assert_eq!(told(&s), ["extension_update: VICTOR1 has an update to 1.1.0"]);
+
+        server.put("/victor1-1.1.0", "it can't start");
+        server.asked();
+        for _ in 0..2 {
+            check_updates(&s).await;
+        }
+        assert_eq!(server.asked(), ["/catalog.json", "/victor1-1.1.0", "/catalog.json"]);
+        assert_eq!(told(&s).len(), 2);
+        let why = "extension_failed: VICTOR1 stays at 1.0.0, as the update to 1.1.0 doesn't work: The extension's program ";
+        assert!(told(&s)[1].starts_with(why), "{:?}", told(&s));
+        assert_eq!(crate::notify::group("extension_failed"), Some("problems"));
+        // the one before was in service all along, and the next one gets its chance
+        assert!(Arc::ptr_eq(&before, &s.extensions.of("victor1").unwrap()));
+        assert_eq!((dir.join("1.0.0/program").exists(), waiting(&s, &before).as_deref()), (true, Some("1.1.0")));
+        let third = server.release("victor1", "1.2.0", "nor can this one");
+        server.list(&s, json!([{ "id": "victor1", "versions": [first, second, third] }]));
+        check_updates(&s).await;
+        assert!(told(&s)[2].contains("the update to 1.2.0 doesn't work"), "{:?}", told(&s));
+        // whoever wants one that didn't work can still have it
+        install(&s, &address, "victor1").await.unwrap();
+        assert_eq!(version(&s, "victor1"), "1.2.0");
+    }
+
+    #[tokio::test]
+    async fn an_update_someone_should_look_at_is_only_told_of() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let offer = |version: &str, change: Value| {
+            let mut release = server.release("whisky1", version, "x");
+            release["manifest"].as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+            json!([{ "id": "whisky1", "versions": [release] }])
+        };
+        let field = |kind: &str| json!({ "settings": [{ "key": "token", "type": kind, "label": "Token" }] });
+        let address = server.list(&s, offer("1.5.0", field("secret")));
+        install(&s, &address, "whisky1").await.unwrap();
+        switch(&s, "whisky1", true);
+        for (version, change) in [
+            (
+                "1.6.0",
+                json!({ "settings": [{ "key": "token", "type": "secret", "label": "x" }, { "key": "user", "type": "text", "label": "x" }] }),
+            ),
+            // what was a secret would show
+            ("1.7.0", field("text")),
+            ("1.8.0", json!({ "prefix": "whisky2" })),
+        ] {
+            server.list(&s, offer(version, change));
+            server.asked();
+            check_updates(&s).await;
+            assert_eq!(server.asked(), ["/catalog.json"], "{version}");
+            assert_eq!(told(&s).last().unwrap(), &format!("extension_update: WHISKY1 has an update to {version}"));
+        }
+        // neither an older version nor one for another Tapedeck is an update
+        for (version, change) in [("1.4.0", json!({})), ("1.5", json!({})), ("2.0.0", json!({ "api": 2 }))] {
+            server.list(&s, offer(version, change));
+            check_updates(&s).await;
+        }
+        assert_eq!((told(&s).len(), version(&s, "whisky1").as_str()), (3, "1.5.0"));
+    }
+
+    #[tokio::test]
+    async fn only_an_admin_switches_automatic_updates_on() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let list = |s: &St| server.list(s, json!([{ "id": "xray1", "versions": [server.release("xray1", "1.0.0", "x")] }]));
+        let address = list(&s);
+        install(&s, &address, "xray1").await.unwrap();
+        let on = |s: &St| updates_itself(s, &s.extensions.of("xray1").unwrap());
+        assert!(!on(&s));
+        switch(&s, "xray1", true);
+        // a restart and an update change nothing about it
+        super::super::load(&s);
+        assert!(on(&s));
+
+        // a backup neither has it nor brings it to another Tapedeck
+        let saved: BTreeMap<String, String> = super::super::exported(&s).unwrap().into_iter().collect();
+        assert!(saved.contains_key(CATALOGS) && !saved.keys().any(|key| key.contains("xray1")), "{saved:?}");
+        let theirs = saved.into_iter().chain([(format!("{AUTO}xray1"), address.clone())]).collect();
+        let other = crate::test_state();
+        list(&other);
+        install(&other, &address, "xray1").await.unwrap();
+        other.set_settings(&super::super::restored(&other, &theirs)).unwrap();
+        assert!(!on(&other) && other.setting(CATALOGS).is_some());
+
+        // it is for the catalog it came from, and for as long as it is installed
+        let elsewhere = Installed {
+            version: "1.0.0".into(),
+            catalog: Some("https://example.com/x".into()),
+            manifest: s.extensions.of("xray1").unwrap().manifest.clone(),
+        };
+        let installed = folder(&s.config_dir).join("xray1").join(INSTALLED);
+        let before = std::fs::read(&installed).unwrap();
+        std::fs::write(&installed, serde_json::to_vec(&elsewhere).unwrap()).unwrap();
+        super::super::load(&s);
+        assert!(!on(&s));
+        std::fs::write(&installed, before).unwrap();
+        super::super::load(&s);
+        assert!(on(&s));
+        remove(&s, "xray1").await.unwrap();
+        install(&s, &address, "xray1").await.unwrap();
+        assert!(!on(&s));
+    }
+
+    #[tokio::test]
+    async fn a_restart_in_the_middle_of_an_update_starts_the_version_before() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let address = server.list(&s, json!([{ "id": "yankee1", "versions": [server.release("yankee1", "1.0.0", "x")] }]));
+        install(&s, &address, "yankee1").await.unwrap();
+        let next: Release = serde_json::from_value(server.release("yankee1", "1.1.0", "y")).unwrap();
+        let into = download(&s, "yankee1", &next).await.unwrap();
+        assert!(into.join("program").exists());
+        super::super::load(&s);
+        assert_eq!((version(&s, "yankee1").as_str(), into.exists()), ("1.0.0", false));
+    }
+
+    /// A program that answers every check, for each channel with `state`.
+    fn answering(state: &str) -> String {
+        format!(
+            "#!/usr/bin/env python3\nimport json, sys\nfor line in map(json.loads, sys.stdin):\n    if 'check' in line:\n\
+             \x20       for asked in line['check']: print(json.dumps(dict(id=line['id'], channel=asked['channel'], state='{state}')), flush=True)\n\
+             \x20       print(json.dumps(dict(id=line['id'], done=True)), flush=True)\n"
+        )
+    }
+
+    #[tokio::test]
+    #[ignore = "runs python"]
+    async fn updates_what_is_switched_on_once_its_new_version_answers() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let list = |version: &str, program: &str| {
+            let release = |id: &str| json!({ "id": id, "versions": [server.release(id, version, program)] });
+            server.list(&s, json!([release("zulu1"), release("zulu2"), release("zulu3")]))
+        };
+        let address = list("1.0.0", "x");
+        for id in ["zulu1", "zulu2", "zulu3"] {
+            install(&s, &address, id).await.unwrap();
+        }
+        switch(&s, "zulu1", true);
+        switch(&s, "zulu3", true);
+        seed(
+            &s,
+            "INSERT INTO schedules(login, kind, quality) VALUES ('zulu1:anna', 'always', 'best'), ('zulu1:anna', 'next', 'best'), ('zulu2:bob', 'always', 'best')",
+        );
+        list("1.1.0", &answering("offline"));
+        for _ in 0..2 {
+            check_updates(&s).await;
+        }
+        assert_eq!(
+            told(&s),
+            [
+                "tools: Updated ZULU1 from 1.0.0 to 1.1.0",
+                "extension_update: ZULU2 has an update to 1.1.0",
+                // without a channel, too
+                "tools: Updated ZULU3 from 1.0.0 to 1.1.0"
+            ]
+        );
+        assert_eq!(["zulu1", "zulu2", "zulu3"].map(|id| version(&s, id)), ["1.1.0", "1.0.0", "1.1.0"]);
+        assert_eq!((updates_itself(&s, &s.extensions.of("zulu1").unwrap()), waiting(&s, &s.extensions.of("zulu1").unwrap())), (true, None));
+        assert!(!folder(&s.config_dir).join("zulu1/1.0.0").exists());
+
+        // one whose answers can't be used stays out; without channels there is nothing wrong with it
+        list("1.2.0", &answering("on air"));
+        check_updates(&s).await;
+        assert_eq!(["zulu1", "zulu3"].map(|id| version(&s, id)), ["1.1.0", "1.2.0"]);
+        assert_eq!(
+            told(&s)[3],
+            "extension_failed: ZULU1 stays at 1.1.0, as the update to 1.2.0 doesn't work: anna: \"state\" has to be live, offline, held, missing or unknown"
+        );
+        // nor does one that says nothing
+        list("1.3.0", "#!/usr/bin/env python3\nimport sys\nfor line in sys.stdin: pass\n");
+        check_updates(&s).await;
+        assert!(
+            told(&s).iter().any(|text| text.starts_with("extension_failed: ZULU1") && text.ends_with("no answer for 2 s")),
+            "{:?}",
+            told(&s)
+        );
+    }
+
     #[test]
     fn tells_once_of_channels_whose_service_is_missing() {
         let s = crate::test_state();
@@ -776,9 +1170,12 @@ else:\n    import subprocess\n    sys.stdin.readline()\n\
     #[tokio::test]
     #[ignore = "runs python and ffmpeg"]
     async fn an_update_leaves_a_recording_alone_and_a_removal_saves_it() {
-        let (s, server, address, program) = recording("quebec2").await;
+        let (s, server, _, program) = recording("quebec2").await;
         server.list(&s, json!([{ "id": "quebec2", "versions": [server.release("quebec2", "2.0.0", &program(LIVE))] }]));
-        install(&s, &address, "quebec2").await.unwrap();
+        switch(&s, "quebec2", true);
+        check_updates(&s).await;
+        assert_eq!(version(&s, "quebec2"), "2.0.0");
+        assert!(folder(&s.config_dir).join("quebec2/1.0.0").exists());
         crate::recorder::tick(&s, None).await.unwrap();
         // the new version answers, and the capture of the old one goes on
         until(|| s.extensions.of("quebec2").unwrap().capture("quebec2:anna").is_some()).await;

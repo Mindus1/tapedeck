@@ -9,7 +9,7 @@ async function withDemo(page: Page, more: object = {}, others: string[] = []) {
     const demo = {
       id: "demo", name: "Demo", prefix: "dm:", hosts: ["demo.example"], channel_url: "https://demo.example/{channel}/", qualities: ["best", "720p"],
       built_in: false, chat: false, vods: false, search: false, announced: false, from_start: false, categories: false,
-      held: { break: { en: "On a break", de: "In der Pause" } }, problem: null, ...more,
+      held: { break: { en: "On a break", de: "In der Pause" } }, problem: null, update: null, ...more,
     };
     const again = others.map((name) => ({ ...demo, id: name.toLowerCase(), name, prefix: `${name.toLowerCase()}:` }));
     await route.fulfill({ response, json: [...(await response.json()), demo, ...again] });

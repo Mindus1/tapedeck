@@ -46,6 +46,14 @@ impl Text {
             Text::ByLanguage(texts) => texts.values().map(String::as_str).collect(),
         }
     }
+
+    /// For what the server itself writes: the English one, else any.
+    fn english(&self) -> &str {
+        match self {
+            Text::Any(text) => text,
+            Text::ByLanguage(texts) => texts.get("en").or(texts.values().next()).map_or("", String::as_str),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -386,6 +394,15 @@ fn start(s: &St, dir: &Path) -> Result<Arc<Program>, String> {
     }
     info!("extension {} {version} is ready", manifest.name);
     Ok(program)
+}
+
+/// Runs the program of a version that isn't in service, in the folder `into`, to see whether it works (`Program::works`).
+async fn try_out(s: &St, into: &Path, version: &str, mut manifest: Manifest) -> Result<(), String> {
+    let into = std::path::absolute(into).map_err(|e| e.to_string())?;
+    let dir = into.parent().unwrap_or(&into);
+    manifest.key_prefix = format!("{}:", manifest.prefix);
+    let manifest = Box::leak(Box::new(manifest));
+    Program::new(s, manifest, version.into(), None, program(dir, version), dir.join("data")).works(s).await
 }
 
 /// The setting with the prefixes whose channels were said to be without their service, as a JSON list.

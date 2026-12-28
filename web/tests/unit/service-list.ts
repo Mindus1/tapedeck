@@ -15,6 +15,7 @@ const service = (id: string, name: string, prefix: string, hosts: string[], chan
   from_start: false,
   categories: false,
   problem: null,
+  update: null,
   ...able,
 });
 

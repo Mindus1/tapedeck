@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { answerWith, confirm, expect, panelOf, schedule, stubChannels, test } from "./fixtures";
+import { answerWith, confirm, expect, meAs, panelOf, schedule, setSetting, stubChannels, test } from "./fixtures";
 
 const DEMO = join(process.cwd(), "..", "docs", "examples", "demo");
 const { manifest } = JSON.parse(readFileSync(join(DEMO, "installed.json"), "utf8"));
@@ -106,6 +106,56 @@ test("an extension is installed from a catalog, updated and removed", async ({ p
   await confirm(installed.getByRole("button", { name: /Confirm/ }));
   await expect(installed.getByText("No extensions installed.")).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Demo" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+  shop.close();
+});
+
+test("an update that waits is marked until it is installed, and can be left to Tapedeck", async ({ page, errors }) => {
+  const shop = await catalog();
+  shop.publish("1.0.0");
+  await page.request.post("/api/extensions/catalogs", { data: { address: shop.address } });
+  await page.request.post("/api/extensions", { data: { catalog: shop.address, id: "demo" } });
+  shop.publish("1.1.0");
+  // what the daily look notes
+  setSetting("extension_found_demo", "1.1.0");
+  const main = page.getByRole("navigation", { name: "Main" });
+  const mark = main.getByRole("link", { name: "Settings" }).getByRole("img", { name: "Extension update available" });
+  await page.goto("/");
+  await expect(mark).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(mark).toBeVisible();
+  await main.getByRole("link", { name: "Settings" }).click();
+  const section = page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: /^Extensions/ });
+  await expect(section).toContainText("Update available: Demo 1.1.0");
+  await section.click();
+
+  const own = panelOf(page, "Installed").getByRole("switch", { name: "Update automatically" });
+  await expect(own).not.toBeChecked();
+  await expect(own).toHaveAccessibleDescription(/this trusts the author of Demo with every future version/);
+  await own.click();
+  await expect(own).toBeChecked();
+  await page.reload();
+  await expect(own).toBeChecked();
+
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await expect(section).toContainText("Update available: Demo 1.1.0");
+  await panelOf(page, "Installed").getByRole("button", { name: "Update to 1.1.0" }).click();
+  await expect(page.getByText("Demo updated to 1.1.0")).toBeVisible();
+  await expect(mark).toHaveCount(0);
+  await expect(section).not.toContainText("Update available");
+  await expect(own).toBeChecked();
+  await own.click();
+  await expect(own).not.toBeChecked();
+
+  // a viewer couldn't do anything about one
+  setSetting("extension_found_demo", "1.2.0");
+  await page.goto("/");
+  await expect(mark).toBeVisible();
+  await meAs(page, { role: "viewer" });
+  await page.reload();
+  await expect(main.getByRole("link", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Record" })).toHaveCount(0);
+  await expect(mark).toHaveCount(0);
   expect(errors).toEqual([]);
   shop.close();
 });

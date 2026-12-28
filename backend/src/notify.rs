@@ -41,9 +41,8 @@ pub fn group(kind: &str) -> Option<&'static str> {
     match kind {
         "recording_started" | "raid" => Some("live"),
         "recording_saved" => Some("saved"),
-        "recording_failed" | "damaged" | "disk" | "source_gone" | "login_locked" | "limit" | "finished_video" | "service_missing" => {
-            Some("problems")
-        }
+        "recording_failed" | "damaged" | "disk" | "source_gone" | "login_locked" | "limit" | "finished_video" | "service_missing"
+        | "extension_update" | "extension_failed" => Some("problems"),
         _ => None,
     }
 }

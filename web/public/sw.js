@@ -14,6 +14,8 @@ const TITLES = {
   limit: { en: "Recording limit reached", de: "Aufnahmelimit erreicht" },
   finished_video: { en: "Not a live stream", de: "Kein Livestream" },
   service_missing: { en: "Service not installed", de: "Dienst nicht installiert" },
+  extension_update: { en: "Extension update available", de: "Update für eine Erweiterung" },
+  extension_failed: { en: "Extension update failed", de: "Update einer Erweiterung fehlgeschlagen" },
   // Settings' Send test
   test: { en: "Notifications work on this device", de: "Benachrichtigungen funktionieren auf diesem Gerät" },
 };

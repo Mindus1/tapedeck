@@ -454,14 +454,14 @@ test("the activity filter hides kinds, also further back, and stays after a relo
   await expect(page.getByText("Vexa: cleanup moved 1 recording to the trash")).toBeHidden();
   expect(asked.at(-1)).toBe("?kinds=raid");
   await page.reload();
-  await expect(page.getByRole("button", { name: "1 of 25 events" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "1 of 27 events" })).toBeVisible();
   await expect(page.getByText("Fern raided Vexa: recording Vexa's stream")).toBeVisible();
   await expect(page.getByText("Vexa: cleanup moved 1 recording to the trash")).toBeHidden();
   expect(asked.every((q) => q === "" || q.startsWith("?kinds=raid"))).toBe(true);
   // the hidden kinds are in the address, and an address that names them wins over what the browser kept
   await expect(page).toHaveURL(/\/activity\?hidden=.*cleanup/);
   await page.goto("/activity?hidden=raid");
-  await expect(page.getByRole("button", { name: "24 of 25 events" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "26 of 27 events" })).toBeVisible();
   await expect(page.getByText("Vexa: cleanup moved 1 recording to the trash")).toBeVisible();
   await expect(page.getByText("Fern raided Vexa: recording Vexa's stream")).toBeHidden();
 });

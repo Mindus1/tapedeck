@@ -54,6 +54,7 @@ export type Service = {
   icon?: ServiceIcon; // an added service's own mark
   held?: Record<string, Text>; // what to call the reasons a stream is on but can't be recorded; added services' only
   problem: Text | null; // why an added service's checks fail
+  update: string | null; // the version of an added service's update that waits to be installed
 };
 
 // An SVG path on a 24 by 24 grid, and its color as #rrggbb.
@@ -68,6 +69,7 @@ export type Extension = {
   name: string;
   version: string;
   catalog: string | null; // the address of the one it came from; null: put in its folder by hand
+  auto_update: boolean; // whether its updates are installed without anyone asking
   about: Text | null;
   problem: Text | null; // why its checks fail, or what is only partly working
   // value: a proxy's without its password, a secret's never

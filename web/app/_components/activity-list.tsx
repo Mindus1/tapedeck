@@ -20,6 +20,7 @@ const ICON: Record<string, ReactNode> = {
   disk: <AlertIcon className="text-warn" />,
   login_locked: <AlertIcon className="text-warn" />,
   service_missing: <AlertIcon className="text-warn" />,
+  extension_failed: <AlertIcon className="text-warn" />,
 };
 
 // entries about one recording that link to it
