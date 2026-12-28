@@ -81,13 +81,13 @@ export function serviceChecks(s: Settings, services: Service[], channels: Record
 
   if (s.kick_error) add("kick", "Kick", "warn", serverText(s.kick_error, t), true);
   else add("kick", "Kick", "ok", withoutSetup(channels.kick, t) + (s.kick_token_set ? ` · ${t("account token set")}` : ""));
-  // whether streamlink and yt-dlp are there is the system's check
-  add("other", t("Other sites"), "ok", withoutSetup(channels.other, t));
   for (const { id, name, problem } of services.filter((service) => !service.built_in && service.id !== "missing")) {
     const n = channels[id] ?? 0;
     if (problem) add(id, name, "warn", serverText(textIn(problem, lang), t), true);
     else add(id, name, "ok", n === 0 ? t("Installed") : n === 1 ? t("Installed · 1 channel") : t("Installed · {n} channels", { n }));
   }
+  // whether streamlink and yt-dlp are there is the system's check
+  add("other", t("Other sites"), "ok", withoutSetup(channels.other, t));
   if (channels.missing) add("extensions", t("Extensions"), "warn", missingText(channels.missing, t));
   return out;
 }

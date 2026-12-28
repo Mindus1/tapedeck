@@ -77,6 +77,10 @@ test("an extension is installed from a catalog, updated and removed", async ({ p
   await expect(page.getByRole("heading", { name: "Demo", level: 2 })).toBeVisible();
   const nav = page.getByRole("navigation", { name: "Settings" });
   await expect(nav.getByRole("link", { name: "Demo" }).locator("svg path")).toHaveAttribute("d", manifest.icon.path);
+  // before the other sites, which stand for what has no service of its own, in the nav as in the sidebar's card
+  const order = [/^Twitch/, /^YouTube/, /^Kick/, /^Demo/, /^Other sites/];
+  await expect(nav.getByRole("group").getByRole("link")).toHaveText(order);
+  await expect(page.locator("[role=tooltip] li")).toHaveText(order);
   await page.getByRole("textbox", { name: "Server" }).fill("http://127.0.0.1:9");
 
   // the edit that isn't saved yet neither gets in the way of an update nor outlives the extension
