@@ -229,7 +229,7 @@ test("a channel's simulcast twin is saved with its rules", async ({ page }) => {
   const header = page.locator("section").first();
   // without twins: its own link, no platform mark (the link's only icon is the external one)
   // what the links read (the external icon's joiner aside)
-  const links = (...texts: string[]) => texts.map((text) => new RegExp(`^${text.replace(/[./]/g, "\\$&")}\\W?$`));
+  const links = (...texts: string[]) => texts.map((text) => new RegExp(`^${RegExp.escape(text)}\\W?$`));
   await expect(header.getByRole("link")).toHaveText(links("youtube.com/@LofiGirl"));
   await expect(header.getByRole("link").locator("svg")).toHaveCount(1);
   await page.getByText("Chat", { exact: true }).click();

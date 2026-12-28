@@ -31,6 +31,20 @@ Pull requests are squashed into one commit named after their title. The titles f
 
 An area in parentheses is optional: `fix(player): keep the volume between recordings`. Write the title for someone who reads the changelog and doesn't know the code.
 
+## AI tools
+
+You may use them, but the work is yours: you have read it, understood it and tested it, and you answer the questions about it.
+
+**No commit names an AI tool as author or co-author**, and no pull request description says that one generated it. That goes for every tool: no `Co-Authored-By: Claude`, Copilot, Codex, Cursor, Gemini or any other, and no "Generated with …" line. A check refuses pull requests that have one.
+
+Most tools have a setting for it. In Claude Code, it is this in `~/.claude/settings.json`:
+
+```json
+{ "attribution": { "commit": "", "pr": "" } }
+```
+
+If a credit is in a commit already, remove it (`git commit --amend`, or `git rebase -i` for older ones) and force-push your branch.
+
 ## License
 
 Tapedeck is under the [MIT License](LICENSE), and so is what you contribute. A new dependency needs a license that fits, see [Development](docs/development.md#licenses).

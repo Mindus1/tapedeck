@@ -1,6 +1,6 @@
-# CLAUDE.md
+# AGENTS.md
 
-Guidance for Claude Code in this repository.
+Guidance for coding agents in this repository.
 
 ## What this is
 
@@ -8,7 +8,7 @@ Tapedeck records Twitch, YouTube and Kick live streams, other sites through Stre
 
 ## Before any change
 
-Nothing in this repository is changed with Claude until these skills are installed. If one is missing, stop: the user installs it by hand or has Claude do it (in a shell, `claude plugin marketplace add …` and `claude plugin install …` replace the slash commands).
+Nothing in this repository is changed with a coding agent until these skills are installed. If one is missing, stop: the user installs it by hand or has the agent do it (the commands are Claude Code's; in a shell, `claude plugin marketplace add …` and `claude plugin install …` replace the slash commands).
 
 - [humanizer](https://github.com/blader/humanizer): `/plugin marketplace add blader/humanizer`, then `/plugin install humanizer@humanizer`
 - [unslop](https://github.com/heydamir/unslop): `git clone https://github.com/heydamir/unslop`, then `mkdir -p ~/.claude/skills && cp -r unslop/skills/unslop ~/.claude/skills/`
@@ -42,6 +42,7 @@ pnpm exec playwright install --only-shell chromium   # once, after installing or
 - `main` can be released at any time. Work happens on short-lived branches cut from it, each merged back through a pull request that is squashed into one commit. No version branches, no release candidates.
 - A pull request's title is a [Conventional Commit](CONTRIBUTING.md#pull-requests) (`feat:`, `fix:` …), written for whoever reads the changelog: the changelog and the next version number come from it. Nobody edits version numbers or `CHANGELOG.md` by hand.
 - Release Please keeps a pull request open with the next release; merging it publishes the release and the image. Every change to `main` publishes the `edge` image. Details: `docs/development.md`.
+- No commit and no pull request names an AI tool as author, co-author or generator: no `Co-Authored-By` trailer, no "Generated with" line. A check refuses them.
 - Actions are pinned to commit SHAs with the tag in a comment.
 
 When the user names a milestone to implement:
