@@ -18,7 +18,7 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     process::{Child, Command},
-    sync::oneshot,
+    sync::{oneshot, watch},
 };
 
 pub(crate) type BoxErr = Box<dyn std::error::Error + Send + Sync>;
@@ -178,16 +178,55 @@ pub fn download_rate(s: &St) -> Option<u64> {
     download_rate_mb(s).map(|mb| ((mb * 1e6).round() as u64).max(1))
 }
 
+/// Which channels' platforms a poll asks. The others are unknown to it.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Part {
+    All,
+    AllButKick,
+    /// Beside a poll of the others, and when that one began: `sites::polled` goes by the answers of both.
+    Kick(Instant),
+}
+
+impl Part {
+    fn asks(self, login: &str) -> bool {
+        match self {
+            Part::All => true,
+            Part::AllButKick => Platform::of(login) != Platform::Kick,
+            Part::Kick(_) => Platform::of(login) == Platform::Kick,
+        }
+    }
+}
+
 pub async fn poll_loop(s: St) {
+    let (due, kick) = watch::channel(Instant::now());
+    tokio::spawn(kick_loop(s.clone(), kick));
     loop {
         let started = tokio::time::Instant::now();
-        if let Err(e) = tick(&s, None).await {
+        // who gets one of a limited number of slots takes every platform's answers
+        let part = if max_recordings(&s).is_some() {
+            Part::All
+        } else {
+            due.send_replace(started.into_std());
+            Part::AllButKick
+        };
+        if let Err(e) = tick_part(&s, None, part).await {
             warn!("poll: {e}");
         }
         tokio::select! {
             _ = tokio::time::sleep_until(started + Duration::from_secs(poll_interval(&s))) => {}
             // a wake while the tick ran is kept, so the next tick follows at once
             _ = s.wake.notified() => {}
+        }
+    }
+}
+
+/// Polls Kick's channels each time a poll of the others begins, beside it: Kick is asked for one channel after the other,
+/// which takes a while for many. Polls that begin during a round make one more right after it, not one each.
+async fn kick_loop(s: St, mut due: watch::Receiver<Instant>) {
+    while due.changed().await.is_ok() {
+        let began = *due.borrow_and_update();
+        if let Err(e) = tick_part(&s, None, Part::Kick(began)).await {
+            warn!("poll: Kick: {e}");
         }
     }
 }
@@ -268,15 +307,19 @@ fn captures(s: &St, only: Option<&str>) -> Vec<(String, i64, String)> {
 
 /// One poll of all channels, or of `only` one.
 pub(crate) async fn tick(s: &St, only: Option<&str>) -> Result<(), BoxErr> {
+    tick_part(s, only, Part::All).await
+}
+
+pub(crate) async fn tick_part(s: &St, only: Option<&str>, part: Part) -> Result<(), BoxErr> {
     let schedules = db::schedules(&s.db.lock().unwrap(), only)?;
     let unfinished = unfinished(s, only)?;
-    if schedules.is_empty() && unfinished.is_empty() {
-        if only.is_none() {
+    if !schedules.iter().map(|sch| &sch.login).chain(unfinished.iter().map(|u| &u.1)).any(|login| part.asks(login)) {
+        if only.is_none() && !matches!(part, Part::Kick(_)) {
             note_errors(s, Default::default());
         }
         return Ok(());
     }
-    let mut polled = poll_platforms(s, only, &schedules, &unfinished).await;
+    let mut polled = poll_platforms(s, only, part, &schedules, &unfinished).await;
     // while this waited for the platforms, the other poll may have started a capture and someone changed a schedule
     let _turn = s.deciding.lock().unwrap();
     let k = Known::read(s, only)?;
@@ -295,9 +338,9 @@ struct Polled {
     live: HashMap<String, Vec<twitch::StreamInfo>>,
     /// The scheduled YouTube videos.
     upcoming: HashSet<String>,
-    /// The channels whose platform didn't answer, or whose schedules changed meanwhile (`tick`): unknown this tick, not offline,
-    /// and nothing about them is decided. Those whose service isn't installed are here too, though their recordings are saved
-    /// (`to_join`).
+    /// The channels whose platform didn't answer or wasn't asked (`Part`), or whose schedules changed meanwhile (`tick`):
+    /// unknown this tick, not offline, and nothing about them is decided. Those whose service isn't installed are here too, though
+    /// their recordings are saved (`to_join`).
     unknown: HashSet<String>,
 }
 
@@ -315,15 +358,16 @@ fn note_errors(s: &St, errors: crate::PollErrors) {
     }
 }
 
-async fn poll_platforms(s: &St, only: Option<&str>, schedules: &[db::Schedule], unfinished: &[Unfinished]) -> Polled {
+async fn poll_platforms(s: &St, only: Option<&str>, part: Part, schedules: &[db::Schedule], unfinished: &[Unfinished]) -> Polled {
     let mut logins: Vec<String> = schedules.iter().map(|sch| sch.login.clone()).chain(unfinished.iter().map(|u| u.1.clone())).collect();
     logins.sort();
     logins.dedup();
+    let not_asked: Vec<String> = logins.extract_if(.., |login| !part.asks(login)).collect();
     let of = |platform| logins.iter().filter(|l| Platform::of(l) == platform).cloned().collect::<Vec<String>>();
     let (twitch_logins, youtube_keys, kick_keys, other_keys) =
         (of(Platform::Twitch), of(Platform::YouTube), of(Platform::Kick), of(Platform::Other));
     let running = captures(s, only);
-    let began = std::time::Instant::now();
+    let began = if let Part::Kick(began) = part { began } else { Instant::now() };
     let mut live: HashMap<String, Vec<twitch::StreamInfo>> = HashMap::new();
     let mut unknown: HashSet<String> = HashSet::new();
     // videos YouTube's /live address may not lead to: claimed, unfinished or being captured
@@ -350,6 +394,8 @@ async fn poll_platforms(s: &St, only: Option<&str>, schedules: &[db::Schedule], 
         if kick_keys.is_empty() {
             return None;
         }
+        // one round at a time, also when a recording limit is set while Kick is polled on its own
+        let _round = if only.is_none() { Some(s.kick.round.lock().await) } else { None };
         Some(crate::kick::status(s, &kick_keys).await)
     };
     // all of them at the same time: a platform that answers slowly then holds up nothing but the tick's end
@@ -379,17 +425,18 @@ async fn poll_platforms(s: &St, only: Option<&str>, schedules: &[db::Schedule], 
         live.extend(status.live);
         unknown.extend(status.unknown);
     }
-    // one channel's check says nothing about the others
-    if only.is_none() {
+    // one channel's check says nothing about the others, nor does Kick's, which keeps its own
+    if only.is_none() && !matches!(part, Part::Kick(_)) {
         note_errors(s, errors);
     }
     // nobody to ask, so nothing is decided about their schedules; their recordings are saved (`to_join`)
     unknown.extend(logins.iter().filter(|l| matches!(Platform::of(l), Platform::Missing(_))).cloned());
-    let mut extensions = false;
+    // an extension's answers, and Kick's where it is polled beside this
+    let mut later = part == Part::AllButKick && !not_asked.is_empty();
     for program in s.extensions.all() {
         let keys = of(Platform::Extension(program.manifest));
         if !keys.is_empty() {
-            extensions = true;
+            later = true;
             let status = services::extension::status(s, &program, &keys, only.is_none().then_some(began));
             live.extend(status.live);
             unknown.extend(status.unknown);
@@ -397,13 +444,14 @@ async fn poll_platforms(s: &St, only: Option<&str>, schedules: &[db::Schedule], 
     }
     // whether those platforms answered tells a site that is down from Tapedeck's own connection being down
     if only.is_none() {
-        crate::sites::polled(s, began, extensions);
+        crate::sites::polled(s, began, later);
     }
     if !other_keys.is_empty() {
         let status = crate::sites::status(s, &other_keys);
         live.extend(status.live);
         unknown.extend(status.unknown);
     }
+    unknown.extend(not_asked);
     Polled { live, upcoming, unknown }
 }
 
@@ -2208,6 +2256,12 @@ pub(crate) mod tests {
         tick(&s, None).await.unwrap();
         assert_eq!(told(), 0, "the same again is no news");
         assert_eq!(s.poll_errors.lock().unwrap().youtube, None);
+        // nor does Kick's own poll say anything about it, with or without channels there
+        tick_part(&s, None, Part::Kick(Instant::now())).await.unwrap();
+        seed(&s, "INSERT INTO schedules(login, kind, quality) VALUES ('kick:gone', 'always', 'best')");
+        tick_part(&s, None, Part::Kick(Instant::now())).await.unwrap();
+        assert!(twitch().is_some());
+        assert_eq!(told(), 0);
         *live.lock().unwrap() = Some(vec![]);
         tick(&s, None).await.unwrap();
         assert_eq!((twitch(), told()), (None, 1));
@@ -3339,6 +3393,87 @@ pub(crate) mod tests {
         *s.token.lock().await = None;
         tick(&s, None).await.unwrap(); // nothing to look at: no requests
         assert!(s.token.lock().await.is_none());
+    }
+
+    /// A state as `mock`'s, with chan live on Twitch, whose Kick answers a request once the semaphore has a permit for it;
+    /// the most requests Kick had at once, and how many in all.
+    async fn slow_kick() -> (St, Arc<tokio::sync::Semaphore>, Arc<Mutex<(usize, usize)>>) {
+        let (answers, asked) = (Arc::new(tokio::sync::Semaphore::new(0)), Arc::new(Mutex::new((0, 0))));
+        let (turn, log, open) = (answers.clone(), asked.clone(), Arc::new(Mutex::new(0)));
+        let answer = get(move |slug: axum::extract::Path<String>| async move {
+            {
+                let (mut open, mut log) = (open.lock().unwrap(), log.lock().unwrap());
+                *open += 1;
+                *log = (log.0.max(*open), log.1 + 1);
+            }
+            turn.acquire().await.unwrap().forget();
+            *open.lock().unwrap() -= 1;
+            crate::kick::tests::channel_answer(slug).await
+        });
+        let (mut s, _) = mock(&[stream("chan", "s1")]).await;
+        let kick = crate::test_serve(axum::Router::new().route("/api/v2/channels/{slug}", answer)).await;
+        Arc::get_mut(&mut s).unwrap().urls.kick = kick;
+        (s, answers, asked)
+    }
+
+    #[tokio::test]
+    async fn the_other_platforms_do_not_wait_for_kick() {
+        let (s, answers, asked) = slow_kick().await;
+        seed(
+            &s,
+            "INSERT INTO schedules(login, kind, quality, last_stream_id) VALUES ('chan', 'always', 'best', NULL), ('kick:xqc', 'always', 'best', NULL),
+                ('kick:trainwreckstv', 'current', 'best', 's0')",
+        );
+        let poller = tokio::spawn(poll_loop(s.clone()));
+        let recorded = || one::<Option<String>>(&s, "SELECT group_concat(login) FROM (SELECT login FROM history ORDER BY login)");
+        let started = until(|| recorded().as_deref() == Some("chan"));
+        tokio::time::timeout(Duration::from_secs(10), started).await.expect("the poll waited for Kick");
+        // Kick's channels are unknown until their answers are in, not offline: the "this stream" of one stays
+        assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM schedules"), 3);
+        // settings saved while Kick is being asked: it is asked once more after, however often the others are
+        for _ in 0..3 {
+            s.wake.notify_one();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        answers.add_permits(2);
+        until(|| recorded().as_deref() == Some("chan,kick:xqc")).await;
+        assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM schedules"), 2);
+        answers.add_permits(10);
+        until(|| asked.lock().unwrap().1 == 3).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        poller.abort();
+        assert_eq!(*asked.lock().unwrap(), (1, 3));
+    }
+
+    #[tokio::test]
+    async fn a_slot_is_given_out_once_kick_has_answered_too() {
+        let (s, answers, _) = slow_kick().await;
+        s.set_setting("max_recordings", "1").unwrap();
+        seed(&s, "INSERT INTO schedules(login, kind, quality) VALUES ('chan', 'always', 'best'), ('kick:xqc', 'always', 'best')");
+        // a restart ended xqc's capture, whose slot is still its own
+        waiting_as(&s, 1, "kick:xqc", "135685949");
+        let poller = tokio::spawn(poll_loop(s.clone()));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM history WHERE login = 'chan'"), 0, "Kick hasn't answered yet");
+        answers.add_permits(1);
+        until(|| texts(&s, "limit") == ["Not recording chan: the recording limit (1) is reached"]).await;
+        poller.abort();
+        assert!(tried(&s, 1));
+    }
+
+    #[tokio::test]
+    async fn one_poll_at_a_time_asks_kick_about_every_channel() {
+        let (s, answers, asked) = slow_kick().await;
+        seed(&s, "INSERT INTO schedules(login, kind, quality) VALUES ('kick:xqc', 'always', 'best')");
+        // a recording limit is set while Kick is polled on its own
+        let let_go = async {
+            until(|| asked.lock().unwrap().1 > 0).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            answers.add_permits(2);
+        };
+        let (alone, all, ()) = tokio::join!(tick_part(&s, None, Part::Kick(Instant::now())), tick(&s, None), let_go);
+        assert!(alone.is_ok() && all.is_ok());
+        assert_eq!(*asked.lock().unwrap(), (1, 2));
     }
 
     #[tokio::test]
