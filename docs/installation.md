@@ -52,7 +52,7 @@ The compose file publishes port **8080** on all network interfaces. To use anoth
 > [!WARNING]
 > Until you set an admin password under **Settings → Login and access**, anyone on your network can open the web UI, see your Twitch credentials and delete recordings. To keep it on this machine only, change the mapping to `127.0.0.1:8080:8080`. To expose it safely, put it behind a reverse proxy that handles authentication.
 
-**Other tags:** each release also has its version (`0.2.0`, `0.2`), and `edge` is the development version, rebuilt with every change. Put one in `image:` in `compose.yaml` to stay on it. An older version doesn't open a database that a newer one has changed: keep a copy of `config/` before you try `edge`.
+**Other tags:** each release also has its version (`0.2.0`, `0.2`), and `edge` is the development version, rebuilt with every change. Put one in `image:` in `compose.yaml` to stay on it. An older version doesn't open a database that a newer one has changed: [how to go back](troubleshooting.md#going-back-to-an-older-version).
 
 Run `docker compose pull && docker compose up -d` to update (or `git pull && docker compose up -d --build` when you build it yourself). A recording that is running during the restart continues when the container comes back up, and the restart gap is filled in from the VOD once the stream is over (if the channel keeps VODs).
 
@@ -101,7 +101,7 @@ The container's console in the Proxmox web UI opens logged in as root. Anyone al
 
 Environment variables replace the defaults: `CTID`, `CT_HOSTNAME`, `BRIDGE`, `IP`, `GATEWAY`, `STORAGE`, `DISK`, `CORES`, `MEMORY`, `RECORDINGS`, `GPU`, `TIMEZONE`, `TEMPLATE_STORAGE` and `REPO`, e.g. `STORAGE=local-zfs bash create-lxc.sh`. With `--yes` it creates the container from them without asking.
 
-**Update:** `tapedeck update` fetches the latest release, updates Rust to the latest stable release with rustup, rebuilds while the old version keeps running, and restarts the service. If the build fails, the old version stays installed; run it again once the cause is fixed. `tapedeck update main` switches to the development version, which later updates then follow until `tapedeck update <version>` (`v0.2.0`) switches to a release. An older version doesn't open a database that a newer one has changed, so make a backup in the menu before you try main. There, **Update** offers the latest releases and main. `install-alpine.sh` also works on its own on any Alpine machine, run as root from a clone.
+**Update:** `tapedeck update` fetches the latest release, updates Rust to the latest stable release with rustup, rebuilds while the old version keeps running, and restarts the service. If the build fails, the old version stays installed; run it again once the cause is fixed. `tapedeck update main` switches to the development version, which later updates then follow until `tapedeck update <version>` (`v0.2.0`) switches to a release. An older version doesn't open a database that a newer one has changed: [how to go back](troubleshooting.md#going-back-to-an-older-version). In the menu, **Update** offers the latest releases and main. `install-alpine.sh` also works on its own on any Alpine machine, run as root from a clone.
 
 **Update only Streamlink or yt-dlp:** Settings › Backup and system › **Check for updates**, then **Update** beside the tool. It runs pip in `/opt/tapedeck/venv`, without a restart; a running recording may start a new part. Updating Tapedeck sets both back to the versions it was tested with.
 

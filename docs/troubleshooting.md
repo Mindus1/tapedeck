@@ -70,6 +70,18 @@ At start, the container hands `/config` and the top of `/recordings` to that use
 Without an admin password, Tapedeck answers only on IP addresses and local names (`localhost`, `nas.local` …), so a website you visit can't reach it through your browser. Opened under another name, such as a public domain or a tailnet name, it refuses. Set an admin password under **Settings › Login and access** (open Tapedeck by its IP address for that), or name the address in `ALLOWED_HOSTS` (see [Installation](installation.md#backend-environment-variables)). The same holds with `AUTH_PROXY_HEADER` and no `TRUSTED_PROXIES`.
 </details>
 
+<details id="going-back-to-an-older-version">
+<summary><b>Going back to an older version</b></summary>
+
+An older version doesn't open a database that a newer one has changed. Before an update changes it, Tapedeck copies it to `tapedeck-before-update.db` in the config folder; the next such update replaces that copy. To go back:
+
+1. Stop Tapedeck.
+2. In the config folder, put `tapedeck-before-update.db` in the place of `tapedeck.db`.
+3. Start the older version: its tag in `image:` in `compose.yaml`, `./install.sh --version v0.2.0`, or `tapedeck update v0.2.0`.
+
+What changed since the update is lost, and recordings made since then stay on the disk without being in the Library.
+</details>
+
 <details>
 <summary><b>I forgot the admin password</b></summary>
 
