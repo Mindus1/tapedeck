@@ -316,7 +316,11 @@ mod tests {
         scripted(&s, "romeo2", "");
         // a channel's key is one also where the prefix is the id
         assert!(crate::services::is_added_key("romeo2:Anna"));
+        // other sites come after every service that has a name, and what isn't installed after them
+        crate::seed(&s, "INSERT INTO history(login, started_at, status) VALUES ('zx:one', 0, 'done')");
         let services = call(&s, "GET", "/services", None, None).await.json();
+        let ids: Vec<&str> = services.as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["twitch", "youtube", "kick", "romeo2", "other", "missing"]);
         let found = services.as_array().unwrap().iter().find(|p| p["id"] == "romeo2").unwrap();
         assert_eq!(
             (&found["prefix"], &found["built_in"], &found["chat"], &found["held"]),
