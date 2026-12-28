@@ -37,7 +37,11 @@ test("a tab in the background asks for nothing, and at once when it is shown aga
   // a proxy that holds it back: it never opens
   await page.route("**/api/events", () => {});
   const asked: string[] = [];
-  page.on("request", (request) => new URL(request.url()).pathname.startsWith("/api/") && asked.push(new URL(request.url()).pathname));
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    // pictures load when the browser gets to them
+    if (pathname.startsWith("/api/") && request.resourceType() !== "image") asked.push(pathname);
+  });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Up next" })).toBeVisible();
   await expect.poll(() => asked).toContain("/api/announced"); // the last the page asks for
