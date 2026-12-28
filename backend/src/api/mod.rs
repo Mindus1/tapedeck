@@ -310,7 +310,10 @@ async fn channel_key(s: &St, input: &str) -> Result<(String, Option<String>), Ap
         })?;
         return Ok((format!("{}{channel}", youtube::PREFIX), video));
     }
-    if let Some(program) = services::extension::of_input(s, input).filter(|_| parse_channel(input).is_none()) {
+    // a typed key may be written as people write the name, and only its program knows how it is kept: without its answer the
+    // channel could be added a second time. One on the list stays as it is.
+    let listed = !db::schedules(&s.db.lock().unwrap(), Some(input.trim()))?.is_empty();
+    if let Some(program) = services::extension::of_input(s, input).filter(|_| !listed) {
         let key = program.resolve(input).await.map_err(upstream)?;
         return Ok((key.ok_or_else(|| not_found(format!("This is no address of a {} channel", program.manifest.name)))?, None));
     }
