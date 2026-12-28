@@ -25,7 +25,7 @@ pub struct ChatLine {
     /// `name/version,…` as Twitch sends them; YouTube's are `broadcaster`, `moderator`, `verified`, `member`, and an
     /// extension's are those the web knows (`BADGES` there).
     pub badges: String,
-    /// Where it came from: `yt` for YouTube, `kick` for Kick, an extension's prefix (`Platform::chat_src`); Twitch's lines have none.
+    /// Where it came from: `yt` for YouTube, `kick` for Kick, an extension's prefix (`src_of`); Twitch's lines have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub src: Option<String>,
     /// `superchat`, `sticker`, `member` or `gift`; a plain message has none.
@@ -112,6 +112,12 @@ pub fn text(file: &Path) -> String {
 /// The messages in a chat file, in the order they were saved; none when there is no file.
 pub fn lines(file: &Path) -> Vec<ChatLine> {
     text(file).lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+/// What the lines of a channel's chat are marked with (`ChatLine::src`): what its key starts with, also when its service isn't
+/// installed. Twitch's have none.
+pub fn src_of(login: &str) -> Option<&str> {
+    login.split_once(':').map(|(prefix, _)| prefix)
 }
 
 /// When the last saved message from `src` in a chat file was sent.

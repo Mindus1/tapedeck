@@ -149,7 +149,11 @@ def chat():
     # only what is new from here on: the file doesn't tell when the messages before were written
     seen = len(messages())
     while not over.wait(1):
-        written = messages()
+        try:
+            written = messages()
+        except OSError as error:
+            log(f"the chat can't be read: {error}")
+            continue
         for message in written[seen:]:
             send(json.loads(message))
         seen = len(written)

@@ -339,17 +339,6 @@ impl Platform {
         }
     }
 
-    /// What a saved chat line from this platform is marked with (`ChatLine::src`): what its keys start with, without the
-    /// colon. Twitch's lines are not marked.
-    pub fn chat_src(self) -> Option<&'static str> {
-        match self {
-            Platform::YouTube => Some("yt"),
-            Platform::Kick => Some("kick"),
-            Platform::Extension(manifest) => Some(&manifest.prefix),
-            Platform::Twitch | Platform::Other | Platform::Missing(_) => None,
-        }
-    }
-
     /// Whether it keeps past streams that can be listed, downloaded and used to fill gaps.
     pub fn has_vods(self) -> bool {
         match self {

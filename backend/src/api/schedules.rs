@@ -717,8 +717,8 @@ pub(super) async fn put_rules(
     let mut wanted = Vec::new();
     for input in std::mem::take(&mut r.twins).iter().filter(|t| !t.trim().is_empty()) {
         let twin = if before.contains(input) { input.clone() } else { channel_key(&s, input).await?.0 };
-        if !before.contains(&twin) && matches!(Platform::of(&twin), Platform::Missing(_)) {
-            return Err(services::LookupError::NotInstalled.into());
+        if twin != login && !before.contains(&twin) {
+            channels::can_twin(&twin).and_then(|()| channels::can_twin(&login)).map_err(bad)?;
         }
         if twin != login && !wanted.contains(&twin) {
             wanted.push(twin);
