@@ -966,6 +966,7 @@ const de: Record<string, string> = {
   "The Client Secret is missing": "Das Client-Secret fehlt",
   "Saving to {path} · checking every {interval}": "Speichert in {path} · prüft alle {interval}",
   "Disk space": "Speicherplatz",
+  "Disks": "Laufwerke",
   "Archive disk": "Archiv-Laufwerk",
   "{size} free · full in about {n} days": "{size} frei · voll in etwa {n} Tagen",
   "{size} free · full in about a day": "{size} frei · voll in etwa einem Tag",
@@ -1412,6 +1413,8 @@ const de: Record<string, string> = {
   "{name}: the stream is over but its site still shows it, so nothing more is recorded until it goes offline":
     "{name}: Der Stream ist vorbei, aber seine Seite zeigt ihn noch, deshalb wird nichts mehr aufgenommen, bis sie offline ist",
   "{name}: recording, but less than 20 GB are free": "{name}: nimmt auf, aber weniger als 20 GB sind frei",
+  "{name}: recording to {folder}, where the earlier recordings are missing. Is its drive connected?":
+    "{name}: nimmt nach {folder} auf, wo die früheren Aufnahmen fehlen. Ist das Laufwerk verbunden?",
   "{name}: cleanup moved 1 recording to the trash": "{name}: Aufräumen hat 1 Aufnahme in den Papierkorb verschoben",
   "{name}: cleanup moved {n} recordings to the trash": "{name}: Aufräumen hat {n} Aufnahmen in den Papierkorb verschoben",
   "1 recording moved to the archive folder": "1 Aufnahme in den Archivordner verschoben",
