@@ -579,6 +579,48 @@ pub(super) fn clear(dir: &Path, keep: &str) {
     }
 }
 
+/// Ends what still runs of an extension that isn't in service any more, its recordings with it.
+async fn end_all(s: &St, program: &Program) {
+    let running = captures(s, &program.manifest.id);
+    services::link(&program.manifest.prefix, &program.manifest.id);
+    super::no_need_to_tell(s, &program.manifest.prefix);
+    for login in &running {
+        s.kill(login);
+    }
+    program.stop();
+    let ending = || {
+        let open = "SELECT EXISTS(SELECT 1 FROM recording_parts p JOIN history h ON h.id = p.history_id
+                     WHERE p.ended_at IS NULL AND substr(h.login, 1, length(?1)) = ?1)";
+        s.db.lock().unwrap().query_row(open, [&program.manifest.key_prefix], |r| r.get(0)).unwrap_or(false)
+    };
+    // its files are in use until then
+    for _ in 0..300 {
+        if running.is_empty() || !ending() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Reads the extensions' folder again, as a start of Tapedeck does, for what someone changed in it by hand: every program
+/// starts anew, and what is gone is out of service. One that can't be used any more goes on as it was. Running captures stay
+/// with the program they began with.
+pub async fn reload(s: &St) {
+    let _alone = by_hand(s).await;
+    s.extensions.broken.lock().unwrap().clear();
+    let there = |program: &Arc<Program>| folder(&s.config_dir).join(&program.manifest.id).join(INSTALLED).is_file();
+    // first, as a new one may have its prefix
+    for program in s.extensions.all().into_iter().filter(|program| !there(program)) {
+        s.extensions.running.lock().unwrap().remove(&program.manifest.id);
+        end_all(s, &program).await;
+        info!("extension {}: its folder is gone", program.manifest.name);
+    }
+    super::start_all(s);
+    s.changed("services");
+    s.changed("schedules");
+    s.wake.notify_one();
+}
+
 /// Takes an extension out of service. Its running recordings are saved with what they have; its channels, their recordings and
 /// all settings stay, for when it is installed again.
 pub async fn remove(s: &St, id: &str) -> Result<(), String> {
@@ -591,26 +633,8 @@ pub async fn remove(s: &St, id: &str) -> Result<(), String> {
     if program.is_none() && !known {
         return Err("No such extension".into());
     }
-    let running = captures(s, id);
     if let Some(program) = &program {
-        services::link(&program.manifest.prefix, &program.manifest.id);
-        super::no_need_to_tell(s, &program.manifest.prefix);
-        for login in &running {
-            s.kill(login);
-        }
-        program.stop();
-        let ending = || {
-            let open = "SELECT EXISTS(SELECT 1 FROM recording_parts p JOIN history h ON h.id = p.history_id
-                         WHERE p.ended_at IS NULL AND substr(h.login, 1, length(?1)) = ?1)";
-            s.db.lock().unwrap().query_row(open, [&program.manifest.key_prefix], |r| r.get(0)).unwrap_or(false)
-        };
-        // its files are in use until then
-        for _ in 0..300 {
-            if running.is_empty() || !ending() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        end_all(s, program).await;
     }
     // without it nothing is loaded at the next start, whatever else is left
     let _ = tokio::fs::remove_file(dir.join(INSTALLED)).await;
