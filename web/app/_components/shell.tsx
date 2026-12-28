@@ -383,7 +383,7 @@ export function LogOut({ role, name }: { role: Me["role"]; name: Me["name"] }) {
     }
     loggingOut.current = true;
     if (device) await within3s(device.unsubscribe());
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a full load closes the event stream
+    // a full load closes the event stream
     location.href = "/login";
   };
   const viewer = role === "viewer";

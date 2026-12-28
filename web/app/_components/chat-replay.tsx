@@ -60,7 +60,6 @@ function Badge({ name, picture, twitch, t }: { name: string; picture?: BadgePict
   const [broken, setBroken] = useState(false);
   if (picture && !broken)
     return (
-      // eslint-disable-next-line @next/next/no-img-element -- badge pictures from Twitch's or YouTube's CDN
       <img
         src={picture.url}
         alt={picture.title}
@@ -127,7 +126,6 @@ function renderText(m: ChatMessage, emotes: EmoteMap, found: string[] = []): Rea
     text.split(/(\s+|:[\w-]+:)/).forEach((w, i) => {
       // own keys only: "constructor" or "toString" would find what every object inherits
       const url = (m.emoji && Object.hasOwn(m.emoji, w) ? m.emoji[w] : undefined) ?? emotes.get(w);
-      // eslint-disable-next-line @next/next/no-img-element -- emote images from YouTube, 7TV, BTTV or FFZ
       if (url) out.push(<img key={`${key}-${i}`} src={url} alt={w} title={w} className="inline h-7 align-middle" />);
       else if (found.some((word) => w.toLowerCase().includes(word))) out.push(<mark key={`${key}-${i}`} className={marked}>{w}</mark>);
       else out.push(w);
@@ -137,7 +135,6 @@ function renderText(m: ChatMessage, emotes: EmoteMap, found: string[] = []): Rea
     words(chars.slice(at, e.start).join(""), `t${at}`);
     const name = chars.slice(e.start, e.end + 1).join("");
     out.push(
-      // eslint-disable-next-line @next/next/no-img-element -- emote images from Twitch's CDN
       <img
         key={`e${e.start}`}
         src={`https://static-cdn.jtvnw.net/emoticons/v2/${e.id}/default/dark/1.0`}

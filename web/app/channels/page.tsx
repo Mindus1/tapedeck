@@ -259,7 +259,7 @@ function useRemovalFailures(all: ChannelGroup[]) {
           : t("{name}: {n} recordings couldn't be moved to the trash: {error}", { name: g.display_name, n, error: why }),
       );
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` names what `running` and `failed` hold
+    // oxlint-disable-next-line react/exhaustive-deps -- `key` names what `running` and `failed` hold
   }, [key, toast, t]);
 }
 
