@@ -175,6 +175,7 @@ test.describe("the focus", () => {
   });
 
   test("is never behind the bars at the page's edges", async ({ page }) => {
+    test.slow(); // some 200 steps, each looked at
     for (const n of [1, 2, 3, 4]) seedRecording({ title: `Edge ${n}` });
     const walk = async (steps: number) => {
       const hidden: string[] = [];
