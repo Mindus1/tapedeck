@@ -359,6 +359,40 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "runs python"]
+    async fn a_typed_key_and_a_link_add_the_same_channel() {
+        let (server, _) = channels(json!({ "anna": { "live": false }, "Anna": { "live": false } })).await;
+        let s = crate::test_state();
+        demo(&s, &server);
+        for (channel, mode) in [("demo:Anna", "always"), ("https://demo.example/Anna", "next")] {
+            let body = json!({ "channel": channel, "quality": "best", "mode": mode });
+            assert_eq!(call(&s, "POST", "/channels", Some(body), None).await.json()["login"], "demo:anna", "{channel}");
+        }
+        let live = call(&s, "GET", "/live?channel=demo:Anna", None, None).await.json();
+        assert_eq!(live["login"], "demo:anna");
+        // a name its program refuses is nobody's
+        let body = json!({ "channel": "demo:a-b", "quality": "best", "mode": "always" });
+        assert_eq!(call(&s, "POST", "/channels", Some(body), None).await.status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_new_key_needs_its_program_and_one_on_the_list_does_not() {
+        let s = crate::test_state();
+        // its program can't start, so it answers nothing
+        with_manifest(&s, "kilo3", json!({}));
+        crate::seed(&s, "INSERT INTO schedules(login, kind, quality) VALUES ('kilo3:Anna', 'always', 'best')");
+        let add = async |channel: &str| {
+            call(&s, "POST", "/channels", Some(json!({ "channel": channel, "quality": "720p", "mode": "always" })), None).await
+        };
+        let refused = add("kilo3:Bob").await;
+        assert_eq!((refused.status, refused.body.as_str()), (StatusCode::BAD_GATEWAY, "Demo didn't answer"));
+        assert_eq!(add("kilo3:Anna").await.json()["login"], "kilo3:Anna");
+        assert_eq!(crate::one::<String>(&s, "SELECT group_concat(login || ' ' || quality) FROM schedules"), "kilo3:Anna 720p");
+        // nobody can be asked about a service that isn't installed
+        assert_eq!(crate::api::channel_key(&s, "lima3:Anna").await.ok().unwrap().0, "lima3:Anna");
+    }
+
+    #[tokio::test]
     async fn catalogs_are_added_once_they_can_be_read() {
         let catalog = axum::routing::get(|| async { r#"{"name": "Anna's", "extensions": []}"# });
         let base = crate::test_serve(axum::Router::new().route("/catalog.json", catalog)).await;
