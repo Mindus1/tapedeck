@@ -12,7 +12,7 @@ COPY scripts/third-party.py /
 RUN apk add --no-cache python3 && python3 /third-party.py web > /licenses.txt
 
 # Alpine like the runtime image (musl)
-FROM rust:1-alpine@sha256:2f8c15e04967a212aa08ed42123f793030e0db65b3d5da840b54cc48ef4bd51b AS backend
+FROM rust:1-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS backend
 RUN apk add --no-cache musl-dev python3
 WORKDIR /backend
 # the dependencies in a layer of their own, which a change to Tapedeck's code leaves alone
