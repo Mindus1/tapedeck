@@ -91,7 +91,7 @@ export function Transcript({ id, version, position, onSeek }: { id: number; vers
         <SearchField label={t("Search the transcript")} placeholder={t("Search what was said")} value={filter} onChange={(e) => setFilter(e.target.value)} />
       }
     >
-      {words && <p className="text-xs text-muted">{t("{shown} of {total} lines", { shown: shown.length, total: all.length })}</p>}
+      {words && <p role="status" className="text-xs text-muted">{t("{shown} of {total} lines", { shown: shown.length, total: all.length })}</p>}
       {error && <Notice text={error} />}
       {lines == null ? (
         !error && (
@@ -235,6 +235,8 @@ function ClipRow({ clip: c, admin, onOpen, onShare }: { clip: Clip; admin: boole
     }),
   );
   const missing = c.bytes == null;
+  // the buttons are named with their clip: every row has the same ones
+  const of = (action: string) => `${action}: ${clipTitle(c)}`;
   return (
     // the row lights up under the pointer as a whole, though only its text opens the clip; where the buttons leave the
     // text too little room (a phone), they go to a line of their own
@@ -279,6 +281,7 @@ function ClipRow({ clip: c, admin, onOpen, onShare }: { clip: Clip; admin: boole
           <button
             type="button"
             className={button.small}
+            aria-label={of(t("Rename"))}
             ref={renameButton}
             onClick={() => setName(c.name)}
           >
@@ -288,19 +291,19 @@ function ClipRow({ clip: c, admin, onOpen, onShare }: { clip: Clip; admin: boole
         {/* a clip without its file has nothing to share or download, but their places are kept: the buttons after them
             stay in line with the other rows' */}
         {onShare && (
-          <button type="button" className={`${button.small} ${missing ? "invisible" : ""}`} onClick={onShare}>
+          <button type="button" className={`${button.small} ${missing ? "invisible" : ""}`} aria-label={of(t("Share"))} onClick={onShare}>
             {t("Share")}
           </button>
         )}
         {/* the icon alone on a phone, where the words don't fit beside the others; the padding undoes the 2 px a leading
             icon sits further out */}
-        <a href={`/api/clips/${c.id}/file?download=true`} download className={`${button.small} max-sm:pl-3 ${missing ? "invisible" : ""}`}>
+        <a href={`/api/clips/${c.id}/file?download=true`} download aria-label={of(t("Download"))} className={`${button.small} max-sm:pl-3 ${missing ? "invisible" : ""}`}>
           <DownloadIcon className="size-3.5" />
           <span className="max-sm:sr-only">{t("Download")}</span>
         </a>
         {admin && (
           // its file is gone with it, not in the trash
-          <ConfirmButton label={t("Delete")} onConfirm={() => act(() => api(`/clips/${c.id}`, "DELETE"))} />
+          <ConfirmButton label={t("Delete")} of={clipTitle(c)} onConfirm={() => act(() => api(`/clips/${c.id}`, "DELETE"))} />
         )}
       </span>
     </li>
@@ -470,7 +473,7 @@ export function Highlights({
               {onClip && (
                 // placed by a wrapper: the button's touch area needs it to be `relative` itself
                 <span className={`absolute top-1/2 right-1 -translate-y-1/2 ${reveal}`}>
-                  <button type="button" className={button.icon} aria-label={t("Mark as clip")} title={t("Mark as clip")} onClick={() => onClip(x)}>
+                  <button type="button" className={button.icon} aria-label={`${t("Mark as clip")}: ${clock(x.at)}`} title={t("Mark as clip")} onClick={() => onClip(x)}>
                     <ScissorsIcon />
                   </button>
                 </span>
@@ -489,6 +492,7 @@ export type Draft = { n: number; at: number; note: string };
 // The viewer's own bookmarks, in the chapters' pattern: a click plays from there, the one being played (up to the next)
 // is marked. `draft` is a moment just marked, waiting at its place in the list for its note. `onChange` reloads the list.
 export function Bookmarks({
+  id,
   bookmarks,
   draft,
   position,
@@ -497,6 +501,7 @@ export function Bookmarks({
   onSaveDraft,
   onChange,
 }: {
+  id: number; // the recording's
   bookmarks: Bookmark[];
   draft: Draft | null;
   position: number;
@@ -510,7 +515,7 @@ export function Bookmarks({
   const before = draft ? bookmarks.filter((b) => b.at <= draft.at) : bookmarks;
   const after = draft ? bookmarks.slice(before.length) : [];
   const row = (b: Bookmark, i: number) => (
-    <BookmarkRow key={b.id} bookmark={b} current={position >= b.at && position < (bookmarks[i + 1]?.at ?? Infinity)} onSeek={onSeek} onChange={onChange} />
+    <BookmarkRow key={b.id} id={id} bookmark={b} current={position >= b.at && position < (bookmarks[i + 1]?.at ?? Infinity)} onSeek={onSeek} onChange={onChange} />
   );
   return (
     <section className="space-y-2">
@@ -532,11 +537,13 @@ export function Bookmarks({
 }
 
 function BookmarkRow({
+  id,
   bookmark: b,
   current,
   onSeek,
   onChange,
 }: {
+  id: number;
   bookmark: Bookmark;
   current: boolean;
   onSeek?: (secs: number) => void;
@@ -545,6 +552,7 @@ function BookmarkRow({
   const { act } = useActions();
   const { t } = useT();
   const [note, setNote, stopEditing, editButton] = useEditing();
+  const name = `${clock(b.at)} ${b.note}`.trim();
   if (note != null)
     return (
       <li>
@@ -581,7 +589,7 @@ function BookmarkRow({
         <button
           type="button"
           className={button.icon}
-          aria-label={t("Edit note")}
+          aria-label={`${t("Edit note")}: ${name}`}
           title={t("Edit note")}
           ref={editButton}
           onClick={() => setNote(b.note)}
@@ -590,12 +598,16 @@ function BookmarkRow({
         </button>
         <ActionButton
           className={button.icon}
-          aria-label={t("Delete bookmark")}
+          aria-label={`${t("Delete bookmark")}: ${name}`}
           title={t("Delete bookmark")}
           onClick={() =>
             act(async () => {
               await api(`/bookmarks/${b.id}`, "DELETE");
               await onChange();
+              return {
+                text: t("Bookmark deleted"),
+                undo: () => api(`/history/${id}/bookmarks`, "POST", { at: b.at, note: b.note }).then(onChange),
+              };
             })
           }
         >

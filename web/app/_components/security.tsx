@@ -6,7 +6,7 @@ import { rich, useT } from "../_lib/i18n";
 import { useLive } from "../_lib/use-live";
 import { useActions } from "./actions";
 import { CardSkeleton } from "./settings";
-import { button, Card, ConfirmButton, field, link, Notice, Row, rows, SecretField, SubmitButton, useSubmit } from "./ui";
+import { button, Card, checkbox, ConfirmButton, field, link, Notice, Row, rows, SecretField, SubmitButton, useSubmit } from "./ui";
 import { UnsavedNote, useUnsaved } from "./unsaved";
 
 // Optional passwords: an admin password turns the login on; a viewer password lets others watch without changing anything.
@@ -19,8 +19,8 @@ export function AccessSection({ me, system }: { me: Me; system: System | null })
   const save = (body: { admin?: string; viewer?: string }, done: string) =>
     act(async () => {
       await api("/security/passwords", "PUT", body);
-      setAdmin("");
-      setViewer("");
+      if (body.admin != null) setAdmin("");
+      if (body.viewer != null) setViewer("");
       return done;
     });
   const others = Math.max(0, (system?.sessions ?? 1) - 1);
@@ -155,7 +155,7 @@ function Devices() {
         <div className={rows}>
           {devices.map((d) => (
             <Row key={d.id} group label={d.name} hint={about(d)}>
-              <ConfirmButton label={t("Sign out")} onConfirm={() => signOut(d)} />
+              <ConfirmButton label={t("Sign out")} of={d.name} onConfirm={() => signOut(d)} />
             </Row>
           ))}
         </div>
@@ -181,17 +181,13 @@ function SingleSignOn() {
       (e: Error) => setError(e.message),
     );
   }, []);
-  const save = async (body: Oidc | null, done: string) => {
-    let ok = false;
-    await act(async () => {
+  const save = (body: Oidc | null, done: string) =>
+    act(async () => {
       const o = await api<Oidc>("/security/oidc", "PUT", body);
-      ok = true;
       setSaved(o);
       setForm({ ...o, client_secret: "" });
       return done;
     });
-    return ok;
-  };
   const saveForm = () => save(form, t("Single sign-on saved"));
   const [saving, onSubmit] = useSubmit(saveForm);
   const dirty = form != null && JSON.stringify(form) !== JSON.stringify({ ...saved, client_secret: "" });
@@ -257,7 +253,7 @@ function SingleSignOn() {
             {on && (
               <ConfirmButton
                 label={t("Turn off single sign-on")}
-                onConfirm={() => save({ ...form, issuer: "" }, t("Single sign-on turned off"))}
+                onConfirm={() => save({ ...saved, client_secret: "", issuer: "" }, t("Single sign-on turned off"))}
               />
             )}
             {dirty && !saving && <UnsavedNote onDiscard={() => setForm({ ...saved, client_secret: "" })} />}
@@ -283,21 +279,29 @@ function PasswordField({
 }) {
   const { t } = useT();
   const [saving, onSubmit] = useSubmit(onSave);
+  // typed once and in force at once, so a slip would lock its owner out
+  const [shown, setShown] = useState(false);
   return (
-    // a phone has no room for the hint beside the button: the field takes a row of its own
-    <form className="flex flex-wrap gap-2" onSubmit={onSubmit}>
-      <input
-        className={`${field} min-w-56 flex-1`}
-        type="password"
-        aria-label={label}
-        autoComplete="new-password"
-        minLength={8}
-        required
-        placeholder={t("At least 8 characters")}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      <SubmitButton className={`${button.secondary} w-36 shrink-0 whitespace-nowrap`} running={saving}>{action}</SubmitButton>
+    <form className="space-y-2" onSubmit={onSubmit}>
+      {/* a phone has no room for the hint beside the button: the field takes a row of its own */}
+      <div className="flex flex-wrap gap-2">
+        <input
+          className={`${field} min-w-56 flex-1`}
+          type={shown ? "text" : "password"}
+          aria-label={label}
+          autoComplete="new-password"
+          minLength={8}
+          required
+          placeholder={t("At least 8 characters")}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <SubmitButton className={`${button.secondary} w-36 shrink-0 whitespace-nowrap`} running={saving}>{action}</SubmitButton>
+      </div>
+      <label className="flex items-center gap-2 text-xs text-muted">
+        <input type="checkbox" className={checkbox} checked={shown} onChange={(e) => setShown(e.target.checked)} />
+        {t("Show password")}
+      </label>
     </form>
   );
 }

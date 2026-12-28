@@ -452,8 +452,9 @@ pub fn cross_site(method: &Method, headers: &HeaderMap) -> bool {
 const LOG_IN: &str = "Log in to continue";
 const ONLY_WATCH: &str = "Viewers can watch recordings but not change anything";
 
-/// The largest body a route takes (a channel's picture); `guard` reads no more.
+/// The largest body a route takes (a channel's picture); `guard` reads no more, and of a stranger's request only this much.
 pub const MAX_BODY: usize = 10 << 20;
+const MAX_OPEN_BODY: usize = 64 << 10;
 /// How long a request's body may take to arrive.
 const BODY_WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 
@@ -491,14 +492,18 @@ pub async fn guard(State(s): State<St>, req: Request, next: Next) -> Response {
     }
     // A handler reads the body after this, and its sender can hold it back: past a password change or a sign-out, or
     // until a login protects the server. So the body of what changes something is read here, and the request asked
-    // about again once all of it is in. What is open without a login asks who sent it itself, with the body in hand.
-    let reads = req.method == Method::GET || req.method == Method::HEAD;
-    if reads || open(req.uri.path()) {
+    // about again once all of it is in. What is open without a login is read here too: whoever reaches the port could
+    // otherwise keep connections open for good, until there are no file descriptors left for a capture.
+    if req.method == Method::GET || req.method == Method::HEAD {
         return next.run(Request::from_parts(req, body)).await;
     }
-    let body = match tokio::time::timeout(BODY_WAIT, axum::body::to_bytes(body, MAX_BODY)).await {
+    let (limit, too_large) = match open(req.uri.path()) {
+        true => (MAX_OPEN_BODY, "The request is larger than 64 KB"),
+        false => (MAX_BODY, "The upload is larger than 10 MB"),
+    };
+    let body = match tokio::time::timeout(BODY_WAIT, axum::body::to_bytes(body, limit)).await {
         Ok(Ok(body)) => body,
-        Ok(Err(_)) => return (StatusCode::PAYLOAD_TOO_LARGE, "The upload is larger than 10 MB").into_response(),
+        Ok(Err(_)) => return (StatusCode::PAYLOAD_TOO_LARGE, too_large).into_response(),
         Err(_) => return (StatusCode::REQUEST_TIMEOUT, "The upload took longer than a minute").into_response(),
     };
     match admit(&s, via_proxy, &req) {
@@ -707,12 +712,29 @@ pub async fn login(State(s): State<St>, headers: HeaderMap, extensions: Extensio
     ([(header::SET_COOKIE, cookie)], Json(json!({ "role": role }))).into_response()
 }
 
-pub async fn logout(State(s): State<St>, headers: HeaderMap) -> Response {
-    if let Some(token) = session_token(&headers) {
-        let _ = end_session(&s.db.lock().unwrap(), token);
+/// The push subscription of the browser that logs out.
+#[derive(Deserialize)]
+pub struct Leaving {
+    endpoint: String,
+}
+
+/// Ends the session, and with it the notifications to the browser that had it: whoever logs in there next isn't who they
+/// were for. The browser is logged out even where that can't be written, but told.
+pub async fn logout(State(s): State<St>, headers: HeaderMap, leaving: Option<Json<Leaving>>) -> Response {
+    // open without a login, which has no notifications to end
+    let person = role(&s, &headers).map(|_| viewer(&s, &headers));
+    let ended = {
+        let db = s.db.lock().unwrap();
+        let push = leaving.zip(person).map_or(Ok(0), |(Json(b), person)| {
+            db.execute("DELETE FROM push_subscriptions WHERE endpoint = ?1 AND viewer = ?2", [b.endpoint, person])
+        });
+        session_token(&headers).map_or(Ok(0), |token| end_session(&db, token)).and(push)
+    };
+    let cleared = [(header::SET_COOKIE, format!("session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{}", secure(&headers)))];
+    match ended {
+        Ok(_) => (cleared, StatusCode::NO_CONTENT).into_response(),
+        Err(e) => (cleared, failed(StatusCode::INTERNAL_SERVER_ERROR, e)).into_response(),
     }
-    let cleared = format!("session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{}", secure(&headers));
-    ([(header::SET_COOKIE, cleared)], StatusCode::NO_CONTENT).into_response()
 }
 
 /// What outlives a session: play links, which their holders may have passed on, the devices that get notifications,
@@ -1703,7 +1725,7 @@ mod tests {
         assert_eq!([works("alices-tv"), works("bobs-tv"), works("viewers-tv")], [false, true, true]);
         let browser = new_session(&s, Role::Viewer, Some("sso:alice"));
         assert!(works("alices-tv"));
-        logout(State(s.clone()), with_cookie(&browser)).await;
+        logout(State(s.clone()), with_cookie(&browser), None).await;
         assert!(!works("alices-tv"));
         // the provider no longer lets her in: once her last browser session is over, so is the device
         new_session(&s, Role::Viewer, Some("sso:alice"));

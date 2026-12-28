@@ -46,7 +46,12 @@ export function VodPicker({
   // an answer for another link doesn't show
   const answer = found?.query === query ? found : null;
   if (!answer) return <VodsSkeleton n={one ? 1 : 3} />;
-  if (answer.error) return <p className="px-4 py-6 text-sm text-danger">{serverText(answer.error, t)}</p>;
+  if (answer.error)
+    return (
+      <p role="alert" className="px-4 py-6 text-sm text-danger">
+        {serverText(answer.error, t)}
+      </p>
+    );
   const vods = answer.vods;
   if (vods.length === 0) return <p className="px-4 py-6 text-sm text-muted">{t("The service has no past streams of this channel.")}</p>;
 

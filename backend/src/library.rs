@@ -180,12 +180,10 @@ pub async fn previews(s: &St, job: &Job) -> Result<(), JobError> {
     let video = video.ok_or(JobError::Fatal("Only saved MP4 recordings get previews".into()))?;
     let root = previews_root(&s.db.lock().unwrap());
     let dir = previews_dir(root.as_deref(), job.history_id, &video);
-    // those from before a previews folder was set
-    let _ = std::fs::remove_dir_all(previews_dir(None, job.history_id, &video));
-    for sheet in sheets(&dir) {
-        let _ = std::fs::remove_file(sheet);
-    }
-    std::fs::create_dir_all(&dir)?;
+    // made apart: the recording keeps the sheets it has until these are there, also when making them fails
+    let new = dir.join("new");
+    let _ = std::fs::remove_dir_all(&new);
+    std::fs::create_dir_all(&new)?;
     let (width, height) = preview_frame(previews_hq(s));
     let filter = format!(
         "fps=1/{PREVIEW_EVERY}:eof_action=pass,scale={width}:{height}:force_original_aspect_ratio=decrease,\
@@ -195,23 +193,32 @@ pub async fn previews(s: &St, job: &Job) -> Result<(), JobError> {
         .args(["-hide_banner", "-loglevel", "error", "-y", "-skip_frame", "nokey", "-i"])
         .arg(&video)
         .args(["-an", "-vf", &filter, "-fps_mode", "vfr", "-q:v", "6"])
-        .arg(sheet_pattern(&dir))
+        .arg(sheet_pattern(&new))
         .kill_on_drop(true)
         .logged()
         .output()
         .await?;
-    let count = if out.status.success() { sheets(&dir).len() as i64 } else { 0 };
+    let made = if out.status.success() { sheets(&new) } else { Vec::new() };
     // none counts as failed although ffmpeg is fine with it: a recording without sheets gets a new job whenever it is opened
-    if count == 0 {
-        for sheet in sheets(&dir) {
-            let _ = std::fs::remove_file(sheet);
-        }
+    if made.is_empty() {
+        let _ = std::fs::remove_dir_all(&new);
         let _ = std::fs::remove_dir(&dir); // when nothing else is in it
         return Err(JobError::Fatal(format!("Making previews failed: {}", String::from_utf8_lossy(&out.stderr).trim())));
     }
+    for old in sheets(&dir) {
+        let _ = std::fs::remove_file(old);
+    }
+    for sheet in &made {
+        std::fs::rename(sheet, dir.join(sheet.file_name().unwrap_or_default()))?;
+    }
+    let _ = std::fs::remove_dir(&new);
+    // those from before a previews folder was set
+    if root.is_some() {
+        let _ = std::fs::remove_dir_all(previews_dir(None, job.history_id, &video));
+    }
     s.db.lock().unwrap().execute(
         "UPDATE history SET previews = ?2, previews_at = ?3 WHERE id = ?1",
-        rusqlite::params![job.history_id, count, crate::now()],
+        rusqlite::params![job.history_id, made.len() as i64, crate::now()],
     )?;
     s.changed("history");
     Ok(())
@@ -234,9 +241,8 @@ pub fn remake_previews(s: &St) -> rusqlite::Result<()> {
         let _ = std::fs::remove_file(thumbnail_path(root.as_deref(), *id, Path::new(file)));
     }
     s.db.lock().unwrap().execute("UPDATE history SET thumbnail_at = ?1", [crate::now()])?;
-    for (id, ..) in saved.iter().filter(|(.., mp4)| *mp4) {
-        crate::jobs::enqueue(s, "previews", *id)?;
-    }
+    let videos: Vec<i64> = saved.iter().filter(|(.., mp4)| *mp4).map(|(id, ..)| *id).collect();
+    crate::jobs::enqueue_all(s, "previews", &videos)?;
     s.changed("history");
     Ok(())
 }
@@ -309,9 +315,15 @@ mod tests {
         assert_eq!(crate::one::<i64>(&s, "SELECT previews FROM history"), 1);
 
         std::fs::write(&video, b"not a video").unwrap();
-        let Err(JobError::Fatal(e)) = super::previews(&s, &crate::job("previews", 1)).await else { panic!("previews of nothing") };
-        assert!(e.starts_with("Making previews failed"), "{e}");
-        assert!(!video.with_extension("previews").exists());
+        let dir = video.with_extension("previews");
+        // the sheets there stay: the recording still says it has them; without any no empty folder does
+        for before in [vec![sheet.clone()], vec![]] {
+            let Err(JobError::Fatal(e)) = super::previews(&s, &crate::job("previews", 1)).await else { panic!("previews of nothing") };
+            assert!(e.starts_with("Making previews failed"), "{e}");
+            assert_eq!(super::sheets(&dir), before);
+            assert_eq!(dir.exists(), !before.is_empty());
+            let _ = std::fs::remove_file(&sheet);
+        }
     }
 
     #[test]

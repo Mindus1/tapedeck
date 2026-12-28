@@ -108,6 +108,13 @@ export async function openPlayer(page: Page, id: number, { query = "", origin = 
   };
 }
 
+// Another tab comes in front of the page's, or goes again.
+export const showTab = (page: Page, shown: boolean) =>
+  page.evaluate((hidden) => {
+    Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, !shown);
+
 // The menu this button opens.
 export async function menuOf(page: Page, name = "More actions") {
   await page.getByRole("button", { name }).click();

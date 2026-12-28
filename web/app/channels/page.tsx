@@ -8,6 +8,7 @@ import { ExtensionsLink, missingText } from "../_components/extensions";
 import { GridIcon, ListIcon, PlusIcon } from "../_components/icons";
 import { type ChannelGroup, groupSchedules, RemoveChannelDialog, resumeSchedule, ScheduleChip, useScheduleMenu } from "../_components/schedules";
 import { type BatchAction, SelectBox, type Selectable, SelectionBar, useSelection } from "../_components/selection";
+import { FailingServices } from "../_components/settings-overview";
 import { useShell } from "../_components/shell";
 import {
   Avatar,
@@ -31,7 +32,7 @@ import { FollowsDialog } from "../_components/follows-dialog";
 import { type Announced, api, type Schedule, type Unscheduled, type Usual } from "../_lib/api";
 import { announcedText, channelHref, duration, serverText, size, usualText } from "../_lib/format";
 import { useT } from "../_lib/i18n";
-import { useLive } from "../_lib/use-live";
+import { useKept, useLive } from "../_lib/use-live";
 import { useHidden, useQuery } from "../_lib/use-query";
 import { platformOf } from "../_lib/services";
 
@@ -54,17 +55,17 @@ export default function ChannelsPage() {
 }
 
 function Channels() {
-  const { me, openRecord, services: listed, channels: scheduled } = useShell();
-  const [schedules, setSchedules] = useState<Schedule[]>([]);
-  const [unscheduled, setUnscheduled] = useState<Unscheduled[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const { admin, openRecord, services: listed, channels: scheduled } = useShell();
+  const [schedules, setSchedules] = useKept<Schedule[]>("channels.schedules", []);
+  const [unscheduled, setUnscheduled] = useKept<Unscheduled[]>("channels.unscheduled", []);
+  const [loaded, setLoaded] = useKept("channels.loaded", false);
   // in the address like the services, so that coming back from a channel keeps it
   const [params, setQuery] = useQuery();
   const show = SHOWS.find((s) => s === params.get("show")) ?? "all";
   const [hidden, setHidden] = useHidden(hiddenServices, listed.map((s) => s.id));
   const [importing, setImporting] = useState(false);
-  const [usual, setUsual] = useState<Record<string, Usual>>({});
-  const [announced, setAnnounced] = useState<Record<string, Announced[]>>({});
+  const [usual, setUsual] = useKept<Record<string, Usual>>("channels.usual", {});
+  const [announced, setAnnounced] = useKept<Record<string, Announced[]>>("channels.announced", {});
   const view: View = useSyncExternalStore(storedView.subscribe, storedView.read, () => "") === "grid" ? "grid" : "list";
   const { t, lang } = useT();
 
@@ -80,7 +81,7 @@ function Channels() {
     setUsual(u);
     setAnnounced(a);
     setLoaded(true);
-  }, []);
+  }, [setSchedules, setUnscheduled, setUsual, setAnnounced, setLoaded]);
   const error = useLive(load, ["schedules", "recordings", "history"]);
   const all = groupSchedules(schedules, unscheduled);
   const services = listed.filter((s) => all.some((g) => platformOf(g.login) === s.id));
@@ -104,7 +105,6 @@ function Channels() {
     ["grid", t("Grid"), GridIcon],
   ];
   const Channel = view === "grid" ? ChannelCard : ChannelRow;
-  const admin = me?.role !== "viewer";
   const selection = useSelection(shown.map((g) => g.login));
   const picked = shown.filter((g) => selection.selected.has(g.login));
   const [removingPicked, setRemovingPicked] = useState<ChannelGroup[] | null>(null);
@@ -137,6 +137,7 @@ function Channels() {
         {t("Channels")}
       </PageTitle>
       {error && <Notice text={error} />}
+      <FailingServices />
       {!!scheduled?.missing && (
         <Notice warn text={missingText(scheduled.missing, t)}>
           {admin && <ExtensionsLink />}

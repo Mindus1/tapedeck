@@ -254,10 +254,10 @@ async fn folder_gone(s: &St, id: i64) -> bool {
         Ok((PathBuf::from(dir), ended_at, note, parts))
     };
     let Ok((dir, ended_at, note, parts)) = loaded() else { return false };
-    let (there, missing): (Vec<_>, Vec<_>) = parts.into_iter().partition(|(part, _)| part.exists());
-    // a part whose capture couldn't start ended as it began, and may never have had a folder
-    let some_missing = !there.is_empty() && missing.iter().any(|(_, lasted)| *lasted);
-    let gone = some_missing || (!missing.is_empty() && !dir.exists());
+    let missing: Vec<_> = parts.into_iter().filter(|(part, _)| !part.exists()).collect();
+    // A part whose capture couldn't start ended as it began, and may never have had a folder. The recording's own may be there
+    // without any of its parts': a restart on the empty mount point made it.
+    let gone = missing.iter().any(|(_, lasted)| *lasted) || (!missing.is_empty() && !dir.exists());
     if gone {
         keep_parts(s, id, &dir, ended_at, note, NO_FOLDER.into()).await;
     }
@@ -323,7 +323,10 @@ async fn join(s: &St, id: i64) {
         Some(Ok(o)) if o.status.success() => match incomplete(&mp4, total).await {
             Some(why) => format!("ffmpeg remux failed: {why}"),
             None => {
-                if let Err(e) = crate::chat::align_twins(&dir.join("chat.jsonl"), Platform::of(&login).chat_src())
+                // off the async threads: a long stream's chat takes seconds to go through
+                let (chat, own_src) = (dir.join("chat.jsonl"), Platform::of(&login).chat_src());
+                let aligned = tokio::task::spawn_blocking(move || crate::chat::align_twins(&chat, own_src)).await;
+                if let Err(e) = aligned.map_err(std::io::Error::from).flatten()
                     && e.kind() != std::io::ErrorKind::NotFound
                 {
                     warn!("history {id}: chat not aligned: {e}");
@@ -448,7 +451,7 @@ pub(crate) const DISK_FULL: &str = "The download was stopped: the disk is almost
 /// Why a VOD's download failed: the last thing streamlink said, if it said anything.
 pub(crate) fn vod_failure(said: &str) -> String {
     match said.lines().rev().find(|line| !line.trim().is_empty()) {
-        Some(why) => format!("The VOD download failed: {}", why.trim()),
+        Some(why) => format!("The VOD download failed: {}", crate::sites::hide_secrets(why.trim(), None)),
         None => "The VOD download failed".into(),
     }
 }
@@ -610,7 +613,7 @@ async fn too_short(s: &St, id: i64, length: &str) -> bool {
     );
     let Ok((login, name, file, secs)) = row else { return false };
     let min = crate::channels::rules(&s.db.lock().unwrap(), &login).min_minutes;
-    if min.is_none_or(|m| secs >= m * 60) {
+    if min.is_none_or(|m| secs >= m.saturating_mul(60)) {
         return false;
     }
     // a fetch still running for YouTube would make the folder anew, and save its part for the next recording, which may get
@@ -1236,6 +1239,15 @@ mod tests {
         // a part that never started has no folder, and is no reason
         seed(&s, "UPDATE recording_parts SET ended_at = started_at WHERE idx = 1");
         assert!(!folder_gone(&s, 1).await);
+        // the restart on the mount point got no video, so its part was dropped (`close_part`) and only its folder is there
+        let s = crate::test_state();
+        let dir = root.join("dropped-restart");
+        std::fs::create_dir_all(dir.join("p2")).unwrap();
+        std::fs::write(dir.join("chat.jsonl"), "").unwrap();
+        recording(&s, 1, "web:room", "1", &dir);
+        finalize(&s, 1).await;
+        assert!(dir.join("chat.jsonl").exists());
+        assert_eq!(saved(&s), ("failed".into(), format!("capture note\n\n{NO_FOLDER}"), dir.to_string_lossy().into_owned()));
     }
 
     #[test]
@@ -1440,7 +1452,7 @@ mod tests {
         ];
         for (id, (login, user_id, dir)) in (1..).zip(&cases) {
             // the folder a capture made, with nothing in it
-            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::create_dir_all(dir.join("p1"));
             recording(&s, id, login, user_id, dir);
             finalize(&s, id).await;
         }

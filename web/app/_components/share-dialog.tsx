@@ -159,7 +159,7 @@ export function ShareDialog({ history, clips, clip, onClose }: { history: Pick<H
                         <span className="whitespace-nowrap">{t("valid until {date}", { date: relativeDate(l.expires_at, t, lang, true) })}</span>
                       </p>
                     </div>
-                    <ActionButton className={`${button.smallDanger} shrink-0`} onClick={() => revoke(l.id)}>
+                    <ActionButton className={`${button.smallDanger} shrink-0`} aria-label={`${t("Revoke")}: ${target(l)}`} onClick={() => revoke(l.id)}>
                       {t("Revoke")}
                     </ActionButton>
                   </li>

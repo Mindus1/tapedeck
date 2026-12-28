@@ -34,13 +34,15 @@ export function ActivityList({ items }: { items: Activity[] }) {
           {/* the 16 px icon centered on the text's first line */}
           <span className="mt-0.5 flex">{ICON[a.kind] ?? <ActivityIcon className="text-muted" />}</span>
           <div className="min-w-0 space-y-0.5">
-            <p className="text-sm leading-snug">{serverText(a.text, t)}</p>
+            <p id={`activity-${a.id}`} className="text-sm leading-snug">
+              {serverText(a.text, t)}
+            </p>
             <p className="text-xs text-muted">
               <span title={dateTime(a.at, lang)}>{relativeDate(a.at, t, lang)}</span>
               {a.history_id != null && LINKED.includes(a.kind) && (
                 <>
                   {" · "}
-                  <Link href={watchHref(a.history_id)} className={link}>
+                  <Link href={watchHref(a.history_id)} aria-describedby={`activity-${a.id}`} className={link}>
                     {/* why it failed, and what is left of it, is on its page */}
                     {a.kind === "recording_failed" ? t("Open recording") : t("Watch")}
                   </Link>

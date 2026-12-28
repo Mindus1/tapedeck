@@ -1,6 +1,6 @@
 // System tests: the parts every page shares, Now, the calendar, Activity and dialogs.
-import type { Page } from "@playwright/test";
-import { answerWith, expect, job, meAs, nextFrame, schedule, seedRecording, stubChannels, test, YOUTUBE } from "./fixtures";
+import type { Locator, Page } from "@playwright/test";
+import { answerWith, expect, job, meAs, nextFrame, schedule, seedRecording, showTab, stubChannels, test, YOUTUBE } from "./fixtures";
 
 test("every page and settings section renders without script errors", async ({ page, errors }) => {
   test.slow();
@@ -22,19 +22,36 @@ test("a tab in the background holds no connection, and catches up when it is sho
     Object.assign(window, { opened, EventSource: class extends Real { constructor(url: string) { super(url); opened.push(this); } } });
   });
   const states = () => page.evaluate(() => (window as unknown as { opened: EventSource[] }).opened.map((source) => source.readyState));
-  const show = (shown: boolean) =>
-    page.evaluate((hidden) => {
-      Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
-      document.dispatchEvent(new Event("visibilitychange"));
-    }, !shown);
   await page.goto("/activity");
   await expect.poll(states).toEqual([1]);
-  await show(false);
+  await showTab(page, false);
   expect(await states()).toEqual([2]);
   const reloaded = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/activity", { timeout: 5000 });
-  await show(true);
+  await showTab(page, true);
   await expect.poll(states).toEqual([2, 1]);
   await reloaded;
+});
+
+test("a tab in the background asks for nothing, and at once when it is shown again without an event stream", async ({ page }) => {
+  await page.clock.install();
+  // a proxy that holds it back: it never opens
+  await page.route("**/api/events", () => {});
+  const asked: string[] = [];
+  page.on("request", (request) => new URL(request.url()).pathname.startsWith("/api/") && asked.push(new URL(request.url()).pathname));
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Up next" })).toBeVisible();
+  await expect.poll(() => asked).toContain("/api/announced"); // the last the page asks for
+  // sizes grow without an event, the rest changes with one
+  asked.length = 0;
+  await page.clock.runFor(6_000);
+  await expect.poll(() => new Set(asked)).toEqual(new Set(["/api/recordings"]));
+  await showTab(page, false);
+  asked.length = 0;
+  await page.clock.runFor(120_000);
+  expect(asked).toEqual([]);
+  await showTab(page, true);
+  await page.clock.runFor(300);
+  await expect.poll(() => asked).toContain("/api/channels");
 });
 
 test("the Now page shows running recordings as cards that open them live, and keeps one that reconnects", async ({ page }) => {
@@ -89,6 +106,8 @@ test("the Now page shows running recordings as cards that open them live, and ke
   await menu();
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect.poll(() => stopped).toBe("/api/channels/vexa/stop");
+  // what becomes of its schedule, which nothing on the page tells
+  await expect(page.getByText("Recording stopped. “Every stream” and “Planned days” go on after the channel has been offline for 5 minutes.")).toBeVisible();
 });
 
 test("a planned channel's next day on the Now page is worked out again after midnight", async ({ page }) => {
@@ -302,10 +321,10 @@ test("a removed channel's planned days leave the calendar, also beside two chann
   await page.clock.install();
   await page.goto("/calendar");
   const chips = page.locator("p[title$=': planned']");
-  await expect(chips).toHaveText(["Other", "Same", "Same"]);
+  await expect(chips).toHaveText(["Other planned", "Same planned", "Same planned"]);
   schedules = schedules.slice(1);
   await page.clock.fastForward(31_000); // the next poll
-  await expect(chips).toHaveText(["Same", "Same"]);
+  await expect(chips).toHaveText(["Same planned", "Same planned"]);
 });
 
 test("the activity feed shows in German", async ({ page }) => {
@@ -339,10 +358,11 @@ test("the activity feed stays whole as new entries come in while it is scrolled 
   const failed = page.waitForResponse((r) => r.status() === 500);
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await failed;
-  await expect(page.getByText("Loading…")).toBeVisible();
+  await expect(page.getByText("database is locked")).toBeVisible();
   broken = false;
   await page.clock.runFor(5000);
   await expect.poll(ids).toHaveLength(100);
+  await expect(page.getByText("database is locked")).toHaveCount(0);
   await expect(async () => {
     await page.clock.runFor(200);
     await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
@@ -566,8 +586,13 @@ test("an action that fails in a dialog says so in the dialog, and still does onc
   await page.getByRole("button", { name: "Remove channel…" }).click();
   const dialog = page.getByRole("dialog", { name: "Remove Vexa?" });
   const error = page.getByRole("alert").filter({ hasText: "No such service" });
+  // not its box, which grows while it opens
+  const height = () => dialog.evaluate((d: HTMLElement) => d.offsetHeight);
+  await expect(dialog.getByRole("button", { name: "Remove channel" })).toBeEnabled();
+  const before = await height();
   await dialog.getByRole("button", { name: "Remove channel" }).click();
   await expect(dialog.getByRole("alert")).toHaveText("No such service");
+  expect(await height()).toBe(before);
   // within reach, as nothing outside an open dialog is
   await error.getByRole("button", { name: "Dismiss" }).click();
   await expect(error).toHaveCount(0);
@@ -610,4 +635,126 @@ test("a dialog asks before a click outside drops what was changed in it", async 
   await page.mouse.click(8, 8);
   await ask.getByRole("button", { name: "Discard" }).click();
   await expect(dialog).toBeHidden();
+});
+
+test("a service that can't check its channels says so on Now and Channels, on a phone too, but not to a viewer", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stubChannels(page, schedule("vexa", "Vexa", 1), schedule("yt:UC1", "Tube", 1));
+  const connected = { client_id: "id", client_secret_set: true, twitch_account: null, youtube_error: null, kick_error: null };
+  await answerWith(page, "**/api/settings", { ...connected, twitch_error: "The Twitch login expired; connect the account again in Settings" });
+  const said = page.getByText("Twitch can't be checked, so its streams may be missed. The Twitch login expired; connect the account again in Settings");
+  for (const path of ["/", "/channels"]) {
+    await page.goto(path);
+    await expect(said).toBeVisible();
+  }
+  await page.getByRole("alert").getByRole("link", { name: "Settings" }).click();
+  await expect(page).toHaveURL(/section=twitch/);
+  await expect(page.locator("header").getByText("The Twitch login expired")).toBeVisible();
+
+  await meAs(page, { role: "viewer", protected: true });
+  await page.goto("/channels");
+  await expect(page.getByRole("link", { name: "Vexa" })).toBeVisible();
+  await expect(said).toHaveCount(0);
+});
+
+test("Twitch without credentials is no trouble where no channel is on it", async ({ page }) => {
+  const without = { client_id: "", client_secret_set: false, twitch_account: null, twitch_error: null, youtube_error: null, kick_error: null };
+  await answerWith(page, "**/api/settings", without);
+  const channels = [schedule("kick:moss", "Moss", 1)];
+  await page.route("**/api/channels", (route) => route.fulfill({ json: channels }));
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await expect(nav.getByRole("link", { name: "Services connected" })).toBeVisible();
+  await expect(page.getByText("Twitch can't be checked")).toHaveCount(0);
+  channels.push(schedule("vexa", "Vexa", 1));
+  await page.reload();
+  await expect(nav.getByRole("link", { name: "1 service needs attention" })).toBeVisible();
+  await expect(page.getByText("Twitch can't be checked, so its streams may be missed. Not set up")).toBeVisible();
+});
+
+test("an address without a page says so and leads back", async ({ page }) => {
+  for (const path of ["/nowhere", "/library/"]) {
+    const answer = (await page.goto(path))!;
+    expect(answer.status()).toBe(404);
+    // a browser that asked again with either would get it without the page
+    expect(answer.headers()).not.toHaveProperty("etag");
+    expect(answer.headers()).not.toHaveProperty("last-modified");
+    await expect(page.getByText("There is no page at this address.")).toBeVisible();
+  }
+  await page.locator("main").getByRole("link", { name: "Now" }).click();
+  await expect(page.getByRole("heading", { name: "Now", level: 1 })).toBeVisible();
+  expect((await page.request.get("/api/nowhere")).headers()["content-type"]).toBeUndefined();
+});
+
+test("going back to Now, Channels, a channel or Activity finds the place it was scrolled to", async ({ page }) => {
+  const channels = Array.from({ length: 30 }, (_, i) => schedule(`place${i}`, `Place ${i}`, 0));
+  await stubChannels(page, ...channels);
+  for (let n = 1; n <= 9; n++) seedRecording({ login: "scrollmoss", name: "ScrollMoss", title: `Place source ${n}.` });
+  await page.route("**/api/activity*", (route) =>
+    route.fulfill({
+      json: Array.from({ length: 40 }, (_, i) => ({ id: 100 - i, at: 1_790_000_000, kind: "recording_saved", login: "scrollmoss", history_id: 1, text: `Place ${i}: recording saved` })),
+    }),
+  );
+  await page.route("**/api/jobs", (route) => route.fulfill({ json: [] }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  const scrolled = () => page.evaluate(() => scrollY);
+  const pages: [string, () => Locator][] = [
+    ["/", () => page.getByRole("link", { name: /Place source/ }).nth(3)],
+    ["/channels", () => page.getByRole("link", { name: "Place 25", exact: true })],
+    ["/channel?name=scrollmoss", () => page.getByRole("link", { name: /Place source 3\./ })],
+    ["/activity", () => page.getByRole("link", { name: "Watch", exact: true }).nth(30)],
+  ];
+  for (const [path, link] of pages) {
+    await page.goto(path);
+    // in the middle of the screen, clear of the bars at its edges
+    await expect(link()).toBeAttached();
+    await link().evaluate((el) => el.scrollIntoView({ block: "center" }));
+    expect(await scrolled()).toBeGreaterThan(300);
+    // where it stands on the screen: what still loads above it moves the page, not the link
+    const top = () => link().evaluate((el) => Math.round(el.getBoundingClientRect().top));
+    const at = await top();
+    await link().click();
+    await expect(page).not.toHaveURL((url) => url.pathname + url.search === path);
+    await page.goBack();
+    await expect(link()).toBeInViewport();
+    await expect.poll(top, path).toBe(at);
+  }
+});
+
+test("a server that doesn't answer is told in the reader's words, not the browser's or a proxy's", async ({ page }) => {
+  await page.goto("/library");
+  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
+  const said = page.getByText("Can't reach the server. Try again in a moment.");
+  await page.route("**/api/history?*", (route) => route.abort());
+  await page.getByRole("button", { name: "Starred", exact: true }).click();
+  await expect(said).toBeVisible();
+  await page.unroute("**/api/history?*");
+  await page.route("**/api/history?*", (route) => route.fulfill({ status: 502, contentType: "text/html", body: "<html><h1>502 Bad Gateway</h1></html>" }));
+  await page.reload();
+  await expect(said).toBeVisible();
+  await expect(page.getByText("Bad Gateway")).toHaveCount(0);
+});
+
+test("a channel whose planned days are over doesn't look as if it would record", async ({ page }) => {
+  const plan = { dates: ["2026-01-05"], weekly: null, monthly: null };
+  const planned = schedule("vexa", "Vexa", 1, [], { kind: "planned", plan });
+  await stubChannels(page, planned);
+  await page.route("**/api/usual", (route) => route.fulfill({ json: { vexa: { weekdays: [1], at: "20:00" } } }));
+  await page.goto("/");
+  await expect(page.getByText("No planned day soon")).toBeVisible();
+  // another schedule of it records when it usually streams
+  await stubChannels(page, planned, schedule("vexa", "Vexa", 1));
+  await page.reload();
+  await expect(page.getByText("Usually Mon around 20:00")).toBeVisible();
+});
+
+test("a disk that is full tomorrow says a day, not 1 days", async ({ page }) => {
+  await page.route("**/api/storage", async (route) => {
+    const response = await route.fetch();
+    const { disks } = await response.json();
+    await route.fulfill({ response, json: { disks: [{ ...disks[0], free: 30 * 2 ** 30, total: 2 ** 40, days_left: 1.2 }] } });
+  });
+  await page.goto("/settings");
+  await expect(page.getByText("Full in about a day at this rate")).toBeVisible();
+  await expect(page.locator("main").getByText("30.0 GB free · full in about a day").first()).toBeVisible();
 });

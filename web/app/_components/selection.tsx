@@ -3,7 +3,7 @@ import { serverText } from "../_lib/format";
 import { useT } from "../_lib/i18n";
 import { kept, toggled } from "../_lib/selection";
 import { useActions } from "./actions";
-import { bar, button, checkbox, ConfirmButton, ProgressText, reveal, touch } from "./ui";
+import { Bar, button, checkbox, ConfirmButton, ProgressText, reveal, touch } from "./ui";
 
 // What an item's checkbox needs from the list's selection (`useSelection().box`).
 export type Selectable = { checked: boolean; active: boolean; onToggle: (range: boolean) => void };
@@ -97,7 +97,6 @@ export function SelectionBar<T>({
   const [running, setRunning] = useState<{ label: string; done: number; total: number } | null>(null);
   // a second click before the first one's state shows (a double click) runs nothing
   const busy = useRef(false);
-  if (items.length === 0 && !running) return null;
   const run = (a: BatchAction<T>) =>
     act(async () => {
       if (busy.current) return;
@@ -132,8 +131,7 @@ export function SelectionBar<T>({
       return undo ? { text, undo: () => Promise.all(done.map(undo)) } : text;
     });
   return (
-    <div role="region" aria-label={t("Selection")} className={bar}>
-      <p className="mr-auto text-sm text-fg-2">{t("{n} selected", { n: items.length })}</p>
+    <Bar label={t("Selection")} text={items.length > 0 || running ? t("{n} selected", { n: items.length }) : null}>
       {running ? (
         <ProgressText role="status" value={running.done / Math.max(1, running.total)}>
           {t("{action}: {done} of {total}", { action: running.label, done: running.done, total: running.total })}
@@ -166,6 +164,6 @@ export function SelectionBar<T>({
           </button>
         </>
       )}
-    </div>
+    </Bar>
   );
 }

@@ -503,7 +503,8 @@ export function Player({
         onError={(e) => {
           const video = e.currentTarget;
           if (casting.current) endCast(video);
-          else if (!live) bar.reload(video, () => onDevice(video));
+          // hls.js sees to its own
+          else if (!hls.current) bar.reload(video, () => onDevice(video));
         }}
         className="absolute inset-0 h-full w-full object-contain"
       >
@@ -579,7 +580,7 @@ export function Player({
             ) : (
               <Elapsed time={time} length={range.to} />
             )}
-            {chapter && <span className="truncate text-xs text-muted @max-[640px]:hidden">· {chapter.title}</span>}
+            {chapter && <span className="truncate text-xs text-fg @max-[640px]:hidden">· {chapter.title}</span>}
           </TimeLine>
           <span className="flex-1" />
           {live && (

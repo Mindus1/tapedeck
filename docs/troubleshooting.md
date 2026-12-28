@@ -71,6 +71,18 @@ Without an admin password, Tapedeck answers only on IP addresses and local names
 </details>
 
 <details>
+<summary><b>I forgot the admin password</b></summary>
+
+Take it out of the database on the server, while Tapedeck runs. With Docker, in the folder with `compose.yaml`:
+
+```bash
+docker compose exec tapedeck python3 -c "import sqlite3; db = sqlite3.connect('/config/tapedeck.db', isolation_level=None); db.execute('DELETE FROM settings WHERE key = ?', ['admin_password'])"
+```
+
+Without Docker, run the same `python3 -c …` with the path of `tapedeck.db` in your config folder (`CONFIG_DIR`; after `install.sh` it is `config/` in Tapedeck's folder). The login is off then, so anyone who can reach Tapedeck can change everything: set a new password under **Settings › Login and access** right away. A viewer password and single sign-on stay as they were.
+</details>
+
+<details>
 <summary><b>Single sign-on sends me back to the login page</b></summary>
 
 The login page says why. "neither the admin nor the viewer group": the provider sent no matching group, so check the group names and that the groups claim (usually `groups`) is in the ID token or the user info. A redirect URI error at the provider: the address Tapedeck sent (shown under Settings → Login and access) must be registered exactly; behind a reverse proxy, pass on `X-Forwarded-Proto` and `X-Forwarded-Host`. "Single sign-on failed" with "The issuer URL must start with https://" in the log: a provider reached over plain `http://` is no longer asked, unless it runs on the same machine (`http://127.0.0.1:…`); give it a certificate and save its `https://` address. You can always log in with the admin password instead. The log (**Settings › Backup and system › Log**) has what went wrong with each failed login, and the client's address.

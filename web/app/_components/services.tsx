@@ -261,7 +261,7 @@ export function TwitchSection({ settings }: { settings: Settings }) {
             hint={
               <>
                 {t("Optional. Lets streamlink watch as you, which unlocks 1440p. Treat it like a password.")}{" "}
-                <button type="button" aria-expanded={tokenHelp} onClick={() => setTokenHelp(!tokenHelp)} className={link}>
+                <button type="button" aria-expanded={tokenHelp} onClick={() => setTokenHelp(!tokenHelp)} className={`${link} underline`}>
                   {t("How do I get it?")}
                 </button>
               </>
@@ -312,10 +312,12 @@ export function TwitchAppFields({
         {help && (
           <ol className={`${inset} list-decimal space-y-1 pl-8 text-sm text-fg-2`}>
             <li>
-              {rich(t("Open the {console} and click {register}."), {
-                console: <ExternalLink href="https://dev.twitch.tv/console/apps">Twitch Developer Console</ExternalLink>,
-                register: <b className="font-medium">Register Your Application</b>,
-              })}
+              <p>
+                {rich(t("Open the {console} and click {register}."), {
+                  console: <ExternalLink href="https://dev.twitch.tv/console/apps">Twitch Developer Console</ExternalLink>,
+                  register: <b className="font-medium">Register Your Application</b>,
+                })}
+              </p>
             </li>
             <li>{t("Any name; OAuth Redirect URL http://localhost; category Application Integration; client type Confidential.")}</li>
             <li>{t("Open the app, copy its Client ID, click New Secret and copy the secret.")}</li>

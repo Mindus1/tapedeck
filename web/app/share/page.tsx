@@ -101,6 +101,7 @@ function Shared({ token, title, channel, started_at, clip, subtitles, expires_at
 
 function Dead() {
   const { t } = useT();
+  useTitle(t("This link no longer works"));
   // centered in the window, not in the space below the header: the padding lifts it by half its 64 px, about half the
   // header's height
   return (

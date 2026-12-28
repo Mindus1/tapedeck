@@ -105,7 +105,11 @@ function FolderPicker({
           {listing?.path ?? path}
         </code>
       </div>
-      {error && <p className="text-xs text-danger">{serverText(error, t)}</p>}
+      {error && (
+        <p role="alert" className="text-xs text-danger">
+          {serverText(error, t)}
+        </p>
+      )}
       {listing ? (
         <ul
           aria-busy={stale}

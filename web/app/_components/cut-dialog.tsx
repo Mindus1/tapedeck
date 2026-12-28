@@ -35,10 +35,12 @@ export function CutDialog({ id, cut, length, onClose }: { id: number; cut: Cut; 
   const { kind, at } = cut;
   // the menu's words without the "…" that announced this dialog
   const title = cutLabel(cut, t).slice(0, -1);
-  const confirm = () =>
-    act(() => (kind === "split" ? api(`/history/${id}/split`, "POST", { at }) : api(`/history/${id}/trim`, "POST", { side: kind === "trim_start" ? "start" : "end", at }))).then(
-      onClose,
+  const confirm = async () => {
+    const queued = await act(() =>
+      kind === "split" ? api(`/history/${id}/split`, "POST", { at }) : api(`/history/${id}/trim`, "POST", { side: kind === "trim_start" ? "start" : "end", at }),
     );
+    if (queued) onClose();
+  };
   return (
     <Dialog onClose={onClose} aria-label={title} className="m-auto w-[min(26rem,calc(100vw-2rem))] space-y-4 p-5">
       <h2 className="text-base font-medium">{title}</h2>

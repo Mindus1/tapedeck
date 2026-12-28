@@ -87,12 +87,15 @@ export function usePreviewSheets(id: number, version: number, count: number, nea
 export function useHeatmap(id: number, recording: boolean, changes: number) {
   const [heat, setHeat] = useState<Heatmap | null>(null);
   useEffect(() => {
-    const load = () => api<Heatmap>(`/history/${id}/heatmap`).then(setHeat, () => {});
+    let current = true;
+    const load = () => api<Heatmap>(`/history/${id}/heatmap`).then((h) => current && setHeat(h), () => {});
     load();
-    if (!recording) return;
     // a bucket is 30 s of chat
-    const timer = setInterval(load, 30_000);
-    return () => clearInterval(timer);
+    const timer = recording ? setInterval(() => document.hidden || load(), 30_000) : undefined;
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
   }, [id, recording, changes]);
   return heat;
 }
@@ -182,7 +185,7 @@ export function SeekBar({
       onPointerCancel={() => setDrag(null)}
       onPointerLeave={track.onPointerLeave}
       // on a touch screen the bar takes taps and drags 44 px high, upwards: the buttons are below it
-      className="group/seek relative h-5 cursor-pointer touch-none outline-offset-4 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-top-6 pointer-coarse:after:bottom-0"
+      className="group/seek relative h-5 cursor-pointer touch-none pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-top-6 pointer-coarse:after:bottom-0"
     >
       {/* chat activity per 30 s with the highlights in the accent color, and when Super Chats were paid */}
       {heat && heat.counts.some((n) => n > 0) && (

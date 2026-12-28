@@ -375,17 +375,12 @@ impl Program {
         Ok(line.said["channel"].as_str().filter(|channel| super::valid_channel(channel)).map(|channel| self.manifest.key(channel)))
     }
 
-    /// A running capture's new address, `None` while there is none to be had. For a channel that isn't live any more its capture
-    /// is closed (`note`).
-    pub(super) async fn renew(&self, s: &St, key: &str) -> Option<String> {
+    /// The channel of a running capture that needs a new address, which is with its stream; `None` without an answer. For a
+    /// channel that isn't live any more its capture is closed (`note`).
+    pub(super) async fn renew(&self, s: &St, key: &str) -> Option<Seen> {
         let line = self.one(json!({ "renew": self.channel(key) })).await.ok()?;
         match self.note(s, line, false) {
-            Ok(Answer { seen: Seen::Live(_, capture), .. }) => Some(capture),
-            Ok(Answer { seen: Seen::Missing, .. }) => {
-                close(s, key);
-                None
-            }
-            Ok(_) => None,
+            Ok(answer) => Some(answer.seen),
             Err(why) => {
                 warn!("extension {}: {why}", self.manifest.name);
                 None
@@ -470,7 +465,7 @@ fn note_problem(s: &St, problem: &Mutex<Option<Text>>, now: Option<Text>) {
     }
 }
 
-/// A line of its log without the settings that are secret.
+/// A line of its log without the settings that are secret and the tokens in addresses.
 pub fn hide(s: &St, manifest: &Manifest, line: &str) -> String {
     let mut line = line.to_string();
     for field in manifest.settings.iter().filter(|f| f.kind != Kind::Text) {
@@ -486,7 +481,7 @@ pub fn hide(s: &St, manifest: &Manifest, line: &str) -> String {
             }
         }
     }
-    line
+    sites::hide_secrets(&line, None)
 }
 
 /// The extension's program, about to run as `program <what>`: with its own folder to write to, and nothing of Tapedeck's
@@ -847,6 +842,7 @@ mod tests {
         round(&s, &program, &["demo:anna"]).await;
         assert_eq!(files.lock().unwrap()["token"], "Bearer abc123");
         assert_eq!(hide(&s, program.manifest, "GET with abc123 failed"), "GET with **** failed");
+        assert_eq!(hide(&s, program.manifest, "https://cdn.example/a.m3u8?token=x1 failed"), "https://cdn.example/a.m3u8 failed");
     }
 
     #[tokio::test]

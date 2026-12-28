@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import {
-  byteRange, expect, meAs, mediaSrc, openPlayer, panelOf, PIXEL, recordDialog, recordingAs, searchFinds, seedRecording, shareToken, test,
+  byteRange, expect, meAs, mediaSrc, openPlayer, panelOf, PIXEL, recordDialog, recordingAs, searchFinds, seedRecording, shareToken,
+  showTab, test,
 } from "./fixtures";
 
 test("a gap on the seek bar says its kind and whole length, and one filled in leaves the played part in view", async ({ page }) => {
@@ -567,41 +568,118 @@ test("a recording whose file moves plays on where it was, in fullscreen too", as
   await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
 });
 
+// each of the sample's segments as a file of its own, as the server lists them
+const sampleLines = () => sample("live.m3u8").toString().replace("#EXT-X-ENDLIST", "").trimEnd().split(/\r?\n/);
+const segments = (part: string, count: number) =>
+  Array.from({ length: count }, (_, n) => sampleLines().slice(6 + n * 3, 9 + n * 3).join("\n").replace("live.mp4", `${part}/${n}/live.mp4`));
+
+// A running recording's playlist of ten segments of four seconds, and `missed` more before them once `filled`. With `delta`
+// a player that has it can ask for the end alone, as the server lets it (capture::live_playlist).
+async function growingPlaylist(page: Page, { missed = 2, delta = false } = {}) {
+  const head = [...sampleLines().slice(0, 6), ...(delta ? ["#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=24"] : [])];
+  const state = { filled: false, skipped: 0 };
+  await page.route("**/live.m3u8*", (route) => {
+    const [first, ...rest] = segments("p1", 10);
+    const all = state.filled ? [...segments("v2", missed), `#EXT-X-DISCONTINUITY\n${first}`, ...rest] : [first, ...rest];
+    const skip = delta && route.request().url().includes("_HLS_skip=YES") ? all.length - 6 : 0;
+    if (skip) state.skipped++;
+    const body = [...head, ...(skip ? [`#EXT-X-SKIP:SKIPPED-SEGMENTS=${skip}`] : []), ...all.slice(skip), ""].join("\n");
+    return route.fulfill({ contentType: "application/vnd.apple.mpegurl", body });
+  });
+  await page.route("**/live.mp4", (route) => route.fulfill(byteRange(route.request().headers().range, sample("live.mp4"), "video/mp4")));
+  return state;
+}
+const shownAt = (page: Page) =>
+  page.locator("video").evaluate((v: HTMLVideoElement) => (v.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA ? v.currentTime : -1));
+
+// filled in with less than a delta update repeats, and with more
+for (const missed of [2, 8])
+  test(`a player that is sent only what is new notices ${missed} segments filled in before it`, async ({ page }) => {
+    test.slow();
+    const id = seedRecording({ title: `Only what is new ${missed}` });
+    await stillRunning(page, id);
+    const playlist = await growingPlaylist(page, { missed, delta: true });
+    await page.goto(`/watch?id=${id}&t=21`);
+    await expect.poll(() => shownAt(page)).toBeCloseTo(21, 0);
+    // what was left out is still there to seek to
+    await expect.poll(() => playlist.skipped, { timeout: 15_000 }).toBeGreaterThan(0);
+    await page.locator("video").evaluate((v: HTMLVideoElement) => (v.currentTime = 2));
+    await expect.poll(() => shownAt(page)).toBeCloseTo(2, 0);
+    playlist.filled = true;
+    await expect.poll(() => shownAt(page), { timeout: 15_000 }).toBeCloseTo(2 + missed * 4, 0);
+  });
+
 test("a running recording plays on at the same moment once a missed part before it is filled in", async ({ page }) => {
   test.slow();
   const id = seedRecording({ title: "Filled in while running" });
   await stillRunning(page, id);
-  // each segment is a file of its own, as the server lists them
-  const lines = sample("live.m3u8").toString().replace("#EXT-X-ENDLIST", "").trimEnd().split(/\r?\n/);
-  const [head, body] = [lines.slice(0, 6), lines.slice(6)];
-  const segments = (part: string, count: number) => body.slice(0, count * 3).map((line, i) => line.replace("live.mp4", `${part}/${Math.floor(i / 3)}/live.mp4`));
-  let filled = false;
-  await page.route("**/live.m3u8*", (route) =>
-    route.fulfill({
-      contentType: "application/vnd.apple.mpegurl",
-      body: [...head, ...(filled ? [...segments("v2", 2), "#EXT-X-DISCONTINUITY"] : []), ...segments("p1", 10), ""].join("\n"),
-    }),
-  );
-  await page.route("**/live.mp4", (route) => route.fulfill(byteRange(route.request().headers().range, sample("live.mp4"), "video/mp4")));
+  const playlist = await growingPlaylist(page);
   await page.goto(`/watch?id=${id}&t=21`);
-  const at = () => page.locator("video").evaluate((v: HTMLVideoElement) => (v.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA ? v.currentTime : -1));
+  const at = () => shownAt(page);
   await expect.poll(at).toBeCloseTo(21, 0);
   // two segments of four seconds that were missing before the first one
-  filled = true;
+  playlist.filled = true;
   await expect.poll(at, { timeout: 15_000 }).toBeCloseTo(29, 0);
 
   // one that wasn't started yet starts with what was filled in, and nothing is kept for it
   let kept = 0;
   await page.route(`**/api/history/${id}/progress`, (route) => (kept++, route.fulfill({ status: 204 })));
-  filled = false;
+  playlist.filled = false;
   await page.goto(`/watch?id=${id}`);
   const seek = page.getByRole("slider", { name: "Seek" });
   await expect(seek).toHaveAttribute("aria-valuemax", "40");
   await expect.poll(at).toBe(0);
-  filled = true;
+  playlist.filled = true;
   await expect(seek).toHaveAttribute("aria-valuemax", "48", { timeout: 15_000 });
   await expect.poll(at).toBe(0);
   expect(kept).toBe(0);
+});
+
+test("a running recording plays on in the same player when its next part begins", async ({ page }) => {
+  const id = seedRecording({ title: "Next part begins" });
+  await stillRunning(page, id);
+  // its newest video listed in parts too, as the server does: each here a whole segment
+  const inParts = (segment: string) => {
+    const [, range, file] = segment.split("\n");
+    return `#EXT-X-PART:DURATION=4.000,URI="${file}",BYTERANGE="${range.split(":")[1]}",INDEPENDENT=YES`;
+  };
+  const first = segments("p1", 8);
+  let next = false;
+  await page.route("**/live.m3u8*", (route) => {
+    const begun = next ? ["#EXT-X-DISCONTINUITY", inParts(segments("p2", 1)[0])] : [];
+    const list = [...sampleLines().slice(0, 6), "#EXT-X-PART-INF:PART-TARGET=4", ...first.slice(0, 7), inParts(first[7]), first[7], ...begun];
+    // how capture::live_playlist ends one
+    return route.fulfill({ contentType: "application/vnd.apple.mpegurl", body: [...list, "# more to come", ""].join("\n") });
+  });
+  // the newest segment is still on its way when the part begins
+  await page.route("**/live.mp4", (route) => {
+    if (route.request().url().includes("/p1/7/")) return;
+    return route.fulfill(byteRange(route.request().headers().range, sample("live.mp4"), "video/mp4"));
+  });
+  await page.goto(`/watch?id=${id}&t=2`);
+  await expect.poll(() => shownAt(page)).toBeCloseTo(2, 0);
+  const seek = page.getByRole("slider", { name: "Seek" });
+  await expect(seek).toHaveAttribute("aria-valuemax", "32");
+  const source = () => page.locator("video").evaluate((v: HTMLVideoElement) => v.src);
+  const before = await source();
+  next = true;
+  await expect(seek).toHaveAttribute("aria-valuemax", "36", { timeout: 15_000 });
+  expect(await source()).toBe(before);
+});
+
+test("a running recording that plays in a hidden tab goes on in the saved file", async ({ page }) => {
+  const id = seedRecording({ title: "Heard from another tab" });
+  let now: object = { status: "recording", ended_at: null };
+  await recordingAs(page, id, () => now);
+  await growingPlaylist(page);
+  await page.goto(`/watch?id=${id}&t=8`);
+  await expect.poll(() => shownAt(page)).toBeCloseTo(8, 0);
+  const video = page.locator("video");
+  await video.evaluate((v: HTMLVideoElement) => v.play());
+  await showTab(page, false);
+  now = {};
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.src), { timeout: 10_000 }).toContain(`/api/history/${id}/media`);
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => !v.paused && v.currentTime > 8)).toBe(true);
 });
 
 test("a recording whose start is filled in as it is saved plays on at the same moment", async ({ page }) => {
@@ -778,6 +856,41 @@ test("a moment picked while watching a running recording live plays from there",
   const dialog = await recordDialog(page, "earlier today");
   await dialog.getByRole("link", { name: /Earlier today/ }).click();
   await expect.poll(state).toEqual([false, 1]);
+});
+
+test("a running recording the browser's own player can't play says so", async ({ page }) => {
+  const id = seedRecording({ title: "Not for this browser" });
+  await stillRunning(page, id);
+  // as on an iPhone without Media Source Extensions, where hls.js doesn't run
+  await page.addInitScript(() => ["MediaSource", "ManagedMediaSource", "WebKitMediaSource"].forEach((name) => Reflect.deleteProperty(window, name)));
+  let away = true;
+  await page.route("**/live.m3u8*", (route) => (away ? route.abort() : route.fulfill({ contentType: "application/vnd.apple.mpegurl", body: "#EXTM3U" })));
+  const asked = page.waitForRequest((r) => r.url().includes("/live.m3u8") && r.method() === "HEAD");
+  await page.goto(`/watch?id=${id}`);
+  // a server that is away for a moment is waited for
+  await asked;
+  const unplayable = page.getByText("This browser can't play this video's format.", { exact: false });
+  await expect(unplayable).toHaveCount(0);
+  away = false;
+  await expect(unplayable).toBeVisible({ timeout: 15_000 });
+});
+
+test("leaving theater mode takes its step out of the history, also after a jump within the recording", async ({ page }) => {
+  const id = seedRecording({ title: "Theater jump" });
+  await page.request.post(`/api/history/${id}/bookmarks`, { data: { at: 42, note: "Hidden cellar" } });
+  await searchFinds(page);
+  await page.goto("/");
+  await (await recordDialog(page, "hidden cellar")).getByRole("link", { name: /Hidden cellar/ }).click();
+  const theater = page.locator("[data-theater]");
+  await page.getByRole("button", { name: "Theater mode", exact: true }).click();
+  await expect(theater).toHaveCount(1);
+  await (await recordDialog(page, "hidden cellar")).getByRole("link", { name: /Hidden cellar/ }).click();
+  await expect(page).toHaveURL(`/watch?id=${id}`);
+  await page.locator("[data-player]").focus();
+  await page.keyboard.press("t");
+  await expect(theater).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Now", exact: true })).toBeVisible();
 });
 
 test("leaving theater mode stays on the recording opened from it", async ({ page }) => {

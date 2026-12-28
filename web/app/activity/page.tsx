@@ -1,13 +1,13 @@
 "use client";
 
-import { Suspense, useCallback, useState } from "react";
+import { Suspense, useCallback } from "react";
 import { ActivityList, ActivitySkeleton } from "../_components/activity-list";
 import { storedText } from "../_components/appearance";
 import { JobList } from "../_components/jobs";
 import { Empty, LoadMore, MultiFilter, Notice, PageTitle, ResetFilters, Section, Skeleton } from "../_components/ui";
 import { type Activity, api, type Job } from "../_lib/api";
 import { useT } from "../_lib/i18n";
-import { useLive } from "../_lib/use-live";
+import { useKept, useLive } from "../_lib/use-live";
 import { useHidden } from "../_lib/use-query";
 
 // Every kind of entry the server writes (see `AppState::activity` calls), with its name; English source strings,
@@ -71,8 +71,8 @@ export default function ActivityPage() {
 
 function ActivityLog() {
   // the list on screen and the filter it was asked for, null before the first; another one dims it until its own is in
-  const [listed, setListed] = useState<{ kinds: string | null; items: Activity[]; more: boolean } | null>(null);
-  const [jobs, setJobs] = useState<Job[]>([]);
+  const [listed, setListed] = useKept<{ kinds: string | null; items: Activity[]; more: boolean } | null>("activity.listed", null);
+  const [jobs, setJobs] = useKept<Job[]>("activity.jobs", []);
   const { t } = useT();
   // null until the stored filter is read (the static page has none), so nothing loads unfiltered first
   const [hidden, setHidden] = useHidden(hiddenStore, KIND_NAMES);
@@ -94,8 +94,8 @@ function ActivityLog() {
         ? { ...old, items: [...page, ...old.items.filter((a) => a.id < end)] }
         : { kinds, items: page, more: full },
     );
-  }, [ready, kinds]);
-  const loadJobs = useCallback(async () => setJobs(await api<Job[]>("/jobs")), []);
+  }, [ready, kinds, setListed]);
+  const loadJobs = useCallback(async () => setJobs(await api<Job[]>("/jobs")), [setJobs]);
   const activityError = useLive(load, ["activity"]);
   // its error counts too (an empty list must mean nothing is queued), and a move to the archive folder tells how far
   // it is with the recording's progress

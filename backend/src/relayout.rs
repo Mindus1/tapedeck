@@ -142,8 +142,9 @@ struct Recording {
 const RECORDINGS: &str = "SELECT h.id, h.login, COALESCE(h.display_name, h.login), COALESCE(h.title, ''),
         COALESCE((SELECT game_name FROM stream_events e WHERE e.history_id = h.id ORDER BY e.at, e.id LIMIT 1), ''),
         COALESCE(h.stream_id, h.vod_id, ''), COALESCE(h.quality, ''), h.started_at, h.status, h.file, h.deleted_at IS NOT NULL,
-        EXISTS(SELECT 1 FROM jobs c WHERE (c.state IN ('queued', 'running') AND c.history_id = h.id)
-               OR (c.state != 'done' AND c.arg ->> '$.swap' IS NOT NULL AND h.id IN (c.history_id, c.arg ->> '$.swap.second'))),
+        h.id IN (SELECT history_id FROM jobs WHERE state IN ('queued', 'running')
+           UNION SELECT history_id FROM jobs WHERE state != 'done' AND arg ->> '$.swap' IS NOT NULL
+           UNION SELECT arg ->> '$.swap.second' FROM jobs WHERE state != 'done' AND arg ->> '$.swap.second' IS NOT NULL),
         COALESCE(h.bytes, 0)
      FROM history h WHERE h.file IS NOT NULL AND (?1 IS NULL OR h.login = ?1) AND (?2 IS NULL OR h.id = ?2) ORDER BY h.id";
 
@@ -174,11 +175,13 @@ struct Planner<'a> {
     s: &'a St,
     folders: storage::Folders,
     layouts: HashMap<String, naming::Layout>,
+    /// Which roots are there (`Folders::there`).
+    there: HashMap<PathBuf, bool>,
 }
 
 impl<'a> Planner<'a> {
     fn new(s: &'a St) -> Self {
-        Planner { s, folders: storage::Folders::read(s), layouts: HashMap::new() }
+        Planner { s, folders: storage::Folders::read(s), layouts: HashMap::new(), there: HashMap::new() }
     }
 
     /// Reads the disk: not on an async thread.
@@ -207,7 +210,7 @@ impl<'a> Planner<'a> {
             busy: r.busy,
             exists: r.file.try_exists().unwrap_or(false),
             folder: r.file.is_dir(),
-            root: layout.root.is_dir(),
+            root: *self.there.entry(layout.root.clone()).or_insert_with(|| self.folders.there(s, &layout.root)),
             service: !matches!(Platform::of(&r.login), Platform::Missing(_)),
         };
         let same_disk = || {
@@ -286,12 +289,8 @@ pub fn preview(s: &St, channel: Option<&str>) -> rusqlite::Result<(Preview, Vec<
 pub fn start(s: &St, channel: Option<&str>) -> rusqlite::Result<usize> {
     let (_, ids) = preview(s, channel)?;
     let arg = serde_json::json!(Arg { run: now(), channel: channel.map(String::from), ..Default::default() }).to_string();
-    let mut queued = 0;
-    for id in ids {
-        // one that got another job since keeps it: the next move takes it along
-        queued += jobs::enqueue_with(s, "relayout", id, &arg)? as usize;
-    }
-    Ok(queued)
+    // one that got another job since keeps it: the next move takes it along
+    jobs::enqueue_all_with(s, "relayout", &ids, &arg)
 }
 
 /// Whether the recording's files are moving to the current folders right now.
@@ -586,6 +585,14 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_library_without_going_through_all_jobs_for_each_recording() {
+        let plan = crate::plan_of(&crate::db::test_db(), super::RECORDINGS);
+        // the first category alone, which has an index
+        assert_eq!(plan.iter().filter(|step| step.contains("CORRELATED")).count(), 1, "{plan:#?}");
+        assert!(plan.iter().any(|step| step.contains("stream_events_history")), "{plan:#?}");
+    }
+
+    #[test]
     fn decides_where_a_recording_goes() {
         let root = PathBuf::from("rec");
         let wanted = root.join("Twitch").join("Chan").join("Chan_1");
@@ -802,6 +809,15 @@ mod tests {
 
         let left: Vec<Why> = super::preview(&s, None).unwrap().0.left_out.iter().map(|r| r.why).collect();
         assert_eq!(left, [Why::Root]);
+        // nor is it with its mount point alone, an empty folder though the tables have a recording in it
+        std::fs::create_dir_all(&away).unwrap();
+        crate::saved(&s, 2, "chan", 0, &away.join("there.mp4"));
+        seed(&s, "DELETE FROM jobs");
+        assert_eq!(super::start(&s, None).unwrap(), 0);
+        std::fs::write(away.join("there.mp4"), b"video").unwrap();
+        assert_eq!(super::start(&s, None).unwrap(), 2);
+        seed(&s, "DELETE FROM history WHERE id = 2");
+        std::fs::remove_dir_all(away.parent().unwrap()).unwrap();
 
         // a move that was stopped may have left half a copy there: noted until the disk is back, the copy is made anew
         // instead of keeping the name from the recording

@@ -3,7 +3,10 @@
 //! with an HLS playlist, so the recording can be watched while it runs and a crash loses at most one
 //! segment. Finalizing joins all segments, in wall-clock order, into one MP4.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 /// One segment file with its length and when (wall clock) it was recorded.
 #[derive(Debug, Clone, PartialEq)]
@@ -108,7 +111,7 @@ pub struct TsPart {
 }
 
 /// Parts of segments by file and whether it is closed, with the size they were read at.
-pub type PartsCache = std::collections::HashMap<(PathBuf, bool), (u64, Vec<TsPart>)>;
+pub type PartsCache = HashMap<(PathBuf, bool), (u64, Vec<TsPart>)>;
 
 /// A frame of the stream parts follow: the TS packet its PES starts in, its decode time (90 kHz) and whether it is
 /// a keyframe.
@@ -203,14 +206,42 @@ pub struct Edge {
     pub open_parts: Vec<TsPart>,
 }
 
+/// What a player that has the playlist is sent again of it, in target durations before its end: the least LL-HLS allows.
+const SKIP_BOUNDARY: u64 = 6;
+
+/// How many of a playlist's segments, by their `lengths`, end more than `boundary` seconds before it does, which is `open`
+/// seconds after the last of them.
+fn before_boundary(lengths: &[f64], open: f64, boundary: f64) -> usize {
+    let (mut before, mut after) = (lengths.len(), open);
+    while before > 0 && after <= boundary {
+        before -= 1;
+        after += lengths[before];
+    }
+    before
+}
+
 /// A playlist for watching a recording while it runs: all parts in order, a discontinuity between them; the end
 /// marker only once nothing more is coming. `folders` are the parts' `(folder name, entries)`; with an `edge`, the
 /// last one's newest video is listed in parts too (LL-HLS), and a player asks for the next part before it exists.
-pub fn live_playlist(folders: &[(String, Vec<(f64, String)>)], edge: Option<&Edge>, ended: bool) -> String {
+/// That is a few times a second, and hours of segments are far more to send than the video: with `skip` those before
+/// `SKIP_BOUNDARY` are only counted, for a player that has them (a playlist delta update). One that has ended is whole.
+pub fn live_playlist(folders: &[(String, Vec<(f64, String)>)], edge: Option<&Edge>, ended: bool, skip: bool) -> String {
     let target = folders.iter().flat_map(|(_, e)| e).map(|(d, _)| d.ceil() as u64).max().unwrap_or(6);
     let mut out = format!("#EXTM3U\n#EXT-X-VERSION:9\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-TARGETDURATION:{target}\n");
-    out +=
-        &format!("#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK={PART_HOLD_BACK}\n#EXT-X-PART-INF:PART-TARGET={PART_TARGET}\n");
+    let boundary = target * SKIP_BOUNDARY;
+    out += &format!(
+        "#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,CAN-SKIP-UNTIL={boundary},PART-HOLD-BACK={PART_HOLD_BACK}\n\
+         #EXT-X-PART-INF:PART-TARGET={PART_TARGET}\n"
+    );
+    let mut skipped = 0;
+    if skip && !ended {
+        let lengths: Vec<f64> = folders.iter().flat_map(|(_, entries)| entries).map(|(length, _)| *length).collect();
+        let open = edge.map_or(0.0, |e| e.open_parts.iter().map(|p| p.duration).sum());
+        skipped = before_boundary(&lengths, open, boundary as f64);
+    }
+    if skipped > 0 {
+        out += &format!("#EXT-X-SKIP:SKIPPED-SEGMENTS={skipped}\n");
+    }
     let part_lines = |out: &mut String, folder: &str, name: &str, parts: &[TsPart]| {
         for p in parts {
             let independent = if p.independent { ",INDEPENDENT=YES" } else { "" };
@@ -226,11 +257,14 @@ pub fn live_playlist(folders: &[(String, Vec<(f64, String)>)], edge: Option<&Edg
         if entries.is_empty() && edge.is_none_or(|e| e.open_parts.is_empty()) {
             continue;
         }
-        if !first {
+        let left_out = skipped.min(entries.len());
+        skipped -= left_out;
+        // it belongs to the first segment after it, and is left out with that
+        if !first && left_out == 0 {
             out += "#EXT-X-DISCONTINUITY\n";
         }
         first = false;
-        for (d, name) in entries {
+        for (d, name) in &entries[left_out..] {
             if let Some((_, closed)) = edge.and_then(|e| e.closed.iter().find(|(n, _)| n == name)) {
                 part_lines(&mut out, folder, name, closed);
             }
@@ -240,9 +274,9 @@ pub fn live_playlist(folders: &[(String, Vec<(f64, String)>)], edge: Option<&Edg
             part_lines(&mut out, folder, &edge.open, &edge.open_parts);
         }
     }
-    if ended {
-        out += "#EXT-X-ENDLIST\n";
-    }
+    // hls.js takes the segment on the last line for the one being written: it would then list it twice, start over at the
+    // next part, and count the hours left out twice
+    out += if ended { "#EXT-X-ENDLIST\n" } else { "# more to come\n" };
     out
 }
 
@@ -376,13 +410,13 @@ pub fn segments(parts: &[(PathBuf, i64, bool)], skew: f64) -> std::io::Result<Ve
     let (mut all, mut vod) = (Vec::new(), Vec::new());
     for (dir, started_at, from_vod) in parts {
         let mut out = Vec::new();
-        let listed = listed(dir);
+        let lengths: HashMap<String, f64> = listed(dir).into_iter().map(|(secs, name)| (name, secs)).collect();
         let files = segment_files(dir)?;
         let mut vod_clock = *started_at as f64;
         for path in files {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
             // a segment still being written when the capture died isn't listed yet; its length is unknown
-            let duration = listed.iter().find(|(_, n)| n == name).map(|(d, _)| *d).unwrap_or(0.0);
+            let duration = lengths.get(name).copied().unwrap_or(0.0);
             let wall_start = if *from_vod {
                 let start = vod_clock;
                 vod_clock += duration;
@@ -601,10 +635,11 @@ mod tests {
     fn writes_live_playlists() {
         let parts =
             vec![("p1".to_string(), vec![(6.0, "seg00000.ts".to_string())]), ("p2".to_string(), vec![(5.5, "seg00000.ts".to_string())])];
-        let running = live_playlist(&parts, None, false);
+        let running = live_playlist(&parts, None, false, false);
         assert!(running.contains("segments/p1/seg00000.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:5.500,\nsegments/p2/seg00000.ts"));
         assert!(!running.contains("ENDLIST"));
-        assert!(live_playlist(&parts, None, true).ends_with("#EXT-X-ENDLIST\n"));
+        assert!(running.ends_with("seg00000.ts\n# more to come\n"), "never with a segment, as hls.js would misread it");
+        assert!(live_playlist(&parts, None, true, false).ends_with("seg00000.ts\n#EXT-X-ENDLIST\n"));
     }
 
     /// A TS packet of `pid` starting a PES of `stream` at `dts` (90 kHz), a keyframe when `key`.
@@ -663,20 +698,63 @@ mod tests {
         let parts = vec![("p1".to_string(), vec![(6.0, "seg00000.ts".to_string())]), ("p2".to_string(), vec![])];
         let part = |offset, independent| TsPart { offset, len: 100, duration: 0.2, independent };
         let edge = Edge { closed: vec![], open: "seg00000.ts".into(), open_parts: vec![part(0, true), part(100, false)] };
-        let playlist = live_playlist(&parts, Some(&edge), false);
-        assert!(playlist.contains("#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK=2\n#EXT-X-PART-INF:PART-TARGET=0.3\n"));
+        let playlist = live_playlist(&parts, Some(&edge), false, false);
+        assert!(
+            playlist.contains(
+                "#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,CAN-SKIP-UNTIL=36,PART-HOLD-BACK=2\n#EXT-X-PART-INF:PART-TARGET=0.3\n"
+            )
+        );
         // p2 has no closed segment yet: its open one follows the discontinuity in parts alone
         assert!(playlist.ends_with(
             "#EXTINF:6.000,\nsegments/p1/seg00000.ts\n#EXT-X-DISCONTINUITY\n\
              #EXT-X-PART:DURATION=0.200,URI=\"segments/p2/seg00000.ts\",BYTERANGE=\"100@0\",INDEPENDENT=YES\n\
-             #EXT-X-PART:DURATION=0.200,URI=\"segments/p2/seg00000.ts\",BYTERANGE=\"100@100\"\n"
+             #EXT-X-PART:DURATION=0.200,URI=\"segments/p2/seg00000.ts\",BYTERANGE=\"100@100\"\n# more to come\n"
         ));
         // closed segments keep their parts before their own line
         let one = vec![("p1".to_string(), vec![(6.0, "seg00000.ts".to_string()), (6.0, "seg00001.ts".to_string())])];
         let edge = Edge { closed: vec![("seg00001.ts".into(), vec![part(0, true)])], open: "seg00002.ts".into(), ..edge };
-        assert!(live_playlist(&one, Some(&edge), false).contains(
+        assert!(live_playlist(&one, Some(&edge), false, false).contains(
             "#EXTINF:6.000,\nsegments/p1/seg00000.ts\n#EXT-X-PART:DURATION=0.200,URI=\"segments/p1/seg00001.ts\",BYTERANGE=\"100@0\",INDEPENDENT=YES\n#EXTINF:6.000,\nsegments/p1/seg00001.ts\n"
         ));
+    }
+
+    #[test]
+    fn leaves_out_what_a_player_has_of_the_playlist() {
+        let part = |name: &str, count: usize| (name.to_string(), (0..count).map(|n| (6.0, format!("seg{n:05}.ts"))).collect::<Vec<_>>());
+        let newest = TsPart { offset: 0, len: 100, duration: 0.2, independent: true };
+        let edge = Edge { open: "open.ts".into(), open_parts: vec![newest], ..Default::default() };
+        // the segments a playlist lists, each with whether it comes after a discontinuity
+        let segments = |playlist: &str| {
+            let mut found = Vec::new();
+            let mut breaks = false;
+            for line in playlist.lines() {
+                match line {
+                    "#EXT-X-DISCONTINUITY" => breaks = true,
+                    line if !line.starts_with('#') => found.push((line.to_string(), std::mem::take(&mut breaks))),
+                    _ => {}
+                }
+            }
+            found
+        };
+        // of segments of 6 s, the last ending 0.2 s before the end, six end at most 36 s before it
+        for (why, parts, skipped) in [
+            ("a discontinuity in what stays", vec![part("p1", 100), part("p2", 3)], 97),
+            ("one right before what stays", vec![part("p1", 97), part("p2", 6)], 97),
+            ("one that goes with the segment it belongs to", vec![part("p1", 96), part("p2", 7)], 97),
+            ("whole parts", vec![part("p1", 10), part("v2", 4), part("p3", 20)], 28),
+        ] {
+            let whole = live_playlist(&parts, Some(&edge), false, false);
+            let delta = live_playlist(&parts, Some(&edge), false, true);
+            assert!(!whole.contains("EXT-X-SKIP"), "{why}");
+            assert_eq!(delta.matches(&format!("#EXT-X-SKIP:SKIPPED-SEGMENTS={skipped}\n")).count(), 1, "{why}: {delta}");
+            assert_eq!(segments(&delta), segments(&whole)[skipped..], "{why}");
+            assert!(delta.ends_with(&whole[whole.find("#EXT-X-PART:").unwrap()..]), "{why}: the newest video is in both");
+        }
+        // nothing to leave out yet, and one that has ended comes whole whatever is asked for
+        for (count, ended) in [(6, false), (100, true)] {
+            let parts = [part("p1", count)];
+            assert_eq!(live_playlist(&parts, None, ended, true), live_playlist(&parts, None, ended, false), "{count}");
+        }
     }
 
     #[test]

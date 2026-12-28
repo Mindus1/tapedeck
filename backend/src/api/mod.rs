@@ -85,6 +85,8 @@ pub fn guarded(s: &St) -> Router<St> {
 
 fn router() -> Router<St> {
     Router::new()
+        // not the UI's page for an address that doesn't exist
+        .fallback(async || StatusCode::NOT_FOUND)
         .route("/settings", get(get_settings).put(put_settings))
         .route("/settings/export", post(export_settings))
         .route("/settings/import", post(import_settings))
@@ -623,6 +625,31 @@ mod tests {
         assert_eq!(own.await.unwrap().unwrap().status(), StatusCode::OK);
         let (_never_sent, never) = held(changed.cookie.as_deref());
         assert_eq!(never.await.unwrap().unwrap().status(), StatusCode::REQUEST_TIMEOUT);
+    }
+
+    /// Whoever reaches the port can ask these, so none of them may wait for a body that never comes, nor take a large one.
+    #[tokio::test]
+    async fn a_body_held_back_ends_a_request_without_a_login_too() {
+        let s = crate::test_state();
+        call(&s, "PUT", "/security/passwords", Some(json!({ "admin": "correct horse" })), None).await;
+        let post = |path: &str, body: Body| {
+            let req = Request::post(format!("/api/auth/{path}")).header(header::CONTENT_TYPE, "application/json").body(body).unwrap();
+            super::guarded(&s).with_state(s.clone()).oneshot(req)
+        };
+        let open = ["login", "logout", "device", "device/token", "device/check", "device/approve", "device/deny"];
+        let held = open.map(|path| {
+            let started = futures_util::stream::once(async { Ok::<_, std::io::Error>("{") });
+            post(path, Body::from_stream(futures_util::StreamExt::chain(started, futures_util::stream::pending())))
+        });
+        let answers = tokio::time::timeout(std::time::Duration::from_secs(10), futures_util::future::join_all(held));
+        for (path, answer) in open.iter().zip(answers.await.expect("one waits on")) {
+            assert_eq!(answer.unwrap().status(), StatusCode::REQUEST_TIMEOUT, "{path}");
+        }
+        let long = json!({ "password": "x".repeat(64 << 10) }).to_string();
+        let refused = post("login", Body::from(long)).await.unwrap();
+        assert_eq!(refused.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let why = axum::body::to_bytes(refused.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(why, "The request is larger than 64 KB");
     }
 
     /// Both are let in before either has made its hash; the first one saved ends the other's session.

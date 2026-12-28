@@ -116,12 +116,17 @@ pub async fn run(s: &St, job: &Job) -> Result<(), JobError> {
     }
 
     let segments = segments(&s.db.lock().unwrap(), job.history_id)?;
-    // players such as Jellyfin and Plex pick up subtitles next to the video
-    std::fs::write(video.with_extension("vtt"), vtt(&segments))?;
+    // players such as Jellyfin and Plex pick up subtitles next to the video; where nobody speaks there are none, and those
+    // of an earlier transcript go
+    let (spoken, subtitles) = (!segments.is_empty(), video.with_extension("vtt"));
+    let changed =
+        if spoken { std::fs::write(&subtitles, vtt(&segments)).map(|()| true)? } else { std::fs::remove_file(&subtitles).is_ok() };
     remove_audio(&video);
     s.changed("history");
-    jobs::enqueue(s, "subtitles", job.history_id)?;
-    if s.setting("ai_chat_model").is_some_and(|m| !m.is_empty()) {
+    if changed {
+        jobs::enqueue(s, "subtitles", job.history_id)?;
+    }
+    if spoken && s.setting("ai_chat_model").is_some_and(|m| !m.is_empty()) {
         jobs::enqueue(s, "summarize", job.history_id)?;
     }
     Ok(())
@@ -291,6 +296,23 @@ mod tests {
         db.execute("INSERT OR IGNORE INTO history(id, login, started_at, status) VALUES (7, 'chan', 0, 'done')", []).unwrap();
         db.execute("UPDATE history SET file = ?1 WHERE id = 7", [dir.join("rec.mp4").to_string_lossy()]).unwrap();
         dir
+    }
+
+    #[tokio::test]
+    async fn a_recording_nobody_speaks_in_gets_no_subtitles_and_no_summary() {
+        let nothing = || (200, json!({ "text": " " }));
+        let (url, _) = mock(vec![nothing(), nothing()]).await;
+        let s = state(&url);
+        let queued = || crate::all::<String>(&s, "SELECT kind FROM jobs WHERE id != 1");
+        let dir = cut_recording(&s, "silent", "cloud", "mp3");
+        super::run(&s, &job(1)).await.unwrap();
+        assert!(queued().is_empty() && !dir.join("rec.vtt").exists());
+        // those of an earlier transcript go, out of the video too
+        cut_recording(&s, "silent", "cloud", "mp3");
+        std::fs::write(dir.join("rec.vtt"), "WEBVTT").unwrap();
+        super::run(&s, &job(1)).await.unwrap();
+        assert_eq!(queued(), ["subtitles"]);
+        assert!(!dir.join("rec.vtt").exists());
     }
 
     #[tokio::test]

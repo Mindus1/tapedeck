@@ -322,7 +322,7 @@ test("Ctrl K finds a clip by its name and a bookmark by its note, and opens the 
   await searchFinds(page);
   for (const [heading, name, text, address, opened] of [
     ["Clips", "parry", "0:30Flawless parrySearch source", `/watch?id=${id}&clip=${clip}`, page.getByRole("dialog", { name: /Flawless parry/ })],
-    ["Bookmarks", "lever", "0:42Hidden leverSearch source", `/watch?id=${id}`, panelOf(page, "Bookmarks").getByRole("button", { name: /Hidden lever/ })],
+    ["Bookmarks", "lever", "0:42Hidden leverSearch source", `/watch?id=${id}`, panelOf(page, "Bookmarks").getByRole("button", { name: /^0:42.*Hidden lever/ })],
   ] as const) {
     await page.goto("/");
     const dialog = await recordDialog(page, name);
@@ -422,4 +422,49 @@ test("a click outside or Cancel closes the Record dialog, which opens empty agai
   await page.mouse.move(8, 8);
   await page.mouse.up();
   await expect(dialog).toBeVisible();
+});
+
+test("a channel that can't be added leaves the Record dialog as it was filled in", async ({ page }) => {
+  await searchFinds(page, found("vexa", "Vexa"));
+  let refuse = true;
+  await page.route("**/api/channels", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const why = "Twitch isn't set up yet: enter its Client ID and Secret under Settings › Services › Twitch";
+    return refuse ? route.fulfill({ status: 400, body: why }) : route.fulfill({ json: { login: "vexa", display_name: "Vexa" } });
+  });
+  await page.goto("/");
+  const dialog = await recordDialog(page, "vexa");
+  await dialog.getByRole("radio", { name: "Next stream" }).click();
+  await dialog.getByRole("button", { name: "Record" }).click();
+  await expect(dialog.getByText(/^Twitch isn't set up yet/)).toBeVisible();
+  await expect(dialog.getByPlaceholder("Channel, @handle or link")).toHaveValue("vexa");
+  await expect(dialog.getByRole("radio", { name: "Next stream" })).toBeChecked();
+  refuse = false;
+  await dialog.getByRole("button", { name: "Record" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Vexa: will record the next stream")).toBeVisible();
+});
+
+test("a schedule the Record dialog added can be undone, one that was there can't", async ({ page }) => {
+  await searchFinds(page, found("kick:undomoss", "undomoss"));
+  const asked: string[] = [];
+  const schedules: object[] = [];
+  await page.route("**/api/channels", (route) =>
+    route.fulfill({ json: route.request().method() === "POST" ? { login: "kick:undomoss", display_name: "undomoss" } : schedules }),
+  );
+  await page.route("**/api/channels/*/always", (route) => (asked.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`), route.fulfill({ status: 204 })));
+  await page.goto("/");
+  await recordDialog(page, "undomoss");
+  await expect(page.getByRole("option").filter({ hasText: "undomoss" }).first()).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("undomoss: will record every stream")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => asked).toEqual(["DELETE /api/channels/kick%3Aundomoss/always"]);
+
+  schedules.push(schedule("kick:undomoss", "undomoss", 0));
+  await recordDialog(page, "undomoss");
+  await expect(page.getByRole("option").filter({ hasText: "undomoss" }).first()).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("undomoss: will record every stream")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
 });

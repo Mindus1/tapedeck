@@ -6,7 +6,7 @@ import { rich, useT } from "../_lib/i18n";
 import { qualitiesOf } from "../_lib/services";
 import { useActions } from "./actions";
 import { useShell } from "./shell";
-import { ActionButton, button, checkbox, Dialog, ExternalLink, link, ProgressText, rows, Segmented, Select, Skeleton } from "./ui";
+import { ActionButton, button, checkbox, Dialog, ExternalLink, link, ProgressText, rows, SearchField, Segmented, Select, Skeleton } from "./ui";
 
 type Channel = { login: string; name: string };
 type Followed = { broadcaster_login: string; broadcaster_name: string };
@@ -24,6 +24,7 @@ export function FollowsDialog({ scheduled, onClose }: { scheduled: Set<string>; 
   const [lists, setLists] = useState<Partial<Record<Source, Channel[]>>>({});
   const [error, setError] = useState("");
   const [picked, setPicked] = useState(new Set<string>());
+  const [filter, setFilter] = useState("");
   const [quality, setQuality] = useState("best");
   // how many of those picked were asked for so far, while they are being added
   const [asked, setAsked] = useState<number | null>(null);
@@ -52,6 +53,7 @@ export function FollowsDialog({ scheduled, onClose }: { scheduled: Set<string>; 
   const switchTo = (next: Source) => {
     setSource(next);
     setPicked(new Set());
+    setFilter("");
     setQuality("best");
     setError("");
   };
@@ -95,6 +97,9 @@ export function FollowsDialog({ scheduled, onClose }: { scheduled: Set<string>; 
   // until then nothing about them can be changed
   const adding = asked == null ? undefined : t("Adding {done} of {total}", { done: asked, total: picked.size });
   const qualities = qualitiesOf(source);
+  const words = filter.trim().toLowerCase();
+  // what is picked stays in view, whatever is looked for
+  const listed = channels?.filter((c) => c.name.toLowerCase().includes(words) || picked.has(c.login)) ?? [];
   return (
     <Dialog onClose={onClose} dirty={picked.size > 0} aria-label={t("Import followed channels")} className="m-auto w-[min(36rem,calc(100vw-2rem))] p-5">
       <h2 className="mb-4 text-base font-medium">{t("Import followed channels")}</h2>
@@ -166,9 +171,13 @@ export function FollowsDialog({ scheduled, onClose }: { scheduled: Set<string>; 
           {serverText(error, t)}
         </p>
       )}
-      {channels && channels.length > 0 && (
+      {channels && channels.length > 10 && (
+        <SearchField type="search" label={t("Search channels")} className="mb-3 w-full" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      )}
+      {channels && channels.length > 0 && listed.length === 0 && <p className="text-sm text-muted">{t("Nothing found")}</p>}
+      {listed.length > 0 && (
         <ul className={`max-h-96 ${rows} overflow-y-auto rounded-xl border border-border`}>
-          {channels.map((c) => {
+          {listed.map((c) => {
             const already = scheduled.has(c.login);
             return (
               <li key={c.login}>

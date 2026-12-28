@@ -93,12 +93,14 @@ function Login() {
             autoComplete="current-password"
             autoFocus
             required
+            aria-invalid={!!error}
+            aria-describedby={error ? "login-error" : undefined}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
         </Label>
         {error && (
-          <p role="alert" className="text-sm text-danger">
+          <p id="login-error" role="alert" className="text-sm text-danger">
             {Object.hasOwn(ssoErrors, error) ? ssoErrors[error] : serverText(error, t)}
           </p>
         )}

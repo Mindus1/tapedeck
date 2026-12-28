@@ -3,12 +3,14 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useId, useState, useSyncExternalStore } from "react";
-import { api, type Disk, endPush, type JobCounts, type Me, pushState, type Recording, type Schedule, type Service, type Settings, type Storage } from "../_lib/api";
+import { api, type Disk, type JobCounts, type Me, pushState, type Recording, type Schedule, type Service, type Settings, type Storage } from "../_lib/api";
 import { diskNames, size } from "../_lib/format";
 import { rich, useT } from "../_lib/i18n";
+import { focusMain, keepFocus } from "../_lib/keep-focus";
+import { pushSubscription } from "../_lib/push";
 import { loadServices, useLive, useOnline } from "../_lib/use-live";
 import { onServices, type Platform, services } from "../_lib/services";
-import { ActionsProvider } from "./actions";
+import { ActionsProvider, useActions } from "./actions";
 import { ActivityIcon, CalendarIcon, ChannelsIcon, ClockIcon, GearIcon, LibraryIcon, LogoMark, NowIcon, PlayIcon, PlusIcon } from "./icons";
 import { RecordDialog } from "./record-dialog";
 import { SettingsDraftKeeper, useUnsavedSettings } from "./settings-draft";
@@ -27,12 +29,13 @@ const NAV = [
 ];
 
 // openRecord is unset for viewers, who can't record
-type ShellState = { settings: Settings | null; me: Me | null; services: Service[]; channels: Record<Platform, number> | null; openRecord?: () => void };
+type ShellState = { settings: Settings | null; me: Me | null; admin: boolean; services: Service[]; channels: Record<Platform, number> | null; openRecord?: () => void };
 // before they are loaded, the same list each time
 const NONE: Service[] = [];
-const ShellContext = createContext<ShellState>({ settings: null, me: null, services: [], channels: null });
+const ShellContext = createContext<ShellState>({ settings: null, me: null, admin: false, services: [], channels: null });
 
-// The settings, who is logged in, the services, scheduled channels per service and the Record dialog, for any page.
+// The settings, who is logged in and whether to show what only an admin may do, the services, scheduled channels per
+// service and the Record dialog, for any page.
 export const useShell = () => useContext(ShellContext);
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -75,14 +78,16 @@ function AppShell({ children }: { children: ReactNode }) {
 
   const channels = schedules && channelCounts(schedules);
 
+  useEffect(keepFocus, []);
+
   // ends a subscription left by another login, whether or not anyone opens Settings
   useEffect(() => void pushState().catch(() => {}), []);
 
-  // until the server says who is logged in, nobody may record: a viewer would see the button and lose it again (if it
-  // can't say, the button is there, as the server decides anyway)
-  const canRecord = me ? me.role !== "viewer" : meFailed;
+  // until the server says who is logged in, nobody counts as an admin: a viewer would see an admin's buttons and lose them
+  // again (if it can't say, they are there, as the server decides anyway)
+  const admin = me ? me.role === "admin" : meFailed;
   useEffect(() => {
-    if (!canRecord) return;
+    if (!admin) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -91,18 +96,19 @@ function AppShell({ children }: { children: ReactNode }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [canRecord]);
-  const onRecord = canRecord ? openRecord : undefined;
+  }, [admin]);
+  const onRecord = admin ? openRecord : undefined;
 
   return (
     <ActionsProvider>
-      <ShellContext value={{ settings, me, services: listed, channels, openRecord: onRecord }}>
+      <ShellContext value={{ settings, me, admin, services: listed, channels, openRecord: onRecord }}>
         <UnsavedGuard>
           <SettingsDraftKeeper>
+            <SkipLink />
             <div className="min-h-dvh md:flex">
               <Sidebar live={live} jobs={jobs} channels={channels} storage={storage} settings={settings} me={me} failed={failed} meFailed={meFailed} onRecord={onRecord} />
               <MobileBar onRecord={onRecord} />
-              <main className={`w-full min-w-0 flex-1 space-y-8 px-4 pt-5 pb-28 md:pt-7 md:pb-12 ${wide ? "md:px-6" : "mx-auto max-w-350 md:px-8"}`}>
+              <main id="main" className={`w-full min-w-0 flex-1 space-y-8 px-4 pt-5 pb-28 md:pt-7 md:pb-12 ${wide ? "md:px-6" : "mx-auto max-w-350 md:px-8"}`}>
                 <OfflineBanner />
                 {children}
               </main>
@@ -113,6 +119,25 @@ function AppShell({ children }: { children: ReactNode }) {
         </UnsavedGuard>
       </ShellContext>
     </ActionsProvider>
+  );
+}
+
+// Past the navigation, for the keyboard: the page's first stop, shown while it has the focus.
+function SkipLink() {
+  const { t } = useT();
+  return (
+    <a
+      data-nav
+      href="#main"
+      className={`${button.primary} sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-3 focus:py-2`}
+      onClick={(e) => {
+        // the address stays as it is
+        e.preventDefault();
+        focusMain();
+      }}
+    >
+      {t("Skip to content")}
+    </a>
   );
 }
 
@@ -284,7 +309,7 @@ function Sidebar({
       <div className="mt-auto flex min-h-0 flex-col gap-3 short:shrink-0">
         {storage ? <StorageCard storage={storage} /> : !failed && <Skeleton className="h-20 rounded-xl" />}
         {me?.role === "admin" && settings && channels && <ServicesStatus settings={settings} channels={channels} />}
-        {me?.protected && <LogOut role={me.role} name={me.name} />}
+        {me?.protected && me.role && <LogOut role={me.role} name={me.name} />}
       </div>
     </nav>
   );
@@ -326,7 +351,9 @@ function DiskSpace({ disk, label }: { disk: Disk; label: string }) {
       <p className="text-muted">{t("Recordings take {size}", { size: size(recordings, lang) })}</p>
       {trash > 0 && <p className="text-muted">{t("Trash: {size}", { size: size(trash, lang) })}</p>}
       {days_left != null && days_left < 90 && (
-        <p className={days_left < 14 ? "text-warn" : "text-muted"}>{t("Full in about {n} days at this rate", { n: Math.max(1, Math.round(days_left)) })}</p>
+        <p className={days_left < 14 ? "text-warn" : "text-muted"}>
+          {days_left < 1.5 ? t("Full in about a day at this rate") : t("Full in about {n} days at this rate", { n: Math.round(days_left) })}
+        </p>
       )}
     </div>
   );
@@ -336,12 +363,19 @@ export function LogOut({ role, name }: { role: Me["role"]; name: Me["name"] }) {
   const { t } = useT();
   const leave = useLeave();
   const unsaved = useUnsavedSettings();
+  const { toast } = useActions();
   const logOut = async () => {
-    // whoever logs in next on this device isn't who its notifications were for; while still logged in, as the server
-    // asks for, but nothing here may keep anyone from logging out, not even a push service that doesn't answer
-    await Promise.race([endPush().catch(() => {}), new Promise((done) => setTimeout(done, 3000))]);
+    // Whoever logs in next on this device isn't who its notifications were for: the server ends them with the session, the
+    // browser whatever another login left. Neither its service worker nor a push service may keep anyone from logging out.
+    const within3s = <V,>(work: Promise<V>) => Promise.race([work.catch(() => null), new Promise<null>((done) => setTimeout(done, 3000, null))]);
+    const device = await within3s(pushSubscription());
+    try {
+      await api("/auth/logout", "POST", device ? { endpoint: device.endpoint } : undefined);
+    } catch (e) {
+      return toast(false, (e as Error).message);
+    }
     loggingOut.current = true;
-    await api("/auth/logout", "POST").catch(() => {});
+    if (device) await within3s(device.unsubscribe());
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a full load closes the event stream
     location.href = "/login";
   };
@@ -370,7 +404,7 @@ export function LogOut({ role, name }: { role: Me["role"]; name: Me["name"] }) {
 function MobileBar({ onRecord }: { onRecord?: () => void }) {
   const { t } = useT();
   return (
-    <div data-nav className="sticky top-0 z-30 flex items-center justify-between border-b border-border bg-surface px-4 py-3 md:hidden">
+    <header data-nav className="sticky top-0 z-30 [@media(max-height:25rem)]:static flex items-center justify-between border-b border-border bg-surface px-4 py-3 md:hidden">
       <Brand />
       {onRecord && (
         <button type="button" className={button.primary} onClick={onRecord}>
@@ -378,7 +412,7 @@ function MobileBar({ onRecord }: { onRecord?: () => void }) {
           {t("Record")}
         </button>
       )}
-    </div>
+    </header>
   );
 }
 
@@ -388,9 +422,9 @@ function MobileTabs({ live }: { live: number }) {
   const unsaved = useUnsavedSettings();
   return (
     <nav data-nav aria-label={t("Main")} className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-surface md:hidden">
-      {/* the calendar's month grid needs a wide screen, and five tabs is what fits */}
+      {/* five tabs is what fits: the Library leads to the calendar */}
       {NAV.filter((n) => n.href !== "/calendar").map(({ href, label, Icon }) => {
-        const active = isActive(path, href);
+        const active = isActive(path === "/calendar" ? "/library" : path, href);
         return (
           <Link
             key={href}

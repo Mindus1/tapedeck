@@ -104,10 +104,33 @@ pub(super) async fn live(State(s): State<St>, Query(q): Query<ChannelQuery>) -> 
     let (login, _) = channel_key(&s, &q.channel).await?;
     if Platform::of(&login) == Platform::Other {
         let (user, known) = sites::last_known(&s, &login)?.ok_or_else(|| services::no_site(&login))?;
-        return Ok(Json(json!({ "login": login, "live": known.as_ref().map(Option::is_some), "stream": known.flatten(), "user": user })));
+        let live = known.as_ref().map(Option::is_some);
+        let stream = known.flatten();
+        let left_out = left_out(&s, &login, stream.as_ref())?;
+        return Ok(Json(json!({ "login": login, "live": live, "stream": stream, "user": user, "left_out": left_out })));
     }
     let (user, stream) = services::lookup(&s, &login).await?;
-    Ok(Json(json!({ "login": login, "live": stream.is_some(), "stream": stream, "user": user })))
+    let left_out = left_out(&s, &login, stream.as_ref())?;
+    Ok(Json(json!({ "login": login, "live": stream.is_some(), "stream": stream, "user": user, "left_out": left_out })))
+}
+
+/// Why the channel's schedules don't record the stream that is on (`channels::left_out`); none while it is recorded, whatever
+/// the rules say by now.
+fn left_out(s: &St, login: &str, stream: Option<&twitch::StreamInfo>) -> rusqlite::Result<Option<channels::LeftOut>> {
+    let Some(stream) = stream else { return Ok(None) };
+    let db = s.db.lock().unwrap();
+    let recorded: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM history WHERE login = ?1 AND stream_id = ?2 AND status = 'recording')",
+        [login, &stream.id],
+        |r| r.get(0),
+    )?;
+    if recorded {
+        return Ok(None);
+    }
+    let today = crate::local(crate::now());
+    let yesterday = today.date().yesterday().unwrap_or(today.date());
+    let announced = channels::announced_days(&db, login, yesterday, today.date());
+    Ok(channels::left_out(&db::schedules(&db, Some(login))?, &channels::rules(&db, login), &announced, stream, &today))
 }
 
 #[derive(Serialize)]
@@ -837,21 +860,38 @@ pub(super) fn check_policy(p: &storage::Policy, channel: bool) -> Result<(), Api
     }
 }
 
-pub(super) async fn get_service_retention(State(s): State<St>, Path(name): Path<String>) -> ApiResult<storage::Policy> {
+#[derive(Serialize)]
+pub(super) struct ServiceRetentionOut {
+    #[serde(flatten)]
+    policy: storage::Policy,
+    /// How many recordings of all the service's channels go to the trash tonight, with what each channel sets itself.
+    expired_now: usize,
+}
+
+pub(super) async fn get_service_retention(State(s): State<St>, Path(name): Path<String>) -> ApiResult<ServiceRetentionOut> {
     let platform = service(&name)?;
-    Ok(Json(storage::service_policy(&s.db.lock().unwrap(), platform)))
+    let db = s.db.lock().unwrap();
+    let logins: Vec<String> = db
+        .prepare("SELECT DISTINCT login FROM history WHERE deleted_at IS NULL")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut expired_now = 0;
+    for login in logins.iter().filter(|login| Platform::of(login) == platform) {
+        expired_now += storage::expired(&storage::policy(&db, login)?, &storage::candidates(&db, login)?, crate::now()).len();
+    }
+    Ok(Json(ServiceRetentionOut { policy: storage::service_policy(&db, platform), expired_now }))
 }
 
 pub(super) async fn put_service_retention(
     State(s): State<St>,
     Path(name): Path<String>,
     Json(p): Json<storage::Policy>,
-) -> ApiResult<storage::Policy> {
+) -> ApiResult<ServiceRetentionOut> {
     let platform = service(&name)?;
     check_policy(&p, false)?;
     s.set_setting(&platform.setting("retention").ok_or_else(no_service)?, &serde_json::to_string(&p).unwrap())?;
     s.changed("schedules");
-    Ok(Json(p))
+    get_service_retention(State(s), Path(name)).await
 }
 
 pub(super) async fn put_retention(
@@ -1237,6 +1277,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn says_which_rule_leaves_a_live_stream_out() {
+        let s = platforms().await;
+        let left_out = async || call(&s, "GET", "/live?channel=vexaplays", None, None).await.json()["left_out"].clone();
+        let rules = async |rules: Value| call(&s, "PUT", "/channels/vexaplays/rules", Some(rules), None).await.status;
+        assert_eq!(rules(json!({ "games": ["Chess"] })).await, StatusCode::OK);
+        assert_eq!(left_out().await, Value::Null); // nothing would record it anyway
+        seed(&s, "INSERT INTO schedules(login, kind, quality) VALUES ('vexaplays', 'always', 'best')");
+        assert_eq!(left_out().await, "category");
+        rules(json!({ "exclude": ["boss"] })).await;
+        assert_eq!(left_out().await, "title");
+        // it goes on while the recording that has begun does, whatever the rules say
+        seed(&s, "INSERT INTO history(id, login, stream_id, started_at, status) VALUES (1, 'vexaplays', 's1', 0, 'recording')");
+        assert_eq!(left_out().await, Value::Null);
+        seed(&s, "DELETE FROM history; UPDATE schedules SET kind = 'planned', plan = '{\"dates\":[\"2020-01-01\"]}'");
+        assert_eq!(left_out().await, "day");
+        seed(&s, "INSERT INTO schedules(login, kind, quality) VALUES ('vexaplays', 'next', 'best')");
+        assert_eq!(left_out().await, Value::Null); // "next stream" asks no rule
+    }
+
+    #[tokio::test]
     async fn schedules_youtube_channels_and_their_videos() {
         let s = platforms().await;
         let handle = add(&s, "@LofiGirl", "1080p", "always").await.json();
@@ -1565,7 +1625,7 @@ mod tests {
     #[tokio::test]
     async fn connects_a_twitch_account_with_a_device_code() {
         let unset = call(&crate::test_state(), "POST", "/twitch/device", None, None).await;
-        assert_eq!((unset.status, unset.body.as_str()), (StatusCode::BAD_REQUEST, "Twitch Client ID not set"));
+        assert_eq!((unset.status, unset.body.as_str()), (StatusCode::BAD_REQUEST, crate::twitch::NOT_SET_UP));
         let s = platforms().await;
         assert_eq!(call(&s, "POST", "/twitch/device", None, None).await.json()["user_code"], "ABCD-EFGH");
         let poll = async |code: &str| call(&s, "POST", "/twitch/device/poll", Some(json!({ "device_code": code })), None).await.json();
@@ -1807,7 +1867,14 @@ mod tests {
         assert_eq!((&channel["min_minutes"], &channel["chat"], &channel["defaults"]["chat"]), (&json!(5), &Value::Null, &json!(false)));
         // YouTube's defaults are its own
         assert_eq!(call(&s, "GET", "/channels/yt:UCx/rules", None, None).await.json()["defaults"]["min_minutes"], Value::Null);
-        call(&s, "PUT", "/services/twitch/retention", Some(json!({ "keep_last": 1 })), None).await;
+        // tonight's count is over all of the service's channels
+        seed(
+            &s,
+            "INSERT INTO history(login, started_at, status, file) VALUES ('moss', 10, 'done', 'c.mp4'), ('moss', 20, 'done', 'd.mp4'),
+                ('kick:moss', 10, 'done', 'e.mp4'), ('kick:moss', 20, 'done', 'f.mp4')",
+        );
+        let defaults = call(&s, "PUT", "/services/twitch/retention", Some(json!({ "keep_last": 1 })), None).await.json();
+        assert_eq!((&defaults["keep_last"], &defaults["expired_now"]), (&json!(1), &json!(2)));
         let retention = call(&s, "GET", "/channels/vexa/retention", None, None).await.json();
         assert_eq!(
             (&retention["keep_last"], &retention["defaults"]["keep_last"], &retention["expired_now"]),

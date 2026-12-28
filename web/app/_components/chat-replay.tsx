@@ -1,4 +1,4 @@
-import { type ComponentType, type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ComponentType, type CSSProperties, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { api, type BadgePicture, type ChatMessage } from "../_lib/api";
 import { chatKeys, chatPlatform, clock, serverText } from "../_lib/format";
 import { type T, useT } from "../_lib/i18n";
@@ -11,8 +11,8 @@ import { atEnd, button, Filter, marked, panel, SearchField, Skeleton } from "./u
 type EmoteMap = Map<string, string>; // emote name → image URL
 type BadgeMap = Map<string, BadgePicture>; // a Twitch badge's "set/version" → its picture
 
-// Third-party emotes of a channel (7TV for Twitch and Kick, BTTV and FFZ for Twitch only) plus the global ones,
-// by name. Loaded in the browser from their public APIs; any that fail are just shown as text.
+// Third-party emotes of a channel (7TV for Twitch and Kick, BTTV and FFZ for Twitch only) plus the global ones (BTTV
+// doesn't run on Kick), by name. Loaded in the browser from their public APIs; any that fail are just shown as text.
 async function thirdPartyEmotes(platform: Platform, userId: string | null): Promise<EmoteMap> {
   const map: EmoteMap = new Map();
   const get = (url: string) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -25,7 +25,7 @@ async function thirdPartyEmotes(platform: Platform, userId: string | null): Prom
     seven ? get(`https://7tv.io/v3/users/${platform}/${seven}`) : null,
     get("https://7tv.io/v3/emote-sets/global"),
     twitch ? get(`https://api.betterttv.net/3/cached/users/twitch/${twitch}`) : null,
-    get("https://api.betterttv.net/3/cached/emotes/global"),
+    platform === "kick" ? null : get("https://api.betterttv.net/3/cached/emotes/global"),
     twitch ? get(`https://api.frankerfacez.com/v1/room/id/${twitch}`) : null,
   ]);
   const addSeven = (set: SevenTv | null | undefined) => set?.emotes?.forEach((e) => map.set(e.name, `https:${e.data.host.url}/1x.webp`));
@@ -197,6 +197,7 @@ function Message({
 }
 
 const WINDOW = 300; // seconds of chat loaded ahead
+const LATE = 30; // seconds a message may be saved after its moment: YouTube's come some at a time
 const FOUND = 500; // what a search of the chat returns at most
 const LIST = 150; // messages the list keeps
 const LIMIT = 1000; // what the endpoint returns of a window at most
@@ -213,6 +214,7 @@ export function ChatReplay({
   userId,
   position,
   live,
+  videoRef,
   fill,
   find,
   onSeek,
@@ -223,6 +225,7 @@ export function ChatReplay({
   userId: string | null;
   position: number;
   live: boolean;
+  videoRef: RefObject<HTMLVideoElement | null>; // the player's, whose length grows while `live`
   fill: boolean; // theater mode: the whole height, beside the video
   find?: string; // what to search for from the start: a search across the Library led here
   onSeek?: (secs: number) => void;
@@ -231,7 +234,7 @@ export function ChatReplay({
   const { services } = useShell();
   // `full`: the endpoint's limit cut the window short, at `to`
   const [loaded, setLoaded] = useState<{ from: number; to: number; full: boolean; messages: ChatMessage[] } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const [emotes, setEmotes] = useState<EmoteMap>(new Map());
   const [badges, setBadges] = useState<BadgeMap>(new Map());
   const list = useRef<HTMLOListElement>(null);
@@ -282,10 +285,13 @@ export function ChatReplay({
   useEffect(() => {
     if (!needed && !live) return;
     let current = true;
-    const load = () =>
+    let missed = false;
+    const load = () => {
+      missed = false;
       api<ChatMessage[]>(`/history/${id}/chat?from=${start}&to=${start + WINDOW}&earlier=${LIST}`).then(
         (messages) => {
           if (!current) return;
+          setFailed(null);
           const ahead = messages.filter((m) => m.at >= start);
           const full = ahead.length >= LIMIT;
           const to = full ? ahead[ahead.length - 1].at : start + WINDOW;
@@ -296,17 +302,29 @@ export function ChatReplay({
             return { from: start, to, full, messages: [...before, ...messages].slice(-KEEP) };
           });
         },
-        // a failed read keeps what is there, and the next window tries again; the first one shows an empty list
-        () => current && setFailed(true),
+        // a failed read keeps what is there and is tried again, paused too, where no next window comes
+        (e: Error) => {
+          if (!current) return;
+          setFailed(e.message);
+          missed = true;
+        },
       );
+    };
     load();
-    // while it records, the chat file grows: the window is read again
-    const timer = live ? setInterval(load, 5_000) : undefined;
+    // While it records its chat grows, and a window that reaches the end of the video is read again; one further back has
+    // all it gets. A length that isn't known (none yet, Safari's own HLS player) says nothing.
+    const grows = () => {
+      const length = videoRef.current?.duration ?? NaN;
+      return !Number.isFinite(length) || length < start + WINDOW + LATE;
+    };
+    const timer = setInterval(() => {
+      if (!document.hidden && (missed || (live && grows()))) load();
+    }, 5_000);
     return () => {
       current = false;
       clearInterval(timer);
     };
-  }, [id, needed, start, live]);
+  }, [id, needed, start, live, videoRef]);
 
   // a simulcast's chat has the messages of each of its platforms
   const [only, setOnly] = useState<Only>("all");
@@ -435,11 +453,15 @@ export function ChatReplay({
       ) : (
         <ol
           ref={list}
+          // Safari gives a list that scrolls no focus of its own
+          tabIndex={0}
+          aria-label={live ? t("Chat") : t("Chat replay")}
           className={`${height} animate-fade space-y-1.5 overflow-y-auto px-4 py-3 text-sm leading-snug ${fill ? "short:space-y-1 short:px-3 short:py-2 short:text-xs short:[&_img]:h-5" : ""}`}
           aria-live="off"
           onScroll={(e) => (following.current = atEnd(e.currentTarget))}
         >
-          {shown.length === 0 && covered && position >= loaded!.from && <li className="text-muted">{t("No chat at this point")}</li>}
+          {shown.length === 0 && failed && <li className="text-danger">{serverText(failed, t)}</li>}
+          {shown.length === 0 && !failed && covered && position >= loaded!.from && <li className="text-muted">{t("No chat at this point")}</li>}
           {shown.map((m, i) => (
             <li key={shownKeys[i]} className={`break-words ${m.kind ? `-mx-2 rounded-lg px-2 py-1.5 ${KIND_STYLE[m.kind]}` : ""}`}>
               <Message m={m} recording={id} merged={merged} emotes={emotes} badges={badges} t={t} />

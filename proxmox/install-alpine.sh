@@ -40,21 +40,22 @@ ok "Rust $(rustc --version | cut -d' ' -f2), Node.js $(node --version | cut -c2-
 
 switch_version "$mode" "${1:-}"
 
-# the Streamlink and yt-dlp versions the Docker image is tested with
-streamlink=$(sed -n 's/.*\(streamlink==[0-9.]*\).*/\1/p' docker/requirements.in)
-ytdlp=$(sed -n 's/.*\(yt-dlp\[default\]==[0-9.]*\).*/\1/p' docker/requirements.in)
-[ -d venv ] || run "Creating a Python environment" python3 -m venv venv
-run "Installing $streamlink and $ytdlp" venv/bin/pip install --upgrade "$streamlink" "$ytdlp"
+# an environment whose creation was interrupted, or whose Python is gone since, has no working pip
+venv/bin/pip --version >/dev/null 2>&1 || run "Creating a Python environment" python3 -m venv --clear venv
+# the versions the Docker image is tested with
+run "Installing Streamlink and yt-dlp" venv/bin/pip install --require-hashes -r docker/requirements.txt
 ok "$(venv/bin/streamlink --version), yt-dlp $(venv/bin/yt-dlp --version)"
 
 pnpm=$(sed -n 's/.*"packageManager": "pnpm@\([^"+]*\).*/\1/p' web/package.json)
 run "Installing pnpm $pnpm" npm install --global "pnpm@$pnpm"
-run "Building the web UI" sh -c 'cd web && pnpm install --frozen-lockfile && pnpm build'
-ok "web UI"
-[ -x backend/target/release/$service ] || note "The first build of the backend takes a few minutes."
-run "Building the backend" sh -c 'cd backend && cargo build --release'
-ok "backend"
 build_whisper
+# A build that fails leaves the installed version as it was: the library is nearly all of the backend, the web UI
+# replaces web/out once it is built, and only then is the server linked.
+[ -x backend/target/release/$service ] || note "The first build of the backend takes a few minutes."
+run "Building the backend" sh -c 'cd backend && cargo build --release --lib'
+run "Building the web UI" sh -c 'cd web && pnpm install --frozen-lockfile && pnpm build'
+run "Linking the server" sh -c 'cd backend && cargo build --release'
+ok "backend and web UI"
 
 # Written only on install, so edits to it (or through `tapedeck` → Settings) survive updates.
 [ -f /etc/conf.d/$service ] || cat >/etc/conf.d/$service <<EOF
@@ -95,13 +96,8 @@ rc-update add crond default >/dev/null
 rc-service crond start >/dev/null 2>&1
 # /usr/bin, not /usr/local/bin, so pct exec finds it too
 ln -sf "$dir/proxmox/tapedeck" /usr/bin/tapedeck
-run "Starting Tapedeck" rc-service $service restart
-# a bad BIND or a crash on startup only shows after a moment
-sleep 2
-rc-service $service status >/dev/null 2>&1 || {
-  tail -n 15 /var/log/$service.log >&2
-  fail "$service did not start, see /var/log/$service.log"
-}
+# waits until the server answers; an update doesn't ask about running recordings, which go on afterwards
+yes=1 tapedeck restart
 
 bind=$(sed -n 's/^export BIND=//p' /etc/conf.d/$service)
 case ${bind%:*} in

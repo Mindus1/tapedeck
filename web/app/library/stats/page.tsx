@@ -325,7 +325,7 @@ function Week({ s, t, lang }: Part) {
             {s.hours.slice(d * 24, d * 24 + 24).map((seconds, h) => {
               const value = `${from(h)}: ${seconds > 0 ? duration(seconds) : t("nothing recorded")}`;
               return (
-                <span key={h} role="cell" className={`aspect-square rounded ${HEAT[heatLevel(seconds, most)]}`} title={`${day(d, true)} ${value}`}>
+                <span key={h} role="cell" className={`aspect-square rounded forced-color-adjust-none ${HEAT[heatLevel(seconds, most)]}`} title={`${day(d, true)} ${value}`}>
                   <span className="sr-only">{value}</span>
                 </span>
               );
@@ -338,7 +338,7 @@ function Week({ s, t, lang }: Part) {
         <p aria-hidden className="ml-auto flex items-center gap-1">
           {t("Less")}
           {HEAT.map((step) => (
-            <span key={step} className={`size-3 rounded ${step}`} />
+            <span key={step} className={`size-3 rounded forced-color-adjust-none ${step}`} />
           ))}
           {t("More")}
         </p>

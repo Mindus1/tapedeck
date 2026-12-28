@@ -421,10 +421,11 @@ pub async fn transcode(s: &St, job: &Job) -> Result<(), JobError> {
     let (video, name, login) = saved_mp4(s, job.history_id)?;
     let options = options(s, &login);
     let codec = &options.codec;
-    // a scheduled transcode that Transcode now got to first would encode the result once more
-    let transcoded: bool =
-        s.db.lock().unwrap().query_row("SELECT transcoded FROM history WHERE id = ?1", [job.history_id], |r| r.get(0))?;
-    if job.kind == "transcode" && transcoded {
+    // Transcode now and the schedule may both have asked: the second would encode the first one's result once more. By hand
+    // one that kept the original is tried again.
+    let handled = "SELECT transcode_encoder IS NOT NULL OR (?2 = 'transcode' AND transcoded) FROM history WHERE id = ?1";
+    let handled: bool = s.db.lock().unwrap().query_row(handled, params![job.history_id, job.kind], |r| r.get(0))?;
+    if handled {
         return Ok(());
     }
     let mark_done = |s: &St| s.db.lock().unwrap().execute("UPDATE history SET transcoded = 1 WHERE id = ?1", [job.history_id]);
@@ -582,12 +583,20 @@ const CLOSE_SOUND: &str = "setts=ts='if(N,PREV_OUTPTS+if(gt(PTS-PREV_INPTS,1.5*D
 /// today, so chat, chapters and transcripts fit it again. The sound's gaps are closed the same way where that leaves it
 /// as long as the picture. Else it is brought to the picture's length and encoded again: where the stream dropped frames,
 /// closing takes their time out of the picture too, and the sound 0.1.9rc8's repair stretched to the gapped picture
-/// (`sound_gaps = 2`) has no gaps left to close. One with less than half a second to close is left as it is.
+/// (`sound_gaps = 2`) has no gaps left to close. One with less than half a second to close is left as it is, and so is one
+/// without sound, or with one whose length can't be told (`sound_secs`).
 pub async fn fix_sound(s: &St, job: &Job) -> Result<(), JobError> {
     let id = job.history_id;
     let (video, ..) = saved_mp4(s, id)?;
     let stretched: bool = s.db.lock().unwrap().query_row("SELECT sound_gaps = 2 FROM history WHERE id = ?1", [id], |r| r.get(0))?;
-    let before = lengths(&video).await.ok_or_else(|| JobError::Fatal("The video's length can't be read".into()))?;
+    let unmark = || s.db.lock().unwrap().execute("UPDATE history SET sound_gaps = 0 WHERE id = ?1", [id]);
+    let Some(before) = lengths(&video).await else {
+        // a file that can be read is as it was made: another try would find the same
+        duration(&video).await.ok_or_else(|| JobError::Fatal("The video's length can't be read".into()))?;
+        info!("recording {id} has no sound to repair, or none that can be measured");
+        unmark()?;
+        return Ok(());
+    };
     if stretched || before.picture - before.sound >= 0.5 {
         // the picture alone, and the whole file made from it
         room_for_copies(&video, 2)?;
@@ -632,7 +641,7 @@ pub async fn fix_sound(s: &St, job: &Job) -> Result<(), JobError> {
             replace_video(s, id, &tmp, &video).await?;
         }
     }
-    s.db.lock().unwrap().execute("UPDATE history SET sound_gaps = 0 WHERE id = ?1", [id])?;
+    unmark()?;
     s.changed("history");
     Ok(())
 }
@@ -1245,6 +1254,21 @@ mod tests {
         assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM activity WHERE kind = 'damaged'"), 1);
     }
 
+    // the button and the schedule both asked for it, and the button's turn came second
+    #[tokio::test]
+    async fn a_transcoded_recording_isnt_encoded_once_more() {
+        let s = crate::test_state();
+        s.set_setting("transcode_codec", "hevc").unwrap();
+        saved(&s, 1, "chan", 0, Path::new("no-such-file.mp4"));
+        for done in ["transcoded = 1, transcode_encoder = 'libx265'", "transcoded = 1, transcode_encoder = NULL"] {
+            crate::seed(&s, &format!("UPDATE history SET {done}"));
+            super::transcode(&s, &job("transcode")).await.unwrap();
+            // by hand also when an earlier one kept the original, as it wasn't smaller
+            let kept = done.ends_with("NULL");
+            assert_eq!(super::transcode(&s, &job("transcode_now")).await.is_err(), kept, "{done}");
+        }
+    }
+
     /// A recording joined as before 0.1.9rc8: each 2 s segment after the one before by its longest stream.
     fn joined_the_old_way(dir: &Path, name: &str) -> PathBuf {
         let parts = dir.join(format!("{name}.parts"));
@@ -1290,6 +1314,27 @@ mod tests {
         let modified = std::fs::metadata(&rec).unwrap().modified().unwrap();
         super::fix_sound(&s, &job("fix_sound")).await.unwrap();
         assert_eq!(std::fs::metadata(&rec).unwrap().modified().unwrap(), modified);
+    }
+
+    /// Runs ffmpeg.
+    #[tokio::test]
+    #[ignore]
+    async fn a_recording_whose_sound_cant_be_measured_isnt_offered_for_repair_again() {
+        let s = crate::test_state();
+        let dir = crate::test_dir("fix-no-sound");
+        let marked = || one::<i64>(&s, "SELECT sound_gaps FROM history");
+        saved(&s, 1, "chan", 0, &dir.join("rec.mp4"));
+        for codec in [&["-an"][..], &["-c:a", "libopus"]] {
+            crate::seed(&s, "UPDATE history SET sound_gaps = 1");
+            video(&dir, "rec.mp4", codec);
+            super::fix_sound(&s, &job("fix_sound")).await.unwrap();
+            assert_eq!(marked(), 0, "{codec:?}");
+        }
+        // one that can't be read may be a disk that is away
+        crate::seed(&s, "UPDATE history SET sound_gaps = 1");
+        std::fs::remove_file(dir.join("rec.mp4")).unwrap();
+        assert!(super::fix_sound(&s, &job("fix_sound")).await.is_err());
+        assert_eq!(marked(), 1);
     }
 
     /// Runs ffmpeg: what 0.1.9rc8's repair did, the sound stretched to the gapped picture's length.

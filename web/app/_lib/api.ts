@@ -18,7 +18,10 @@ export type Settings = {
   other_qualities: string[];
   twitch_account: string | null; // connected with the device-code login
   youtube_cookies: { expires: number | null } | null; // a member's sign-in; no expiry for session cookies
-  kick_error: string | null; // why the last Kick poll failed
+  // why the last poll failed: Twitch's, YouTube's while none of its channels can be checked, Kick's
+  twitch_error: string | null;
+  youtube_error: string | null;
+  kick_error: string | null;
   kick_token_set: boolean; // a Kick account's session token, for importing its follows
   // where new recordings go below the download path; the backend fills the tags (POST /naming/preview)
   filename_template: string;
@@ -568,14 +571,17 @@ export type Live = {
   live: boolean | null; // null: another site the polls haven't heard of lately
   stream: { title: string; game_name: string; viewer_count: number; started_at: string } | null;
   user: { display_name: string; profile_image_url: string; url?: string }; // url: the page its extension names
+  left_out?: "category" | "title" | "hours" | "day" | null; // which rule, or its plan, keeps the stream from being recorded
 };
 
 // What an action reports: a message, optionally with a way to take it back.
 export type Message = string | { text: string; undo: () => Promise<unknown> };
 // Runs a user action: shows the returned text or the error, then refreshes the lists.
-export type Act = (fn: () => Promise<Message | void>) => Promise<void>;
+export type Act = (fn: () => Promise<Message | void>) => Promise<boolean>;
 
-// What the server refused, with its message; a request that didn't get there is the browser's own error.
+const UNREACHABLE = "Can't reach the server. Try again in a moment.";
+
+// What the server refused, with its message; a request that didn't get there is a plain error.
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -592,6 +598,9 @@ export async function api<T = void>(path: string, method = "GET", body?: unknown
     signal,
     headers: body ? { "Content-Type": file ? file.type : "application/json" } : undefined,
     body: file ?? (body ? JSON.stringify(body) : undefined),
+  }).catch((e: Error) => {
+    // each browser has its own words for a server that isn't there; an ended request is no such failure
+    throw signal?.aborted ? e : new Error(UNREACHABLE);
   });
   // a password is set and this browser isn't logged in (or the session ran out); a share link's page asks only /play/,
   // which Tapedeck never answers so, and a proxy's own login there means the link isn't let through: dead to its holder
@@ -599,7 +608,11 @@ export async function api<T = void>(path: string, method = "GET", body?: unknown
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a full load drops every page's state and the event stream
     location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
   }
-  if (!res.ok) throw new ApiError((await res.text()) || `${res.status} ${res.statusText}`, res.status);
+  if (!res.ok) {
+    // a proxy's own error page, while Tapedeck restarts behind it say
+    const why = res.headers.get("content-type")?.startsWith("text/html") ? "" : await res.text();
+    throw new ApiError(why || (res.status >= 502 && res.status <= 504 ? UNREACHABLE : `${res.status} ${res.statusText}`), res.status);
+  }
   // an answer without a body (204, or 202 for work that goes on) is no value
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;

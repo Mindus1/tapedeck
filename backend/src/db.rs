@@ -431,6 +431,8 @@ const STEPS: &[&str] = &[
     "CREATE TABLE now_layouts(viewer TEXT PRIMARY KEY, layout TEXT NOT NULL);",
     // 44: the page an extension last named for a channel, where the manifest's one pattern doesn't fit them all
     "CREATE TABLE channel_pages(login TEXT PRIMARY KEY, url TEXT NOT NULL);",
+    // 45: finished jobs stay, a few for each recording, and Settings asks for each recording whether it has one
+    "CREATE INDEX jobs_history ON jobs(history_id);",
 ];
 
 #[cfg(test)]
@@ -529,6 +531,11 @@ impl Schedule {
     /// An "all streams"/"planned" schedule the user stopped; it resumes after the channel was offline a while.
     pub fn paused(&self) -> bool {
         !self.once() && self.skip.is_some()
+    }
+
+    /// Whether this and `other` are the same schedule, for the same stream.
+    pub fn same_streams(&self, other: &Schedule) -> bool {
+        (&self.login, &self.kind, &self.last, &self.skip) == (&other.login, &other.kind, &other.last, &other.skip)
     }
 
     pub fn wants(&self, stream_id: &str) -> bool {
