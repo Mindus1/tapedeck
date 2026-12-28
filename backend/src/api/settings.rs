@@ -360,8 +360,9 @@ pub(super) struct ExportRequest {
     password: Option<String>,
 }
 
-/// All settings including the secrets, encrypted if a password is given.
+/// All settings including the secrets, and the channels, encrypted if a password is given.
 pub(super) async fn export_settings(State(s): State<St>, Json(b): Json<ExportRequest>) -> ApiResult<backup::File> {
+    let channels = exported_channels(&s.db.lock().unwrap())?;
     let settings = backup::Settings {
         client_id: s.setting("client_id").unwrap_or_default(),
         client_secret: s.setting("client_secret").unwrap_or_default(),
@@ -369,6 +370,7 @@ pub(super) async fn export_settings(State(s): State<St>, Json(b): Json<ExportReq
         poll_interval_secs: recorder::poll_interval(&s),
         download_path: s.setting("download_path").unwrap_or_default(),
         ai: exported_keys().filter_map(|k| Some((k.clone(), s.setting(&k)?))).chain(services::extension::exported(&s)?).collect(),
+        channels,
     };
     // deriving the key from the password takes its time (`backup::ITERATIONS`): not on the runtime's threads
     let file = tokio::task::spawn_blocking(move || backup::export(settings, b.password.as_deref())).await?.map_err(bad)?;
@@ -395,8 +397,8 @@ pub(super) struct ImportRequest {
     password: Option<String>,
 }
 
-/// A service's restored rules without transcode arguments that no longer pass the check, as Settings' own.
-fn restorable(key: &str, mut r: channels::Rules) -> channels::Rules {
+/// Restored rules without transcode arguments that no longer pass the check, as Settings' own.
+pub(super) fn restorable(key: &str, mut r: channels::Rules) -> channels::Rules {
     if let Err(e) = crate::transcode::check_args(r.transcode_args.as_deref().unwrap_or_default()) {
         warn!("Restoring settings: the transcode arguments of {key} are left out: {e}");
         r.transcode_args = None;
@@ -416,14 +418,22 @@ fn restorable_oidc(s: &St, saved: &std::collections::BTreeMap<String, String>) -
     Ok(auth::OIDC_KEYS.iter().filter_map(|key| Some((*key, saved.get(*key)?.trim().to_string()))).collect())
 }
 
+/// The settings after a restore, and what became of the file's channels.
+#[derive(Serialize)]
+pub(super) struct Imported {
+    #[serde(flatten)]
+    settings: SettingsOut,
+    channels: Restored,
+}
+
 /// Restores an exported file with the same checks as saving the forms, all before anything is written;
 /// rows missing from the file keep their value. Its OAuth token replaces the stored one, an empty one
-/// removes it.
+/// removes it. Its channels are only added to those here.
 pub(super) async fn import_settings(
     State(s): State<St>,
     headers: axum::http::HeaderMap,
     Json(b): Json<ImportRequest>,
-) -> ApiResult<SettingsOut> {
+) -> ApiResult<Imported> {
     let settings = tokio::task::spawn_blocking(move || backup::import(b.file, b.password.as_deref())).await?.map_err(bad)?;
     // the file's key took its time, and the session that asked may have ended meanwhile
     auth::still_allowed(&s, &s.db.lock().unwrap(), &headers, auth::Role::Admin)?;
@@ -502,6 +512,7 @@ pub(super) async fn import_settings(
             log_level: None,
         },
     )?;
+    let (channels, left_out) = restorable_channels(settings.channels).await;
     // so did looking at the folders, one of which may be on a share that doesn't answer: asked again right before what is
     // written, which goes in without a pause
     auth::still_allowed(&s, &s.db.lock().unwrap(), &headers, auth::Role::Admin)?;
@@ -515,7 +526,8 @@ pub(super) async fn import_settings(
         auth::save_oidc(&s, &headers, &oidc)?;
     }
     write_settings(&s, checked).await?;
-    Ok(settings_out(&s, true))
+    let channels = add_restored(&s, channels, left_out)?;
+    Ok(Json(Imported { settings: settings_out(&s, true).0, channels }))
 }
 
 pub(super) async fn get_notify(State(s): State<St>) -> Json<Vec<notify::Target>> {
@@ -1690,14 +1702,261 @@ mod tests {
         assert_eq!(call(&s, "POST", "/storage/sound", None, Some(&admin)).await.json(), json!({ "queued": 0 }));
     }
 
+    async fn exported(s: &crate::St) -> Value {
+        s.set_setting("download_path", &crate::test_dir("moved").to_string_lossy()).unwrap();
+        call(s, "POST", "/settings/export", Some(json!({})), None).await.json()
+    }
+
+    /// What the answer says about the channels of `file`: added, here already, left out.
+    async fn import(s: &crate::St, file: &Value) -> [u64; 3] {
+        let restored = call(s, "POST", "/settings/import", Some(json!({ "file": file })), None).await;
+        assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+        ["added", "here", "left_out"].map(|k| restored.json()["channels"][k].as_u64().unwrap())
+    }
+
     /// What a backup of `s` holds when it is restored into another Tapedeck.
     async fn moved(s: &crate::St) -> crate::St {
-        s.set_setting("download_path", &crate::test_dir("moved").to_string_lossy()).unwrap();
-        let file = call(s, "POST", "/settings/export", Some(json!({})), None).await.json();
         let to = crate::test_state();
-        let restored = call(&to, "POST", "/settings/import", Some(json!({ "file": file })), None).await;
-        assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+        import(&to, &exported(s).await).await;
         to
+    }
+
+    const LOFI: &str = "yt:UCSJ4gkVC6NrvII8umztf0Ow";
+
+    /// A Tapedeck with a channel of each kind.
+    fn with_channels() -> crate::St {
+        let s = crate::test_state();
+        seed(
+            &s,
+            &format!(
+                r#"INSERT INTO schedules(login, kind, quality, display_name, last_stream_id, skip_stream_id, plan) VALUES
+                    ('vexa', 'always', '1440p', 'Vexa', NULL, 's1', NULL),
+                    ('vexa', 'current', 'best', 'Vexa', 's1', NULL, NULL),
+                    ('vexa', 'planned', '720p', 'Vexa', 's0', NULL, '{{"dates":["2027-01-02"],"weekly":null,"monthly":null,"announced":true}}'),
+                    ('{LOFI}', 'next', 'best', '@LofiGirl', NULL, 'v1', NULL),
+                    ('gone', 'next', 'best', 'gone', 's2', NULL, NULL),
+                    ('ta:anna', 'always', 'high', 'Anna', NULL, NULL, NULL),
+                    ('web:example.tv-live', 'always', 'best', 'Example "TV"', NULL, NULL, NULL);
+                INSERT INTO sites(login, url, tool, judge, name) VALUES
+                    ('web:example.tv-live', 'https://example.tv/live?token=S3cret', 'streamlink', 'yt-dlp', 'Example "TV"');
+                INSERT INTO channel_pages(login, url) VALUES ('ta:anna', 'https://ta.example/anna');
+                INSERT INTO channel_pictures(login, url) VALUES ('vexa', 'https://img/v.png');
+                INSERT INTO avatars(login, updated_at) VALUES ('vexa', 1);
+                INSERT INTO retention(login, keep_last, max_gb) VALUES ('vexa', 3, 1.5), ('mossbeard', 5, NULL);"#
+            ),
+        );
+        let rules = |json: Value| serde_json::from_value(json).unwrap();
+        crate::set_rules(&s, "vexa", &rules(json!({ "exclude": ["rerun"], "hours": [18, 2], "twins": ["kick:vexa"] })));
+        crate::set_rules(&s, "kick:vexa", &rules(json!({ "twins": ["vexa"] })));
+        s
+    }
+
+    /// All that is kept about the channels.
+    fn channels(s: &crate::St) -> Vec<String> {
+        let listed =
+            |table: &str, columns: &str| crate::all(s, &format!("SELECT json_array('{table}', {columns}) FROM {table} ORDER BY 1"));
+        [
+            listed("schedules", "login, kind, quality, display_name, last_stream_id, skip_stream_id, plan"),
+            listed("channel_rules", "login, rules"),
+            listed("retention", "login, keep_days, keep_last, max_gb, watched_days"),
+            listed("sites", "login, url, tool, judge, name"),
+            listed("channel_pages", "login, url"),
+            listed("channel_pictures", "login, url"),
+        ]
+        .concat()
+    }
+
+    /// Twins list each other, and one of them has the schedules, if any.
+    fn twins_fit(s: &crate::St) {
+        let db = s.db.lock().unwrap();
+        for login in crate::rows::<String>(&db, "SELECT login FROM channel_rules") {
+            let mut group = crate::channels::own_rules(&db, &login).twins;
+            group.push(login);
+            group.sort();
+            for member in &group {
+                let mut theirs = crate::channels::own_rules(&db, member).twins;
+                theirs.push(member.clone());
+                theirs.sort();
+                assert_eq!(theirs, group);
+            }
+            let scheduled = group.iter().filter(|m| !crate::db::schedules(&db, Some(m)).unwrap().is_empty()).count();
+            assert!(group.len() == 1 || scheduled <= 1, "{group:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_backup_brings_the_channels_along() {
+        let s = with_channels();
+        let file = exported(&s).await;
+        let to = crate::test_state();
+        // vexa, its twin, Lofi Girl, Anna, the site and mossbeard, who has cleanup rules alone; not the one whose stream was on
+        assert_eq!(import(&to, &file).await, [6, 0, 0]);
+        // what is about a stream that is on stays behind: "this stream", a pause, a claim; "next stream" still skips it
+        seed(
+            &s,
+            "DELETE FROM schedules WHERE kind = 'current' OR login = 'gone';
+             UPDATE schedules SET last_stream_id = NULL; UPDATE schedules SET skip_stream_id = NULL WHERE kind != 'next'",
+        );
+        assert_eq!(channels(&to), channels(&s));
+        twins_fit(&to);
+        assert_eq!(one::<i64>(&to, "SELECT COUNT(*) FROM avatars"), 0);
+        // the poll goes at once, by a wake of the channels' own: the settings' may have been used up before they were in
+        for woken in [true, false, true] {
+            assert_eq!(tokio::time::timeout(std::time::Duration::ZERO, to.wake.notified()).await.is_ok(), woken);
+            if !woken {
+                assert!(super::add_restored(&to, Vec::new(), 0).is_ok());
+            }
+        }
+
+        // a second time, nothing is new
+        assert_eq!(import(&to, &file).await, [0, 6, 0]);
+        assert_eq!(channels(&to), channels(&s));
+    }
+
+    #[tokio::test]
+    async fn an_encrypted_backup_keeps_the_channels_to_itself() {
+        let s = with_channels();
+        s.set_setting("download_path", &crate::test_dir("moved").to_string_lossy()).unwrap();
+        let file = call(&s, "POST", "/settings/export", Some(json!({ "password": "secret" })), None).await;
+        assert!(!file.body.contains("vexa") && !file.body.contains("S3cret"));
+        let to = crate::test_state();
+        let restore = async |password: &str| {
+            call(&to, "POST", "/settings/import", Some(json!({ "file": file.json(), "password": password })), None).await
+        };
+        assert_eq!((restore("wrong").await.status, channels(&to).len()), (StatusCode::BAD_REQUEST, 0));
+        assert_eq!(restore("secret").await.json()["channels"], json!({ "added": 6, "here": 0, "left_out": 0 }));
+        assert_eq!(one::<String>(&to, "SELECT url FROM sites"), "https://example.tv/live?token=S3cret");
+    }
+
+    #[tokio::test]
+    async fn a_backup_changes_no_channel_that_is_here() {
+        let always = json!({ "always": { "quality": "best" } });
+        let twin = |key: &str, schedules: Value, twins: Value, more: Value| {
+            let mut rules = json!({ "twins": twins });
+            rules.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            json!({ "key": key, "name": "", "schedules": schedules, "rules": rules })
+        };
+        let long = json!({ "min_minutes": 9 });
+        let to = crate::test_state();
+        let mut file = exported(&to).await;
+        // here: vexa alone, bob's group recorded on Kick, and the site under its address
+        seed(
+            &to,
+            "INSERT INTO schedules(login, kind, quality, display_name) VALUES
+                ('vexa', 'current', '720p', 'Vexa'), ('kick:bob', 'always', '480p', 'bob'), ('web:example.tv', 'always', 'worst', 'Mine');
+             INSERT INTO sites(login, url, tool, judge, name) VALUES ('web:example.tv', 'https://example.tv', 'streamlink', 'streamlink', 'Mine');",
+        );
+        for (login, other) in [("bob", "kick:bob"), ("kick:bob", "bob")] {
+            crate::set_rules(&to, login, &crate::channels::Rules { twins: vec![other.into()], ..Default::default() });
+        }
+        let before = channels(&to);
+        file["settings"]["channels"] = json!([
+            // twins of channels that are here, from both sides: kick:vexa is nothing but vexa's twin
+            twin("vexa", always.clone(), json!(["kick:vexa"]), long.clone()),
+            twin("kick:vexa", json!({}), json!(["vexa"]), json!({})),
+            twin("bob", always.clone(), json!([LOFI, "kick:bob"]), long.clone()),
+            twin(LOFI, always.clone(), json!(["bob", "kick:bob"]), long.clone()),
+            { "key": "web:example.tv-2", "name": "Theirs", "schedules": always.clone(),
+              "site": { "url": "https://example.tv/", "tool": "yt-dlp", "judge": "yt-dlp" } },
+            // new ones: a group, one of which both have schedules, and one that only one side knows of
+            twin("anna", always.clone(), json!(["kick:anna"]), json!({})),
+            twin("kick:anna", json!({}), json!(["anna"]), json!({})),
+            twin("carl", always.clone(), json!(["kick:carl"]), json!({})),
+            twin("kick:carl", always.clone(), json!(["carl"]), json!({})),
+            twin("dora", always.clone(), json!(["kick:dora", "kick:dora"]), json!({})),
+            twin("kick:dora", json!({}), json!([]), long),
+        ]);
+        assert_eq!(import(&to, &file).await, [7, 3, 1]);
+        let after = channels(&to);
+        assert!(before.iter().all(|row| after.contains(row)), "{after:#?}");
+        assert_eq!(one::<i64>(&to, "SELECT COUNT(*) FROM schedules WHERE login IN ('vexa', 'bob', 'kick:bob', 'web:example.tv')"), 3);
+        twins_fit(&to);
+        let twins = |login: &str| crate::channels::own_rules(&to.db.lock().unwrap(), login).twins;
+        assert_eq!((twins("anna"), twins("kick:anna")), (vec!["kick:anna".to_string()], vec!["anna".to_string()]));
+        assert!([LOFI, "carl", "kick:carl", "dora", "kick:dora"].iter().all(|login| twins(login).is_empty()));
+        // the schedules of both stay when their link goes
+        assert_eq!(one::<i64>(&to, "SELECT COUNT(*) FROM schedules WHERE login IN ('carl', 'kick:carl')"), 2);
+    }
+
+    #[tokio::test]
+    async fn a_backups_damaged_channels_are_left_out() {
+        let to = crate::test_state();
+        // an extension that offers "best" alone and has no pages
+        crate::services::extension::tests::scripted(&to, "xray7", "");
+        let mut file = exported(&to).await;
+        let with = |key: &str, change: Value| {
+            let mut channel = json!({ "key": key, "name": "", "schedules": { "always": { "quality": "best" } } });
+            channel.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+            channel
+        };
+        let site = |url: &str| json!({ "site": { "url": url, "tool": "yt-dlp", "judge": "yt-dlp" } });
+        let mut listed = vec![
+            json!(7),
+            json!("vexa"),
+            json!({ "key": "vexa" }),
+            with("", json!({})),
+            with("Vexa", json!({})),
+            with("https://twitch.tv/vexa", json!({})),
+            with("../../etc", json!({})),
+            with("twitch:vexa", json!({})),
+            with("a", json!({ "schedules": {} })),
+            with("a", json!({ "schedules": [] })),
+            with("a", json!({ "schedules": { "current": { "quality": "best" } } })),
+            with("a", json!({ "schedules": { "sometimes": { "quality": "best" } } })),
+            with("a", json!({ "schedules": { "always": { "quality": "4k" } } })),
+            with("ta:a", json!({ "schedules": { "always": { "quality": "x".repeat(21) } } })),
+            with("a", json!({ "schedules": { "planned": { "quality": "best" } } })),
+            with(
+                "a",
+                json!({ "schedules": { "planned": { "quality": "best", "plan": { "weekly": { "weekdays": [8], "every": 1, "start": "2026-01-01" } } } } }),
+            ),
+            with("a", json!({ "rules": { "hours": [5, 5] } })),
+            with("a", json!({ "rules": { "priority": 7 } })),
+            with("a", json!({ "cleanup": { "keep_last": -1 } })),
+            with("xray7:a", json!({ "schedules": { "always": { "quality": "720p" } } })),
+            with("web:a", json!({})),
+            with("web:a", json!({ "site": { "url": "https://example.tv", "tool": "sh", "judge": "yt-dlp" } })),
+            with("web:a", site("http://169.254.169.254/latest")),
+            with("web:a", site("http://user:pass@example.tv/")),
+            with("web:a", site("file:///etc/passwd")),
+            with("web:a", site("https://www.twitch.tv/vexa")),
+        ];
+        let bad = listed.len() as u64;
+        file["settings"]["channels"] = json!(listed);
+        assert_eq!(import(&to, &file).await, [0, 0, bad]);
+        // the good ones, without what isn't good in them; the second of each is one too many
+        let more = json!({ "name": "A\u{1b}nna", "page": "javascript:alert(1)", "picture": "http://169.254.169.254/a.png",
+            "rules": { "twins": ["a", "ta:a", "\u{0}"], "transcode_args": "-y /config/x", "min_minutes": 3 } });
+        listed.extend([with("ta:anna", more.clone()), with("ta:anna", json!({})), with("vexa", more)]);
+        listed.push(with("xray7:anna", json!({ "page": "https://elsewhere.example/anna" })));
+        listed.extend([with("web:x", site("https://EXAMPLE.tv/A#b")), with("web:y", site("https://example.tv/A/"))]);
+        file["settings"]["channels"] = json!(listed);
+        assert_eq!(import(&to, &file).await, [4, 0, bad + 2]);
+        assert_eq!(
+            crate::all::<String>(&to, "SELECT login || '=' || display_name FROM schedules ORDER BY login"),
+            ["ta:anna=Anna", "vexa=vexa", "web:example.tv-a=example.tv-a", "xray7:anna=anna"]
+        );
+        assert_eq!(one::<String>(&to, "SELECT url FROM sites"), "https://example.tv/A");
+        assert_eq!(one::<i64>(&to, "SELECT (SELECT COUNT(*) FROM channel_pages) + (SELECT COUNT(*) FROM channel_pictures)"), 0);
+        let rules = crate::channels::own_rules(&to.db.lock().unwrap(), "vexa");
+        assert_eq!(rules, crate::channels::Rules { min_minutes: Some(3), ..Default::default() });
+
+        // more than any install has
+        file["settings"]["channels"] = (0..5002).map(|n| with(&format!("c{n}"), json!({}))).collect();
+        assert_eq!(import(&to, &file).await, [5000, 0, 2]);
+    }
+
+    #[tokio::test]
+    async fn a_backup_from_before_brings_no_channels() {
+        let mut file = exported(&with_channels()).await;
+        assert!(file["settings"].as_object_mut().unwrap().remove("channels").is_some());
+        let to = crate::test_state();
+        assert_eq!((import(&to, &file).await, channels(&to).len()), ([0, 0, 0], 0));
+        // a list that is none changes nothing at all
+        file["settings"]["channels"] = json!("vexa");
+        file["settings"]["client_id"] = json!("other");
+        assert!(call(&to, "POST", "/settings/import", Some(json!({ "file": file })), None).await.status.is_client_error());
+        assert_eq!(to.setting("client_id").as_deref(), Some(""));
     }
 
     #[tokio::test]

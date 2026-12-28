@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type LogLevel, type LogLine, type Settings, type System, type ToolCheck } from "../_lib/api";
+import { api, type LogLevel, type LogLine, type System, type ToolCheck } from "../_lib/api";
 import { relativeDate, serverText } from "../_lib/format";
-import { useT } from "../_lib/i18n";
+import { type T, useT } from "../_lib/i18n";
 import { useLive } from "../_lib/use-live";
 import { useActions } from "./actions";
 import { useSettingsDraft } from "./settings-draft";
 import { ActionButton, atEnd, button, Card, ConfirmButton, field, flash, inset, Row, rows, Select, Skeleton, StatusDot, SubmitButton, useSubmit } from "./ui";
 
-// Export and import of all settings, secrets included, what this server runs on, and its log.
+// Export and import of all settings, secrets included, and the channels, what this server runs on, and its log.
 export function SystemSection({ system, reload }: { system: System | null; reload: () => Promise<void> }) {
   const { t, lang } = useT();
   return (
@@ -18,7 +18,7 @@ export function SystemSection({ system, reload }: { system: System | null; reloa
           <p className="mt-3 text-xs text-muted">
             {system.backup_exported_at
               ? t("Last exported {when}", { when: relativeDate(system.backup_exported_at, t, lang, true) })
-              : t("No backup exported yet")}
+              : t("No backup of your settings and channels yet")}
           </p>
         )}
       </Card>
@@ -213,6 +213,19 @@ function Log() {
   );
 }
 
+type Restored = { added: number; here: number; left_out: number };
+
+// What became of the file's channels; nothing for a file without any, from before they were in it.
+function restoredTexts({ added, here, left_out }: Restored, t: T) {
+  if (added + here + left_out === 0) return [];
+  // the space after a number doesn't break: it stays on the line of what it counts
+  return [
+    added === 1 ? t("1 channel added") : t("{n} channels added", { n: added }),
+    here > 0 && (here === 1 ? t("1 was here already") : t("{n} were here already", { n: here })),
+    left_out > 0 && t("{n} left out (see the log)", { n: left_out }),
+  ].flatMap((text) => (text ? text.replace(" ", "\u00a0") : []));
+}
+
 // With a password the file is encrypted on the server (the browser's crypto API needs HTTPS, which a
 // LAN setup usually lacks).
 function Backup() {
@@ -249,10 +262,10 @@ function Backup() {
       } catch {
         throw new Error(t("That file is not a settings export (no valid JSON)"));
       }
-      await api<Settings>("/settings/import", "POST", { file: parsed, password: password || null });
+      const { channels } = await api<{ channels: Restored }>("/settings/import", "POST", { file: parsed, password: password || null });
       // edits from before would be saved over what was imported
       discard();
-      return t("Settings imported");
+      return [t("Settings imported"), ...restoredTexts(channels, t)].join(" · ");
     });
 
   const [running, onSubmit] = useSubmit(() => (mode === "export" ? exportFile() : importFile()));
@@ -260,7 +273,7 @@ function Backup() {
     <div id="backup" className={`space-y-3 ${flash}`}>
       <div className="flex flex-wrap items-center gap-2">
         <p className="mr-auto text-sm text-muted">{t(
-          "All settings as a file, to move them to another install. Your channels with their schedules and rules, and the recordings, aren't in it: to keep those, back up the config folder and the recordings.",
+          "Your settings and your channels with their schedules and rules as a file, for another install or to restore them here. The recordings, their history and your own channel pictures aren't in it: to keep those, back up the config folder and the recordings.",
         )}</p>
         <span className="flex gap-2">
           <button type="button" className={button.secondary} aria-expanded={mode === "export"} onClick={() => toggle("export")}>
@@ -297,8 +310,8 @@ function Backup() {
           </div>
           <p className="text-xs text-muted">
             {mode === "export"
-              ? t("Without a password, your secrets are in the file in plain text: client secrets, API keys, tokens, session IDs, the proxy's password and notification addresses.")
-              : t("Replaces all settings with the ones from the file.")}
+              ? t("Without a password, your secrets are in the file in plain text: client secrets, API keys, tokens (also those in the addresses of other sites), session IDs, the proxy's password and notification addresses.")
+              : t("Replaces all settings with the ones from the file and adds its channels. Channels that are here already stay as they are.")}
           </p>
         </form>
       )}
