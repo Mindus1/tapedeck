@@ -2,7 +2,10 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Page, Route } from "@playwright/test";
-import { answerWith, dir, expect, forgetRecordings, found, menuOf, probed, recordDialog, saveRules, schedule, seedRecording, stubChannels, test, vod, ADDRESS, YOUTUBE } from "./fixtures";
+import {
+  ADDRESS, answerWith, dir, expect, forgetRecordings, found, menuOf, probed, recordDialog, saveRules, schedule, seedRecording, stubChannels, test, vod,
+  YOUTUBE,
+} from "./fixtures";
 
 test("channel live state refreshes without reloading the page", async ({ page }) => {
   let checks = 0;
