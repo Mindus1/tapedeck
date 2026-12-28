@@ -1,4 +1,5 @@
 use super::*;
+use futures_util::{StreamExt, stream};
 use jiff::civil::Date;
 
 const KINDS: &[&str] = &["current", "next", "always", "planned"];
@@ -462,6 +463,18 @@ pub async fn raid(s: &St, from: &str, to: &str, quality: &str) -> Result<String,
     add_schedule(s, to, quality, "current", None, None, Some(from), None).await.map_err(|e| e.1)
 }
 
+/// The plan to keep with a schedule of this kind, as JSON: only "planned" has one.
+fn plan_for(kind: &str, plan: Option<&Plan>) -> Result<Option<String>, ApiError> {
+    match (kind, plan) {
+        ("planned", Some(plan)) => {
+            plan.validate().map_err(bad)?;
+            Ok(Some(serde_json::to_string(plan).map_err(|e| bad(e.to_string()))?))
+        }
+        ("planned", None) => Err(bad("A planned schedule needs a plan")),
+        _ => Ok(None),
+    }
+}
+
 /// `found`: the channel's lookup, when the caller has it already.
 #[expect(clippy::too_many_arguments, reason = "each is one field of the request")]
 async fn add_schedule(
@@ -478,14 +491,7 @@ async fn add_schedule(
     if !KINDS.contains(&mode) {
         return Err(bad("Mode must be 'current', 'next', 'always' or 'planned'"));
     }
-    let plan = match (mode, plan) {
-        ("planned", Some(plan)) => {
-            plan.validate().map_err(bad)?;
-            Some(serde_json::to_string(plan).map_err(|e| bad(e.to_string()))?)
-        }
-        ("planned", None) => return Err(bad("A planned schedule needs a plan")),
-        _ => None,
-    };
+    let plan = plan_for(mode, plan)?;
     let twin = recorded_by_twin(&s.db.lock().unwrap(), login)?;
     if let Some(twin) = twin {
         return Err(conflict(format!(
@@ -714,14 +720,19 @@ pub(super) async fn put_rules(
             wanted.push(twin);
         }
     }
-    link_twins(&s.db.lock().unwrap(), &login, r, wanted)?;
+    {
+        let db = s.db.lock().unwrap();
+        let tx = db.unchecked_transaction()?;
+        link_twins(&tx, &login, r, wanted)?;
+        tx.commit()?;
+    }
     // the raid subscriptions follow the schedules' changes
     s.changed("schedules");
     Ok(get_rules(State(s), Path(login)).await)
 }
 
 /// Saves `login`'s rules with `wanted` as its simulcast twins. Twins link both ways, as one group: a new twin
-/// brings its own twins along, and one that is dropped leaves the group.
+/// brings its own twins along, and one that is dropped leaves the group. The caller's transaction has it saved as a whole.
 fn link_twins(db: &rusqlite::Connection, login: &str, mut r: channels::Rules, wanted: Vec<String>) -> Result<(), ApiError> {
     let before = channels::own_rules(db, login).twins;
     let mut group = wanted.clone();
@@ -739,7 +750,6 @@ fn link_twins(db: &rusqlite::Connection, login: &str, mut r: channels::Rules, wa
         }
     }
     channels::group_ok(login, &group, &scheduled).map_err(bad)?;
-    let tx = db.unchecked_transaction()?;
     for gone in before.iter().filter(|b| !group.contains(b)) {
         let rules = channels::Rules { twins: Vec::new(), ..channels::own_rules(db, gone) };
         channels::save_rules(db, gone, &rules)?;
@@ -749,8 +759,7 @@ fn link_twins(db: &rusqlite::Connection, login: &str, mut r: channels::Rules, wa
         channels::save_rules(db, member, &channels::Rules { twins, ..channels::own_rules(db, member) })?;
     }
     r.twins = group;
-    channels::save_rules(db, login, &r)?;
-    Ok(tx.commit()?)
+    Ok(channels::save_rules(db, login, &r)?)
 }
 
 /// The channel of `login`'s simulcast that records it, when that is another one.
@@ -900,19 +909,222 @@ pub(super) async fn put_retention(
     Json(p): Json<storage::Policy>,
 ) -> ApiResult<RetentionOut> {
     check_policy(&p, true)?;
-    {
-        let db = s.db.lock().unwrap();
-        if p == storage::Policy::default() {
-            db.execute("DELETE FROM retention WHERE login = ?1", [&login])?;
-        } else {
-            db.execute(
-                "INSERT OR REPLACE INTO retention(login, keep_days, keep_last, max_gb, watched_days) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![login, p.keep_days, p.keep_last, p.max_gb, p.watched_days],
-            )?;
-        }
-    }
+    save_policy(&s.db.lock().unwrap(), &login, &p)?;
     s.changed("schedules");
     get_retention(State(s), Path(login)).await
+}
+
+fn save_policy(db: &rusqlite::Connection, login: &str, p: &storage::Policy) -> rusqlite::Result<()> {
+    if *p == storage::Policy::default() {
+        db.execute("DELETE FROM retention WHERE login = ?1", [login])?;
+    } else {
+        db.execute(
+            "INSERT OR REPLACE INTO retention(login, keep_days, keep_last, max_gb, watched_days) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![login, p.keep_days, p.keep_last, p.max_gb, p.watched_days],
+        )?;
+    }
+    Ok(())
+}
+
+/// The channels for a backup: those with a schedule that isn't about one stream, rules or cleanup rules.
+pub(super) fn exported_channels(db: &rusqlite::Connection) -> rusqlite::Result<Vec<Value>> {
+    let keys: Vec<String> = db
+        .prepare("SELECT login FROM schedules UNION SELECT login FROM channel_rules UNION SELECT login FROM retention ORDER BY login")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out = Vec::new();
+    for key in keys {
+        let listed = db::schedules(db, Some(&key))?;
+        let url =
+            |table: &str| db.query_row(&format!("SELECT url FROM {table} WHERE login = ?1"), [&key], |r| r.get::<_, String>(0)).optional();
+        let site = "SELECT name, url, tool, judge FROM sites WHERE login = ?1";
+        let site: Option<(String, String, String, String)> =
+            db.query_row(site, [&key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
+        let named = site.as_ref().map(|(name, ..)| name.as_str()).unwrap_or_default();
+        let channel = backup::Channel {
+            name: listed.first().map_or_else(|| display_name(&key, named), |sch| sch.display_name.clone()),
+            // a "next stream" that has its stream is about that one, as "this stream"
+            schedules: listed
+                .into_iter()
+                .filter(|sch| !(sch.once() && sch.last.is_some()))
+                .map(|sch| {
+                    let skip = sch.skip.filter(|_| sch.kind == "next");
+                    (sch.kind, backup::Schedule { quality: sch.quality, plan: sch.plan, skip })
+                })
+                .collect(),
+            rules: channels::own_rules(db, &key),
+            cleanup: storage::own_policy(db, &key)?,
+            picture: url("channel_pictures")?,
+            page: url("channel_pages")?,
+            site: site.and_then(|(_, url, tool, judge)| {
+                Some(backup::Site { url, tool: sites::Tool::parse(&tool)?, judge: sites::Tool::parse(&judge)? })
+            }),
+            key,
+        };
+        if !channel.is_empty() {
+            out.push(serde_json::to_value(channel).unwrap());
+        }
+    }
+    Ok(out)
+}
+
+/// What became of a backup's channels.
+#[derive(Serialize)]
+pub(super) struct Restored {
+    added: usize,
+    /// Were here already, and stay as they are.
+    here: usize,
+    left_out: usize,
+}
+
+/// The most channels one backup restores: a made-up file mustn't keep the database busy for minutes.
+const MOST_RESTORED: usize = 5000;
+
+/// The channels of a backup that the API would take, and how many it wouldn't.
+pub(super) async fn restorable_channels(mut channels: Vec<Value>) -> (Vec<backup::Channel>, usize) {
+    let all = channels.len();
+    channels.truncate(MOST_RESTORED);
+    if all > MOST_RESTORED {
+        warn!("Restoring channels: only the first {MOST_RESTORED} of {all} are read");
+    }
+    // several at once: a name that doesn't resolve takes 5 seconds to be given up on
+    let checked: Vec<_> = stream::iter(channels).map(restorable_channel).buffered(16).collect().await;
+    let good: Vec<_> = checked.into_iter().flatten().collect();
+    let left_out = all - good.len();
+    (good, left_out)
+}
+
+/// A backup's channel, checked as if it was added here, but for asking its platform; `None`, with why in the log, if it doesn't
+/// pass. Of what only goes with it (its twins, picture and page) the good comes along.
+async fn restorable_channel(channel: Value) -> Option<backup::Channel> {
+    // what is wrong with it could quote an address with its token
+    let Ok(channel) = serde_json::from_value::<backup::Channel>(channel) else {
+        warn!("Restoring channels: one that can't be read is left out");
+        return None;
+    };
+    if parse_channel(&channel.key).as_ref() != Some(&channel.key) {
+        warn!("Restoring channels: one whose key is no channel's is left out");
+        return None;
+    }
+    let key = channel.key.clone();
+    checked_channel(channel).await.inspect_err(|e| warn!("Restoring channels: {key} is left out: {}", e.1)).ok()
+}
+
+async fn checked_channel(mut c: backup::Channel) -> Result<backup::Channel, ApiError> {
+    let platform = Platform::of(&c.key);
+    for (kind, sch) in &c.schedules {
+        if kind == "current" || !KINDS.contains(&kind.as_str()) {
+            return Err(bad("Unknown schedule kind"));
+        }
+        let offered = match platform {
+            // what it offers shows once it is installed
+            Platform::Missing(_) => services::extension::plain(&sch.quality, 20),
+            // 1440p also without the token it needs: such a channel records the best there is, there as here
+            _ => platform.qualities().contains(&sch.quality.as_str()),
+        };
+        if !offered {
+            return Err(bad("Unknown quality"));
+        }
+        plan_for(kind, sch.plan.as_ref())?;
+    }
+    c.rules = restorable(&c.key, c.rules);
+    check_rules(&c.rules, true)?;
+    check_policy(&c.cleanup, true)?;
+    if channels::group_ok(&c.key, &c.rules.twins, &[]).is_err() {
+        c.rules.twins.clear();
+    }
+    if c.is_empty() {
+        return Err(bad("It has neither schedules nor rules"));
+    }
+    c.site = match (platform, c.site) {
+        (Platform::Other, Some(site)) => Some(backup::Site { url: site_address(&site.url).await?, ..site }),
+        (Platform::Other, None) => return Err(bad("Its address is missing")),
+        _ => None,
+    };
+    // a site's name may be its address, the longest there is
+    c.name = c.name.chars().filter(|c| !c.is_control()).take(2000).collect();
+    let shown = |url: &String| url.starts_with("https://") && sites::checked(url).is_ok();
+    c.picture = c.picture.filter(shown);
+    c.page = c.page.filter(shown).filter(|url| match platform {
+        Platform::Extension(manifest) => manifest.owns(url),
+        platform => matches!(platform, Platform::Missing(_)),
+    });
+    Ok(c)
+}
+
+/// Adds the channels of a backup that aren't here yet, all in one, and has them polled at once. Those that are here stay as
+/// they are.
+pub(super) fn add_restored(s: &St, channels: Vec<backup::Channel>, left_out: usize) -> Result<Restored, ApiError> {
+    let mut restored = Restored { added: 0, here: 0, left_out };
+    {
+        let db = s.db.lock().unwrap();
+        let tx = db.unchecked_transaction()?;
+        let here = |key: &str| {
+            let any = "SELECT EXISTS(SELECT 1 FROM schedules WHERE login = ?1 UNION ALL SELECT 1 FROM channel_rules WHERE login = ?1
+                                     UNION ALL SELECT 1 FROM retention WHERE login = ?1)";
+            tx.query_row(any, [key], |r| r.get::<_, bool>(0))
+        };
+        // with the twins each had
+        let mut added = std::collections::BTreeMap::new();
+        for mut c in channels {
+            // the address says which site it is
+            if let Some(site) = &c.site
+                && let Some((key, _)) = sites::key_of(&tx, &site.url)?
+            {
+                c.key = key;
+            }
+            if added.contains_key(&c.key) {
+                warn!("Restoring channels: {} is in the file twice, the second is left out", c.key);
+                restored.left_out += 1;
+                continue;
+            }
+            if here(&c.key)? {
+                restored.here += 1;
+                continue;
+            }
+            if let Some(site) = &c.site {
+                (c.key, _) = sites::store(&tx, &site.url, site.tool, site.judge, &c.name)?;
+            }
+            let name = display_name(&c.key, &c.name);
+            for (kind, sch) in &c.schedules {
+                tx.execute(
+                    "INSERT INTO schedules(login, kind, quality, skip_stream_id, display_name, plan) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![c.key, kind, sch.quality, sch.skip, name, plan_for(kind, sch.plan.as_ref())?],
+                )?;
+            }
+            let twins = std::mem::take(&mut c.rules.twins);
+            channels::save_rules(&tx, &c.key, &c.rules)?;
+            save_policy(&tx, &c.key, &c.cleanup)?;
+            for (table, url) in [("channel_pictures", &c.picture), ("channel_pages", &c.page)] {
+                // no row without an address; one that is known here already, from its recordings, stays
+                tx.execute(&format!("INSERT OR IGNORE INTO {table}(login, url) VALUES (?1, ?2)"), params![c.key, url])?;
+            }
+            added.insert(c.key, twins);
+        }
+        for (key, twins) in &added {
+            // one that was here keeps its rules, so it can't become a new channel's twin
+            let wanted: Vec<String> = twins.iter().filter(|twin| added.contains_key(*twin)).cloned().collect();
+            if wanted.is_empty() {
+                continue;
+            }
+            match link_twins(&tx, key, channels::own_rules(&tx, key), wanted) {
+                Err(e) if e.0 == StatusCode::BAD_REQUEST => warn!("Restoring channels: {key} is added without its twins: {}", e.1),
+                linked => linked?,
+            }
+        }
+        for key in added.keys() {
+            if here(key)? {
+                restored.added += 1;
+            } else {
+                warn!("Restoring channels: {key} is left out: it is only a twin, of a channel that isn't added");
+                restored.left_out += 1;
+            }
+        }
+        tx.commit()?;
+    }
+    s.changed("schedules");
+    s.wake.notify_one();
+    Ok(restored)
 }
 
 #[derive(Deserialize)]

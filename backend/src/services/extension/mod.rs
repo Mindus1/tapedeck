@@ -189,7 +189,7 @@ fn valid_host(host: &str) -> bool {
     host.contains('.') && host.len() <= 253 && host.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-".contains(c))
 }
 
-fn plain(text: &str, longest: usize) -> bool {
+pub fn plain(text: &str, longest: usize) -> bool {
     !text.trim().is_empty() && text.len() <= longest && !text.chars().any(char::is_control)
 }
 

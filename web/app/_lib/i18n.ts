@@ -984,7 +984,7 @@ const de: Record<string, string> = {
   "Anyone who can reach Tapedeck can change everything": "Wer Tapedeck erreicht, kann alles ändern",
   "Tools": "Programme",
   "Not installed: {tools}": "Nicht installiert: {tools}",
-  "No backup exported yet": "Noch keine Sicherung exportiert",
+  "No backup of your settings and channels yet": "Keine Sicherung von Einstellungen und Kanälen",
   "Last exported {when}": "Zuletzt exportiert: {when}",
   "Transcripts and AI": "Transkripte und KI",
   Notifications: "Benachrichtigungen",
@@ -1290,8 +1290,13 @@ const de: Record<string, string> = {
   "Settings exported": "Einstellungen exportiert",
   "That file is not a settings export (no valid JSON)": "Diese Datei ist kein Einstellungs-Export (kein gültiges JSON)",
   "Settings imported": "Einstellungen importiert",
-  "All settings as a file, to move them to another install. Your channels with their schedules and rules, and the recordings, aren't in it: to keep those, back up the config folder and the recordings.":
-    "Alle Einstellungen als Datei, um sie in eine andere Installation zu übernehmen. Deine Kanäle mit Zeitplänen und Regeln und die Aufnahmen sind nicht dabei: Sichere dafür den Konfigurationsordner und die Aufnahmen.",
+  "1 channel added": "1 Kanal hinzugefügt",
+  "{n} channels added": "{n} Kanäle hinzugefügt",
+  "1 was here already": "1 war schon da",
+  "{n} were here already": "{n} waren schon da",
+  "{n} left out (see the log)": "{n} ausgelassen (siehe Protokoll)",
+  "Your settings and your channels with their schedules and rules as a file, for another install or to restore them here. The recordings, their history and your own channel pictures aren't in it: to keep those, back up the config folder and the recordings.":
+    "Deine Einstellungen und deine Kanäle mit Zeitplänen und Regeln als Datei, für eine andere Installation oder zum Wiederherstellen. Die Aufnahmen, ihr Verlauf und eigene Kanalbilder sind nicht dabei: Sichere dafür den Konfigurationsordner und die Aufnahmen.",
   "Export…": "Exportieren…",
   "Import…": "Importieren…",
   "Settings file": "Einstellungsdatei",
@@ -1299,9 +1304,10 @@ const de: Record<string, string> = {
   "Password (optional)": "Passwort (optional)",
   "Password, if the file is encrypted": "Passwort, falls die Datei verschlüsselt ist",
   Import: "Importieren",
-  "Without a password, your secrets are in the file in plain text: client secrets, API keys, tokens, session IDs, the proxy's password and notification addresses.":
-    "Ohne Passwort stehen deine Zugangsdaten im Klartext in der Datei: Client-Secrets, API-Schlüssel, Tokens, Sitzungs-IDs, das Passwort des Proxys und Adressen der Benachrichtigungen.",
-  "Replaces all settings with the ones from the file.": "Ersetzt alle Einstellungen durch die aus der Datei.",
+  "Without a password, your secrets are in the file in plain text: client secrets, API keys, tokens (also those in the addresses of other sites), session IDs, the proxy's password and notification addresses.":
+    "Ohne Passwort stehen deine Zugangsdaten im Klartext in der Datei: Client-Secrets, API-Schlüssel, Tokens (auch die in den Adressen anderer Seiten), Sitzungs-IDs, das Passwort des Proxys und Adressen der Benachrichtigungen.",
+  "Replaces all settings with the ones from the file and adds its channels. Channels that are here already stay as they are.":
+    "Ersetzt alle Einstellungen durch die aus der Datei und fügt ihre Kanäle hinzu. Kanäle, die es hier schon gibt, bleiben, wie sie sind.",
   "Check for updates": "Nach Updates suchen",
   "{version} available": "{version} verfügbar",
   "Up to date": "Aktuell",

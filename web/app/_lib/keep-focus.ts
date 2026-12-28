@@ -46,6 +46,13 @@ export function keepFocus() {
     trail = [target, ...trail.slice(0, 9)];
   };
   const onPointer = () => (last = null);
+  // a key shows the focus where a click or a script had put it, which no event tells
+  const onKey = () => {
+    const focused = document.activeElement;
+    if (last || !(focused instanceof HTMLElement) || focused === document.body) return;
+    last = focused;
+    page = location.pathname;
+  };
 
   const observer = new MutationObserver((records) => {
     // nearly every change of the page ends here
@@ -89,10 +96,12 @@ export function keepFocus() {
 
   document.addEventListener("focusin", onFocus);
   document.addEventListener("pointerdown", onPointer, true);
+  document.addEventListener("keydown", onKey, true);
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
   return () => {
     document.removeEventListener("focusin", onFocus);
     document.removeEventListener("pointerdown", onPointer, true);
+    document.removeEventListener("keydown", onKey, true);
     observer.disconnect();
   };
 }
