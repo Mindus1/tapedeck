@@ -1074,9 +1074,11 @@ pub fn limited_without_room(s: &St) -> HashSet<String> {
 fn start(s: &St, login: &str, quality: &str, stream: &twitch::StreamInfo, rules: &crate::channels::Rules) {
     let name = display_name(login, &stream.user_name);
     let root = crate::storage::root_of_channel(s, login);
-    if let Ok(capture::Disk::Low) = disk_for(s, login, &root) {
-        disk_warning(s, login, &format!("{name}: recording, but less than 20 GB are free"));
-    }
+    // it decides nothing, and drives that sleep or don't answer would hold up this start and all others
+    tokio::task::spawn_blocking({
+        let (s, login, name, root) = (s.clone(), login.to_string(), name.clone(), root.clone());
+        move || warn_of_disk(&s, &login, &name, &root)
+    });
     let layout = crate::naming::Layout::of(s, Platform::of(login), root);
     let opened = match open_recording(&s.db.lock().unwrap(), login, &name, quality, stream, &layout, rules) {
         Ok(o) => o,
@@ -1282,6 +1284,21 @@ fn members_warnings(s: &St, schedules: &[db::Schedule], members: &[(String, Stri
                 ),
             );
         }
+    }
+}
+
+/// Says so when a recording that starts goes where it may not be found, or may not fit. A drive that is away doesn't keep it
+/// from starting: on the disk below its mount point is better than not at all.
+fn warn_of_disk(s: &St, login: &str, name: &str, root: &Path) {
+    if crate::storage::Folders::read(s).away(s, root) {
+        let folder = root.display();
+        disk_warning(
+            s,
+            login,
+            &format!("{name}: recording to {folder}, where the earlier recordings are missing. Is its drive connected?"),
+        );
+    } else if let Ok(capture::Disk::Low) = disk_for(s, login, root) {
+        disk_warning(s, login, &format!("{name}: recording, but less than 20 GB are free"));
     }
 }
 
@@ -2738,6 +2755,25 @@ pub(crate) mod tests {
         assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM recording_parts WHERE history_id = 2"), 1);
         assert!(one::<Option<i64>>(&s, "SELECT limited_at FROM history WHERE id = 2").is_some());
         assert_eq!(texts(&s, "limit").len(), 1);
+    }
+
+    #[test]
+    fn says_that_a_recording_goes_where_the_earlier_ones_are_missing() {
+        let s = crate::test_state();
+        let root = crate::test_dir("drive");
+        s.set_setting("download_path", &root.to_string_lossy()).unwrap();
+        let said = || {
+            seed(&s, "DELETE FROM activity");
+            super::warn_of_disk(&s, "chan", "Chan", &root);
+            texts(&s, "disk").iter().any(|text| {
+                *text == format!("Chan: recording to {}, where the earlier recordings are missing. Is its drive connected?", root.display())
+            })
+        };
+        assert!(!said(), "nothing was recorded there yet");
+        crate::saved(&s, 1, "chan", 0, &root.join("old.mp4"));
+        assert!(said());
+        std::fs::write(root.join("old.mp4"), "video").unwrap();
+        assert!(!said());
     }
 
     #[tokio::test]

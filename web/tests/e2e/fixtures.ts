@@ -1,6 +1,6 @@
 import { test as base, type BrowserContext, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -271,6 +271,18 @@ export function forgetChannel(login: string) {
   const db = database();
   db.prepare("DELETE FROM history WHERE login = ?").run(login);
   db.close();
+}
+
+// Gives every recording a file: most of the tests' never had one, and a folder with more of those than of others passes for one
+// whose drive is away.
+export function connectDrive() {
+  const db = database();
+  const files = db.prepare("SELECT file FROM history WHERE file IS NOT NULL").all() as { file: string }[];
+  db.close();
+  for (const { file } of files.filter(({ file }) => !existsSync(file))) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, "");
+  }
 }
 
 // A clip of a seeded recording, its file the test video; `missing`: its file is gone.

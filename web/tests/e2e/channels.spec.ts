@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Page, Route } from "@playwright/test";
 import {
-  ADDRESS, answerWith, dir, expect, found, menuOf, probed, recordDialog, saveRules, schedule, seedRecording, stubChannels, test, vod,
+  ADDRESS, answerWith, connectDrive, dir, expect, found, menuOf, probed, recordDialog, saveRules, schedule, seedRecording, stubChannels, test, vod,
   YOUTUBE,
 } from "./fixtures";
 
@@ -430,6 +430,7 @@ test("a followed channel that can't be added doesn't keep the others out", async
 });
 
 test("a channel's recordings move to the current folders after a preview", async ({ page }) => {
+  connectDrive();
   const id = seedRecording({ login: "relayout_e2e", name: "RelayoutE2E", title: "Old place" });
   const file = join(dir, "recordings", "RelayoutE2E", "Old_place.mp4");
   writeFileSync(file, "video");
@@ -447,7 +448,8 @@ test("a channel's recordings move to the current folders after a preview", async
   await expect(page.getByText("Moving recordings to the current folders")).toBeVisible();
   const moved = async () => (await (await page.request.get(`/api/history/${id}`)).json()).file as string;
   await expect.poll(moved).toContain(join("recordings", "Twitch", "RelayoutE2E"));
-  expect(existsSync(file) || existsSync(dirname(file))).toBe(false);
+  // the empty folder goes right after the recording points to its new place
+  await expect.poll(() => existsSync(file) || existsSync(dirname(file))).toBe(false);
   expect(readFileSync(await moved(), "utf8")).toBe("video");
   // its job ends a moment after the recording says where it is, and until then it can't move again
   const waiting = async () => (await (await page.request.get("/api/storage/relayout?channel=relayout_e2e")).json()).left_out;
