@@ -35,6 +35,7 @@ Everything Tapedeck does, by topic. The [README](../README.md) has the short ver
 - A stream noticed late, and gaps when a capture restarts, are filled in from Kick's **VOD** once the stream is over.
 - Followed channels import with your account's session token (Settings › Services › Kick explains where to find it); recording never needs it.
 - Kick's site turns away some HTTP clients, so its requests go through `curl` (part of the Docker image).
+- Channels are checked one after the other, so that Kick doesn't turn Tapedeck away. With many of them that takes a while; recordings from other services don't wait for it, unless you set a recording limit.
 
 **Other sites**
 - Paste the address of any page with a live stream into **Record**. Tapedeck asks Streamlink and yt-dlp about it (this can take up to 20 seconds), and you pick which of the two records it; Streamlink comes first when both can. Schedules, rules, planned days and cleanup work as for the other services, with defaults under Settings › Services › Other sites, and recordings go to `Other/<channel>/`.
@@ -45,7 +46,9 @@ Everything Tapedeck does, by topic. The [README](../README.md) has the short ver
 
 **More services through extensions**
 - **Settings › Extensions** adds services that aren't built in. They come from catalogs: files on GitHub or any web server that list extensions. Add as many as you like, your own included.
-- Installing, updating and removing works while Tapedeck runs. Updates are offered on that page and installed when you say so. Each download is checked against the checksum in its catalog.
+- Installing, updating and removing works while Tapedeck runs. Each download is checked against the checksum in its catalog.
+- Once a day Tapedeck asks the catalogs you installed something from for updates. One it finds is marked at **Settings** and **Extensions** until it is installed, and Activity says once what is new, which can go out as a notification (among the problems).
+- **Update automatically** is a switch for each extension, off by default: the daily look then installs its updates. An extension runs with Tapedeck's rights, so this trusts whoever runs its catalog with every future version. The new version first has to answer a check of the extension's channels; until then, and if it can't, the one before stays in service, Activity says why, and that version isn't tried again. If Tapedeck stops or is restarted during that check, the version counts as one that doesn't work, too. Running recordings go on with the old program. Switching it off, removing the extension or taking its catalog off the list ends an update that is under way, and the last two turn the switch off. An update that brings new settings, or that couldn't be installed by hand either, is only announced.
 - An added service has its schedules, rules, folders, notifications and filters like the built-in ones, and its own settings under Settings › Services. Where a stream is on but can't be recorded for a while, its recording waits and goes on in the same file; its card and the Watch page say why. Chat, name search and past streams are for the built-in services only.
 - Removing an extension keeps its channels, recordings and settings. Its channels wait until it is installed again, and what is recorded stays playable.
 - An extension runs with Tapedeck's rights, so add only catalogs you trust. [Write an extension](extensions.md) has a tutorial and the reference.

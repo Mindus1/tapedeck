@@ -99,6 +99,9 @@ export function checks({ settings: s, services, ai, notify, extensions, thisDevi
 
   if (extensions.broken.length) add("extensions", t("Extensions"), "warn", t("Can't be used: {reason}", { reason: extensions.broken.map((b) => b.id).join(", ") }));
 
+  const updates = services.filter((service) => service.update).map((service) => `${service.name} ${service.update}`);
+  if (updates.length) add("extensions", t("Extensions"), "warn", t("Update available: {names}", { names: updates.join(", ") }));
+
   add("recording", t("Recordings"), "ok", t("Saving to {path} · checking every {interval}", { path: s.download_path, interval: every }));
 
   const disks = disk?.disks ?? [];

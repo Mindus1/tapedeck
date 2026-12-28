@@ -224,6 +224,14 @@ function JobCountsBadge({ running, queued }: JobCounts) {
   );
 }
 
+// At Settings in the navigation: edits that aren't saved, else an extension's update, which only an admin can install.
+function SettingsDot() {
+  const { admin, services: listed } = useShell();
+  const { t } = useT();
+  if (useUnsavedSettings()) return <UnsavedDot />;
+  return admin && listed.some((s) => s.update) && <StatusDot tone="warn" label={t("Extension update available")} />;
+}
+
 function Brand() {
   return (
     <Link href="/" className="flex items-center gap-2.5 font-semibold">
@@ -256,7 +264,6 @@ function Sidebar({
 }) {
   const path = usePathname();
   const { t } = useT();
-  const unsaved = useUnsavedSettings();
   return (
     <nav
       data-nav
@@ -298,7 +305,7 @@ function Sidebar({
                   </span>
                 )}
                 {href === "/activity" && jobs && <JobCountsBadge {...jobs} />}
-                {href === "/settings" && unsaved && <UnsavedDot />}
+                {href === "/settings" && <SettingsDot />}
               </Link>
             </li>
           );
@@ -419,7 +426,6 @@ function MobileBar({ onRecord }: { onRecord?: () => void }) {
 function MobileTabs({ live }: { live: number }) {
   const path = usePathname();
   const { t } = useT();
-  const unsaved = useUnsavedSettings();
   return (
     <nav data-nav aria-label={t("Main")} className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-surface md:hidden">
       {/* five tabs is what fits: the Library leads to the calendar */}
@@ -441,10 +447,10 @@ function MobileTabs({ live }: { live: number }) {
                 <span className="sr-only">{t("{n} recording", { n: live })}</span>
               </span>
             )}
-            {href === "/settings" && unsaved && (
+            {href === "/settings" && (
               // on the icon's top right corner, as a flex item so that it has its size
               <span className="absolute top-2 left-1/2 ml-2 flex">
-                <UnsavedDot />
+                <SettingsDot />
               </span>
             )}
           </Link>

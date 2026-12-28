@@ -70,6 +70,27 @@ At start, the container hands `/config` and the top of `/recordings` to that use
 Without an admin password, Tapedeck answers only on IP addresses and local names (`localhost`, `nas.local` …), so a website you visit can't reach it through your browser. Opened under another name, such as a public domain or a tailnet name, it refuses. Set an admin password under **Settings › Login and access** (open Tapedeck by its IP address for that), or name the address in `ALLOWED_HOSTS` (see [Installation](installation.md#backend-environment-variables)). The same holds with `AUTH_PROXY_HEADER` and no `TRUSTED_PROXIES`.
 </details>
 
+<details id="going-back-to-an-older-version">
+<summary><b>Going back to an older version</b></summary>
+
+Wait until nothing is being recorded, as a recording that goes on across the way back can lose what came in between. Then start the older version: its tag in `image:` in `compose.yaml` and `docker compose up -d`, `./install.sh --version v0.2.0`, or `tapedeck update v0.2.0`. If it runs, that is all.
+
+It doesn't if a newer version has changed the database; its log says so then. Before an update changes the database, Tapedeck copies it to `tapedeck-before-update.db` in the config folder, and the next update that changes it replaces the copy. **What was recorded, set or watched since that copy was made isn't in it**, so look at its date first.
+
+1. Stop Tapedeck, as in the table.
+2. Move `tapedeck.db`, and `tapedeck.db-journal` if there is one, from the config folder to another place, and keep them.
+3. Rename `tapedeck-before-update.db` to `tapedeck.db`.
+4. Start Tapedeck.
+
+| | Stop | Config folder | Start |
+|---|---|---|---|
+| Docker | `docker compose stop` | `config/` beside `compose.yaml` | `docker compose up -d` |
+| `install.sh` | `sudo systemctl stop tapedeck` | `config/` in Tapedeck's folder | `sudo systemctl start tapedeck` |
+| Proxmox | `rc-service tapedeck stop` | `/var/lib/tapedeck` | `rc-service tapedeck start` |
+
+Recordings made since stay on the disk without being in the Library, and those that were archived or moved since show as missing.
+</details>
+
 <details>
 <summary><b>"… where the earlier recordings are missing. Is its drive connected?"</b></summary>
 

@@ -617,6 +617,11 @@ pub fn local(secs: i64) -> jiff::ZonedDateTime {
 /// session and password hash. SQLite gives the journal the database's mode.
 fn open_db(file: &Path) -> rusqlite::Result<Connection> {
     let db = Connection::open(file)?;
+    only_ours(file);
+    Ok(db)
+}
+
+fn only_ours(file: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -624,7 +629,8 @@ fn open_db(file: &Path) -> rusqlite::Result<Connection> {
             warn!("{} may be readable by other users of this machine: {e}", file.display());
         }
     }
-    Ok(db)
+    #[cfg(not(unix))]
+    let _ = file;
 }
 
 /// The whole program: the server, or one command of the CLI (`main.rs` only calls it).
@@ -650,8 +656,14 @@ pub async fn run() {
     // cut could undo the commit, but not the rename of a video that followed it (`cut::finish`).
     db.execute_batch("PRAGMA synchronous = EXTRA").expect("cannot set up the database");
     if db::is_newer(&db).expect("cannot read the database") {
-        error!("a newer version of Tapedeck has changed the database: install that one again, or put back a copy from before");
+        error!(
+            "a newer version of Tapedeck has changed the database: install that one again, or put back a copy from before, such as {}",
+            db::BEFORE_UPDATE
+        );
         std::process::exit(1);
+    }
+    if let Err(e) = db::copy_before_update(&db, &config_dir) {
+        warn!("the database couldn't be copied before this version changes it: {e}");
     }
     db::migrate(&db).expect("cannot create or migrate schema");
     services::load_links(&db).expect("cannot read which service is whose");

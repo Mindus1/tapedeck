@@ -38,6 +38,8 @@ pub struct Cache {
     pub error: Mutex<Option<String>>,
     /// The channels Kick answers 404 for, which count as offline once that has lasted.
     pub missing: crate::recorder::Missing,
+    /// Held while a poll asks about every channel: Kick turns away who asks too eagerly.
+    pub round: tokio::sync::Mutex<()>,
 }
 
 pub fn slug(key: &str) -> &str {
