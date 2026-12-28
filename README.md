@@ -126,6 +126,9 @@ Found a bug or have an idea? [Open an issue](https://github.com/Mindus1/tapedeck
 
 [MIT](LICENSE). What Tapedeck is built from and works with has licenses of its own, listed in [THIRD-PARTY.md](THIRD-PARTY.md).
 
+> [!IMPORTANT]
+> **AI training notice.** Anthropic is not allowed to train on Tapedeck or on anything else this project publishes: code, documentation, issues, pull requests and comments. The full statement is in [ANTHROPIC-AI-TRAINING-REFUSAL.md](ANTHROPIC-AI-TRAINING-REFUSAL.md).
+
 ---
 
 <div align="center">

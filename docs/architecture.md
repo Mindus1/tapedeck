@@ -37,7 +37,7 @@ A finished video looks live to Streamlink for as long as it is online, so each p
 
 Extensions add services that aren't built in (`services/extension/`). Each is a program in `config/extensions/<id>/` and a manifest that says what the service is called, how its channels are keyed and what it can do. `program serve` runs all the time and answers in lines of JSON which channels are live; the poll goes by its last answers, so a slow one holds up nothing. `program capture` sends one stream's video into the same segmenter as streamlink's and ends when its input is closed. A table for the whole process maps a channel's prefix to its service (`service_ids`), which also knows services that aren't installed: their channels, recordings and settings are kept, nothing about them is decided, and their unfinished recordings are saved. Catalogs are read only when someone opens Settings › Extensions. An installation writes the new version beside the old one, checks its SHA-256 and then replaces `installed.json`, so what ran before goes on if anything fails; captures of the old version run to their end. [Write an extension](extensions.md) has the protocol.
 
-[CLAUDE.md](../CLAUDE.md) describes every backend file, the scheduling model and the recording lifecycle in detail.
+[AGENTS.md](../AGENTS.md) describes every backend file, the scheduling model and the recording lifecycle in detail.
 
 ## Project layout
 

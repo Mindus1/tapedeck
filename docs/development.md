@@ -2,7 +2,7 @@
 
 # Development
 
-[CONTRIBUTING.md](../CONTRIBUTING.md) says how a change gets in. [CLAUDE.md](../CLAUDE.md) has the conventions and a tour of every backend file; [How it works](architecture.md) the bigger picture; [Design system](design.md) the UI's tokens, shared pieces and rules.
+[CONTRIBUTING.md](../CONTRIBUTING.md) says how a change gets in. [AGENTS.md](../AGENTS.md) has the conventions and a tour of every backend file; [How it works](architecture.md) the bigger picture; [Design system](design.md) the UI's tokens, shared pieces and rules.
 
 **Requirements:** Rust 1.89+ installed with [rustup](https://rustup.rs), Node.js with pnpm, [Streamlink](https://streamlink.github.io/install.html), [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) (past YouTube streams and other sites), [ffmpeg](https://ffmpeg.org/download.html) and curl (for Kick; Windows has it) on your `PATH`.
 
@@ -54,8 +54,8 @@ Everything runs on GitHub's own runners. The workflows are in `.github/workflows
 
 | Workflow | Runs on | Does |
 |---|---|---|
-| `ci.yml` | pull requests, and `main` through `release.yml` | Lints the Rust code, the web UI, the scripts, the Dockerfile and the workflows. Runs the backend's tests (at least 85 % of the lines covered) and the browser tests. Builds the image for amd64 and arm64, starts each one (`scripts/smoke-test.sh`) and scans it for critical vulnerabilities that have a fix |
-| `pr-title.yml` | pull requests | Checks the title against [Conventional Commits](../CONTRIBUTING.md#pull-requests) |
+| `ci.yml` | pull requests, and `main` through `release.yml` | Lints the Rust code, the web UI, the scripts, the Dockerfile and the workflows. Runs the backend's tests (at least 85 % of the lines covered) and the browser tests. Refuses new dependencies with known vulnerabilities. Builds the image for amd64 and arm64, starts each one (`scripts/smoke-test.sh`) and scans it for critical vulnerabilities that have a fix |
+| `pull-request.yml` | pull requests | Checks the title against [Conventional Commits](../CONTRIBUTING.md#pull-requests), and that no [AI tool is credited](../CONTRIBUTING.md#ai-tools) |
 | `release.yml` | `main` | Runs `ci.yml` again, keeps the release pull request up to date, publishes the image and the release |
 
 The jobs run side by side, and a change to documentation alone skips those that build or test the code. **CI passed** sums them up. Builds are cached on `main`, and pull requests start from there. When a browser test fails, the run keeps Playwright's report with traces as an artifact.
@@ -83,7 +83,7 @@ gh attestation verify oci://ghcr.io/mindus1/tapedeck:latest --repo Mindus1/taped
 
 `.github/rulesets/` holds the rules as GitHub enforces them:
 
-- **`main.json`**: `main` changes only through pull requests that pass **CI passed** and **Pull request title** and have no open review threads. They are squashed, so the history stays a line of one commit per change. No approval is required, so a single maintainer can merge their own pull requests, and admins can bypass the checks in a pull request when CI itself is broken.
+- **`main.json`**: `main` changes only through pull requests that pass **CI passed**, **Pull request title** and **No AI credits**, bring no new serious CodeQL finding and have no open review threads. They are squashed, so the history stays a line of one commit per change, each signed by GitHub. No approval is required, so a single maintainer can merge their own pull requests, and admins can bypass the checks in a pull request when CI itself is broken.
 - **`release-tags.json`**: `v*` tags can't be moved or deleted, except by an admin.
 
 After changing a file, import it under **Settings → Rules → Rulesets**, or with `gh api repos/Mindus1/tapedeck/rulesets/<id> --method PUT --input .github/rulesets/main.json`.
