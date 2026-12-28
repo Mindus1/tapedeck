@@ -73,13 +73,22 @@ Without an admin password, Tapedeck answers only on IP addresses and local names
 <details id="going-back-to-an-older-version">
 <summary><b>Going back to an older version</b></summary>
 
-An older version doesn't open a database that a newer one has changed. Before an update changes it, Tapedeck copies it to `tapedeck-before-update.db` in the config folder; the next such update replaces that copy. To go back:
+Wait until nothing is being recorded, as a recording that goes on across the way back can lose what came in between. Then start the older version: its tag in `image:` in `compose.yaml` and `docker compose up -d`, `./install.sh --version v0.2.0`, or `tapedeck update v0.2.0`. If it runs, that is all.
 
-1. Stop Tapedeck.
-2. In the config folder, put `tapedeck-before-update.db` in the place of `tapedeck.db`.
-3. Start the older version: its tag in `image:` in `compose.yaml`, `./install.sh --version v0.2.0`, or `tapedeck update v0.2.0`.
+It doesn't if a newer version has changed the database; its log says so then. Before an update changes the database, Tapedeck copies it to `tapedeck-before-update.db` in the config folder, and the next update that changes it replaces the copy. **What was recorded, set or watched since that copy was made isn't in it**, so look at its date first.
 
-What changed since the update is lost, and recordings made since then stay on the disk without being in the Library.
+1. Stop Tapedeck, as in the table.
+2. Move `tapedeck.db`, and `tapedeck.db-journal` if there is one, from the config folder to another place, and keep them.
+3. Rename `tapedeck-before-update.db` to `tapedeck.db`.
+4. Start Tapedeck.
+
+| | Stop | Config folder | Start |
+|---|---|---|---|
+| Docker | `docker compose stop` | `config/` beside `compose.yaml` | `docker compose up -d` |
+| `install.sh` | `sudo systemctl stop tapedeck` | `config/` in Tapedeck's folder | `sudo systemctl start tapedeck` |
+| Proxmox | `rc-service tapedeck stop` | `/var/lib/tapedeck` | `rc-service tapedeck start` |
+
+Recordings made since stay on the disk without being in the Library, and those that were archived or moved since show as missing.
 </details>
 
 <details>

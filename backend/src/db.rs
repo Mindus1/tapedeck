@@ -459,6 +459,7 @@ pub fn copy_before_update(db: &Connection, folder: &Path) -> Result<(), Box<dyn 
     if version == 0 || version as usize >= STEPS.len() {
         return Ok(());
     }
+    info!("copying the database to {BEFORE_UPDATE} before this version changes it; a large one takes a while");
     let new = folder.join("tapedeck-before-update.new");
     // there before it has anything in it, as it holds the same secrets
     std::fs::write(&new, "")?;
@@ -475,11 +476,15 @@ pub fn migrate(db: &Connection) -> rusqlite::Result<()> {
     if version == 0 {
         unversioned(db)?;
     }
-    for (i, step) in STEPS.iter().enumerate().skip(version as usize) {
-        // on lines of their own, so a comment ending a step can't swallow them
-        db.execute_batch(&format!("BEGIN;\n{step};\nPRAGMA user_version = {};\nCOMMIT;", i + 1))?;
+    let Some(steps) = STEPS.get(version as usize..).filter(|steps| !steps.is_empty()) else { return Ok(()) };
+    // all of them or none: one that failed after the first would leave a database no older version opens, and the next start
+    // would copy that one over the copy from before
+    let all = db.unchecked_transaction()?;
+    for step in steps {
+        all.execute_batch(step)?;
     }
-    Ok(())
+    all.pragma_update(None, "user_version", STEPS.len() as i64)?;
+    all.commit()
 }
 
 /// The schema before versioning. Older DBs had one `channels(login, quality, mode, last_stream_id,
@@ -617,6 +622,20 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn an_update_that_fails_halfway_leaves_the_database_as_it_was() {
+        let db = super::test_db();
+        // two versions back, where the last step finds what it makes there already
+        db.execute_batch("DROP TABLE channel_pages; PRAGMA user_version = 43;").unwrap();
+        assert!(migrate(&db).is_err());
+        let left =
+            "SELECT (SELECT user_version FROM pragma_user_version) || EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'channel_pages')";
+        assert_eq!(db.query_row(left, [], |r| r.get::<_, String>(0)).unwrap(), "430");
+        db.execute_batch("DROP INDEX jobs_history").unwrap();
+        migrate(&db).unwrap();
+        assert_eq!(db.query_row(left, [], |r| r.get::<_, String>(0)).unwrap(), format!("{}1", super::STEPS.len()));
     }
 
     #[test]
