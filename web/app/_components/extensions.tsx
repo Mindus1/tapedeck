@@ -59,6 +59,13 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
     });
   const updateItself = (id: Platform, auto_update: boolean) =>
     act(async () => void (await api("/extensions/settings", "PUT", { [id]: { auto_update } })));
+  const reload = () =>
+    act(async () => {
+      await api("/extensions/reload", "POST");
+      return t("Extensions reloaded");
+    });
+  // changed by hand so that it can't be used, and going on as it was
+  const spoiled = (id: Platform) => broken.find((b) => b.id === id)?.why;
   const remove = (id: Platform, name: string) =>
     act(async () => {
       await api(`/extensions/${id}`, "DELETE");
@@ -79,12 +86,20 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
         </div>
       </Card>
 
-      <Card title={t("Installed")}>
+      <Card
+        title={t("Installed")}
+        extra={
+          <ActionButton className={button.small} title={t("Reads the extensions' folder again, for what you put there or changed by hand")} onClick={reload}>
+            {t("Reload")}
+          </ActionButton>
+        }
+      >
         {installed.length + broken.length === 0 && <p className="text-sm text-muted">{t("No extensions installed.")}</p>}
         <ul className={rows}>
           {installed.map(({ id, name, version, catalog, auto_update, problem }) => {
             const offer = offers.find((offer) => offer.address === catalog && offer.id === id);
             const update = offer?.newer && offer.installed === version ? offer : null;
+            const why = spoiled(id);
             return (
               <Item
                 key={id}
@@ -100,7 +115,9 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
                 }
                 text={update?.changes && t("New in {version}: {changes}", { version: update.version!, changes: textIn(update.changes, lang) })}
                 trouble={
-                  problem
+                  why
+                    ? t("What is in its folder now can't be used, so it goes on as it was: {reason}", { reason: serverText(why, t) })
+                    : problem
                     ? serverText(textIn(problem, lang), t)
                     : offer?.refused && t("No updates: {reason}", { reason: serverText(offer.refused, t) })
                 }
@@ -126,7 +143,7 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
               </Item>
             );
           })}
-          {broken.map(({ id, why }) => (
+          {broken.filter((b) => !installed.some((e) => e.id === b.id)).map(({ id, why }) => (
             <Item key={id} id={id} name={id} trouble={t("Can't be used: {reason}", { reason: serverText(why, t) })}>
               <ConfirmButton label={t("Remove")} of={id} onConfirm={() => remove(id, id)} />
             </Item>

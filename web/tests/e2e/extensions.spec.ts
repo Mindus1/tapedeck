@@ -2,11 +2,11 @@
 // catalog on this computer.
 import type { Page } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { answerWith, confirm, expect, meAs, panelOf, saveRules, schedule, seedRecording, setSetting, stubChannels, test } from "./fixtures";
+import { answerWith, confirm, dir, expect, meAs, panelOf, saveRules, schedule, seedRecording, setSetting, stubChannels, test } from "./fixtures";
 
 const DEMO = join(process.cwd(), "..", "docs", "examples", "demo");
 const { manifest } = JSON.parse(readFileSync(join(DEMO, "installed.json"), "utf8"));
@@ -108,6 +108,29 @@ test("an extension is installed from a catalog, updated and removed", async ({ p
   await expect(page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Demo" })).toHaveCount(0);
   expect(errors).toEqual([]);
   shop.close();
+});
+
+test("the extensions' folder is read again without a restart", async ({ page, errors }) => {
+  const folder = join(dir, "config", "extensions", "demo");
+  await page.goto("/settings?section=extensions");
+  const installed = panelOf(page, "Installed");
+  await expect(installed.getByText("No extensions installed.")).toBeVisible();
+  cpSync(DEMO, folder, { recursive: true });
+  const reload = installed.getByRole("button", { name: "Reload" });
+  await reload.click();
+  await expect(page.getByText("Extensions reloaded")).toBeVisible();
+  await expect(installed.getByText("put in its folder by hand")).toBeVisible();
+  // its service is there at once, in a folded part of the menu
+  await expect(page.getByRole("navigation", { name: "Settings" }).locator('a[href$="section=demo"]')).toHaveCount(1);
+
+  writeFileSync(join(folder, "installed.json"), JSON.stringify({ version: "1.0.0", manifest: { ...manifest, qualities: [] } }));
+  await reload.click();
+  await expect(installed.getByText('so it goes on as it was: qualities has to begin with "best"', { exact: false })).toBeVisible();
+  await expect(installed.getByRole("listitem")).toHaveCount(1);
+  rmSync(folder, { recursive: true });
+  await reload.click();
+  await expect(installed.getByText("No extensions installed.")).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test("an extension's chat is replayed and its channels can be simulcast twins, which outlasts its removal", async ({ page }) => {

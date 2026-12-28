@@ -187,7 +187,7 @@ const OWN_SETTINGS: [&str; 34] = [
 
 /// Words an extension's id would be mixed up with: the sections of Settings, where a service has one by its id, too (web:
 /// `OwnSection`), and what the API has below `/extensions/`.
-const PLACES: [&str; 11] = [
+const PLACES: [&str; 12] = [
     "overview",
     "recording",
     "extensions",
@@ -199,6 +199,7 @@ const PLACES: [&str; 11] = [
     "settings",
     "available",
     "catalogs",
+    "reload",
 ];
 
 fn valid_host(host: &str) -> bool {
@@ -365,26 +366,32 @@ impl Extensions {
     }
 }
 
-/// Loads what is in the extensions' folder at startup. One that can't be loaded is told of in Settings; its channels are
-/// kept, as those of any service that isn't installed.
+/// Loads what is in the extensions' folder at startup.
 pub fn load(s: &St) {
-    let Ok(folders) = std::fs::read_dir(folder(&s.config_dir)) else { return };
+    for (dir, program) in start_all(s).iter().filter(|(_, program)| program.catalog.is_some()) {
+        store::clear(dir, &program.version);
+        store::went_down(s, program);
+    }
+}
+
+/// Takes every extension in the extensions' folder into service. One that can't be is told of in Settings; its channels are
+/// kept, as those of any service that isn't installed.
+fn start_all(s: &St) -> Vec<(PathBuf, Arc<Program>)> {
+    let Ok(folders) = std::fs::read_dir(folder(&s.config_dir)) else { return Vec::new() };
     let mut dirs: Vec<PathBuf> = folders.flatten().map(|entry| entry.path()).filter(|path| path.join(INSTALLED).is_file()).collect();
     dirs.sort();
+    let mut started = Vec::new();
     for dir in dirs {
-        let started = start(s, &dir);
-        if let Ok(program) = &started
-            && program.catalog.is_some()
-        {
-            store::clear(&dir, &program.version);
-            store::went_down(s, program);
-        }
-        if let Err(why) = started {
-            let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            warn!("extension {name}: {why}");
-            s.extensions.broken.lock().unwrap().insert(name, why);
+        match start(s, &dir) {
+            Ok(program) => started.push((dir, program)),
+            Err(why) => {
+                let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                warn!("extension {name}: {why}");
+                s.extensions.broken.lock().unwrap().insert(name, why);
+            }
         }
     }
+    started
 }
 
 /// Takes the extension in `dir` into service, as its folder says.
@@ -402,6 +409,10 @@ fn put_into_service(s: &St, dir: &Path, installed: Installed) -> Arc<Program> {
     super::register(program.manifest);
     if let Some(before) = s.extensions.running.lock().unwrap().insert(program.manifest.id.clone(), program.clone()) {
         before.stop();
+        // changed by hand: the channels under the old one have no service any more
+        if before.manifest.prefix != program.manifest.prefix {
+            super::link(&before.manifest.prefix, &before.manifest.id);
+        }
     }
     info!("extension {} {} is ready", program.manifest.name, program.version);
     program
@@ -631,6 +642,44 @@ pub(crate) mod tests {
         assert_eq!(manifest(json!({})).check(&[]), Ok(()));
         // beside itself, as an update is
         assert_eq!(manifest(json!({})).check(&[&manifest(json!({}))]), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn a_reload_takes_what_was_changed_by_hand() {
+        let s = crate::test_state();
+        let put = |id: &str, change: Value| {
+            let dir = folder(&s.config_dir).join(id);
+            std::fs::create_dir_all(dir.join("1.0.0")).unwrap();
+            std::fs::write(dir.join("1.0.0/program"), "").unwrap();
+            std::fs::write(dir.join(INSTALLED), json!({ "version": "1.0.0", "manifest": named(id, change) }).to_string()).unwrap();
+        };
+        let reload = async || {
+            let answer = crate::api::tests::call(&s, "POST", "/extensions/reload", None, None).await;
+            assert!(answer.status.is_success(), "{}", answer.body);
+            let now: Value = serde_json::from_str(&answer.body).unwrap();
+            let names = |list: &str, name: &str| -> Vec<String> {
+                now[list].as_array().unwrap().iter().map(|e| e[name].as_str().unwrap().to_string()).collect()
+            };
+            (names("installed", "name"), names("broken", "id"))
+        };
+        with_manifest(&s, "lima3", json!({ "name": "Lima" }));
+        with_manifest(&s, "mike3", json!({ "name": "Mike" }));
+
+        put("lima3", json!({ "name": "Lima 2", "prefix": "lima4" }));
+        std::fs::remove_dir_all(folder(&s.config_dir).join("mike3")).unwrap();
+        put("november3", json!({ "name": "November" }));
+        assert_eq!(reload().await, (vec!["Lima 2".into(), "November".into()], vec![]));
+        assert!(matches!(Platform::of("lima4:a"), Platform::Extension(manifest) if manifest.name == "Lima 2"));
+        assert_eq!(Platform::of("lima3:a"), Platform::Missing(Some("lima3")));
+        assert_eq!(Platform::of("mike3:a"), Platform::Missing(Some("mike3")));
+
+        // a slip costs no recording: it goes on as it was until the slip is gone
+        put("lima3", json!({ "qualities": [] }));
+        put("november3", json!({ "name": "November 2" }));
+        assert_eq!(reload().await, (vec!["Lima 2".into(), "November 2".into()], vec!["lima3".into()]));
+        assert!(matches!(Platform::of("lima4:a"), Platform::Extension(_)));
+        put("lima3", json!({ "name": "Lima 3" }));
+        assert_eq!(reload().await, (vec!["Lima 3".into(), "November 2".into()], vec![]));
     }
 
     #[test]
