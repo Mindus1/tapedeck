@@ -302,6 +302,8 @@ pub(super) struct ServiceOut {
     announced: bool,
     from_start: bool,
     categories: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon: Option<&'static services::extension::Icon>,
     /// What to call the reasons a stream is on but can't be recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     held: Option<&'static std::collections::BTreeMap<String, Text>>,
@@ -336,6 +338,7 @@ pub(super) async fn services_list(State(s): State<St>) -> ApiResult<Vec<ServiceO
                 announced: p.announces(),
                 from_start: p.from_start(),
                 categories: p.has_categories(),
+                icon: p.icon(),
                 held: p.held_texts(),
                 problem: s.extensions.of(p.id()).and_then(|program| program.problem()),
             })

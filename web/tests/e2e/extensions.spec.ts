@@ -31,7 +31,7 @@ async function catalog() {
 }
 
 const offer = (id: string, name: string, more: object = {}) => ({
-  id, name, description: null, homepage: null, version: "1.0.0", changes: null, refused: null, installed: null, newer: false, ...more,
+  id, name, icon: null, description: null, homepage: null, version: "1.0.0", changes: null, refused: null, installed: null, newer: false, ...more,
 });
 const shelf = (address: string, name: string | null, more: object = {}) => ({ address, name, error: null, extensions: [], ...more });
 
@@ -65,6 +65,7 @@ test("an extension is installed from a catalog, updated and removed", async ({ p
   const available = panelOf(page, "Available");
   await expect(available.getByText("Records a made-up service.")).toBeVisible();
   await expect(available.getByRole("link", { name: "Website" })).toHaveAttribute("href", "https://demo.example/");
+  await expect(available.locator("svg path").first()).toHaveAttribute("d", manifest.icon.path);
   await available.getByRole("button", { name: "Install" }).click();
   await expect(page.getByText("Demo installed")).toBeVisible();
   await expect(available.getByText("Nothing to install.")).toBeVisible();
@@ -74,6 +75,8 @@ test("an extension is installed from a catalog, updated and removed", async ({ p
   await expect(installed.getByText("from Try-outs")).toBeVisible();
   await installed.getByRole("link", { name: "Demo" }).click();
   await expect(page.getByRole("heading", { name: "Demo", level: 2 })).toBeVisible();
+  const nav = page.getByRole("navigation", { name: "Settings" });
+  await expect(nav.getByRole("link", { name: "Demo" }).locator("svg path")).toHaveAttribute("d", manifest.icon.path);
   await page.getByRole("textbox", { name: "Server" }).fill("http://127.0.0.1:9");
 
   // the edit that isn't saved yet neither gets in the way of an update nor outlives the extension

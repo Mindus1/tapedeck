@@ -5,6 +5,7 @@
     "id": "demo",
     "prefix": "demo",
     "name": "Demo",
+    "icon": { "path": "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM9.5 7.5l7 4.5-7 4.5z", "color": "#f97316" },
     "hosts": ["demo.example"],
     "channel_url": "https://demo.example/{channel}",
     "qualities": ["best", "720p", "worst"],

@@ -410,6 +410,14 @@ impl Platform {
         }
     }
 
+    /// The mark an added service brings; the web has those of the built-in ones.
+    pub fn icon(self) -> Option<&'static extension::Icon> {
+        match self {
+            Platform::Extension(manifest) => manifest.icon.as_ref(),
+            _ => None,
+        }
+    }
+
     /// What to call the reasons its streams are on but can't be recorded.
     pub fn held_texts(self) -> Option<&'static BTreeMap<String, extension::Text>> {
         match self {

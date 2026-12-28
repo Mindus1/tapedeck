@@ -1,5 +1,7 @@
-import type { ReactElement, ReactNode } from "react";
-import type { Platform } from "../_lib/services";
+import type { CSSProperties, ReactElement, ReactNode } from "react";
+import type { ServiceIcon } from "../_lib/api";
+import { inBothThemes } from "../_lib/name-color";
+import { type Platform, serviceOf } from "../_lib/services";
 
 // Stroke icons on a 24px grid; size and color come from the className (size-4, text-muted …). A solid icon is the
 // same outline filled (fill="currentColor" on its shapes), so solid and outline ones sit together in one row.
@@ -198,7 +200,7 @@ export const PlugIcon = (p: P) => (
     <path d="M9 7.5V3M15 7.5V3M6 7.5h12V12a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5zM12 17v4" />
   </Icon>
 );
-// what can be added to Tapedeck; an extension's service has the plug
+// what can be added to Tapedeck; an extension's service has its own mark or the plug
 export const ExtensionsIcon = (p: P) => (
   <Icon {...p}>
     <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
@@ -271,8 +273,22 @@ const MARKS: Record<Platform, [(p: P) => ReactElement, string] | undefined> = {
   kick: [KickIcon, "text-kick"],
   other: [GlobeIcon, "text-muted"],
 };
-// A platform's mark in its color; a service without one of its own has the plug.
-export function PlatformIcon({ platform, className = "" }: P & { platform: Platform }) {
+// A platform's mark in its color; an extension's is the one it brings (`icon` for one that isn't installed), else the plug.
+export function PlatformIcon({ platform, icon = serviceOf(platform)?.icon, className = "" }: P & { platform: Platform; icon?: ServiceIcon | null }) {
+  if (icon) {
+    const color = icon.color && inBothThemes(icon.color);
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        fill="currentColor"
+        className={`${sized(className)} ${color ? "own-color" : "text-muted"}`}
+        style={color ? ({ "--own-light": color.light, "--own-dark": color.dark } as CSSProperties) : undefined}
+        aria-hidden
+      >
+        <path d={icon.path} />
+      </svg>
+    );
+  }
   const [Mark, color] = MARKS[platform] ?? [PlugIcon, "text-muted"];
   return <Mark className={`${className} ${color}`} />;
 }
