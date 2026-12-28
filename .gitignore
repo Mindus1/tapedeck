@@ -1,0 +1,17 @@
+# runtime data
+config/
+recordings/
+*.db
+
+# local tool config
+.claude/
+
+# local deployment settings (port, paths)
+.env
+
+# browser automation output
+.playwright-mcp/
+
+# bare-metal Streamlink (install.sh)
+venv/
+/whisper/

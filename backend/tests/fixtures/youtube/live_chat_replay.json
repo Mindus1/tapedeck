@@ -1,0 +1,438 @@
+{
+ "continuationContents": {
+  "liveChatContinuation": {
+   "continuations": [
+    {
+     "liveChatReplayContinuationData": {
+      "timeUntilLastMessageMsec": 5000,
+      "continuation": "<continuation>"
+     }
+    },
+    {
+     "playerSeekContinuationData": {
+      "continuation": "<continuation>"
+     }
+    }
+   ],
+   "actions": [
+    {
+     "replayChatItemAction": {
+      "actions": [
+       {
+        "addChatItemAction": {
+         "item": {
+          "liveChatTextMessageRenderer": {
+           "message": {
+            "runs": [
+             {
+              "emoji": {
+               "emojiId": "UCkszU2WH9gy1mb0dV-11UJg/G8AfY6yWGuKuhL0PlbiA2AE",
+               "shortcuts": [
+                ":hand-pink-waving:"
+               ],
+               "image": {
+                "thumbnails": [
+                 {
+                  "url": "https://yt3.ggpht.com/KOxdr_z3A5h1Gb7kqnxqOCnbZrBmxI2B_tRQ453BhTWUhYAlpg5ZP8IKEBkcvRoY8grY91Q=w24-h24-c-k-nd",
+                  "width": 24,
+                  "height": 24
+                 },
+                 {
+                  "url": "https://yt3.ggpht.com/KOxdr_z3A5h1Gb7kqnxqOCnbZrBmxI2B_tRQ453BhTWUhYAlpg5ZP8IKEBkcvRoY8grY91Q=w48-h48-c-k-nd",
+                  "width": 48,
+                  "height": 48
+                 }
+                ]
+               },
+               "isCustomEmoji": true
+              }
+             }
+            ]
+           },
+           "authorName": {
+            "simpleText": "@viewer7"
+           },
+           "id": "msg8",
+           "timestampUsec": "1793354467706402",
+           "authorExternalChannelId": "UCviewer7xxxxxxxxxxxxxxx",
+           "timestampText": {
+            "simpleText": "-0:46"
+           }
+          }
+         }
+        }
+       }
+      ],
+      "videoOffsetTimeMsec": "0"
+     }
+    },
+    {
+     "replayChatItemAction": {
+      "actions": [
+       {
+        "addChatItemAction": {
+         "item": {
+          "liveChatTextMessageRenderer": {
+           "message": {
+            "runs": [
+             {
+              "emoji": {
+               "emojiId": "UCL_qhgtOy0dy1Agp8vkySQg/lr5OYciWAcG38wTb1IXADQ",
+               "shortcuts": [
+                ":_deadbeats:",
+                ":deadbeats:"
+               ],
+               "image": {
+                "thumbnails": [
+                 {
+                  "url": "https://yt3.ggpht.com/EuoDQp2xQXgvXRcKcqA1ODxWJQWKFSLo9XV5yAXM2lQ9wxYjypNUDzksDR7bnEnFmK1mKC3E5Sk=w24-h24-c-k-nd",
+                  "width": 24,
+                  "height": 24
+                 },
+                 {
+                  "url": "https://yt3.ggpht.com/EuoDQp2xQXgvXRcKcqA1ODxWJQWKFSLo9XV5yAXM2lQ9wxYjypNUDzksDR7bnEnFmK1mKC3E5Sk=w48-h48-c-k-nd",
+                  "width": 48,
+                  "height": 48
+                 }
+                ]
+               },
+               "isCustomEmoji": true
+              }
+             },
+             {
+              "emoji": {
+               "emojiId": "UCL_qhgtOy0dy1Agp8vkySQg/lr5OYciWAcG38wTb1IXADQ",
+               "shortcuts": [
+                ":_deadbeats:",
+                ":deadbeats:"
+               ],
+               "image": {
+                "thumbnails": [
+                 {
+                  "url": "https://yt3.ggpht.com/EuoDQp2xQXgvXRcKcqA1ODxWJQWKFSLo9XV5yAXM2lQ9wxYjypNUDzksDR7bnEnFmK1mKC3E5Sk=w24-h24-c-k-nd",
+                  "width": 24,
+                  "height": 24
+                 },
+                 {
+                  "url": "https://yt3.ggpht.com/EuoDQp2xQXgvXRcKcqA1ODxWJQWKFSLo9XV5yAXM2lQ9wxYjypNUDzksDR7bnEnFmK1mKC3E5Sk=w48-h48-c-k-nd",
+                  "width": 48,
+                  "height": 48
+                 }
+                ]
+               },
+               "isCustomEmoji": true
+              }
+             },
+             {
+              "emoji": {
+               "emojiId": "UCL_qhgtOy0dy1Agp8vkySQg/lr5OYciWAcG38wTb1IXADQ",
+               "shortcuts": [
+                ":_deadbeats:",
+                ":deadbeats:"
+               ],
+               "image": {
+                "thumbnails": [
+                 {
+                  "url": "https://yt3.ggpht.com/EuoDQp2xQXgvXRcKcqA1ODxWJQWKFSLo9XV5yAXM2lQ9wxYjypNUDzksDR7bnEnFmK1mKC3E5Sk=w24-h24-c-k-nd",
+                  "width": 24,
+                  "height": 24
+                 },
+                 {
+                  "url": "https://yt3.ggpht.com/EuoDQp2xQXgvXRcKcqA1ODxWJQWKFSLo9XV5yAXM2lQ9wxYjypNUDzksDR7bnEnFmK1mKC3E5Sk=w48-h48-c-k-nd",
+                  "width": 48,
+                  "height": 48
+                 }
+                ]
+               },
+               "isCustomEmoji": true
+              }
+             }
+            ]
+           },
+           "authorName": {
+            "simpleText": "@viewer8"
+           },
+           "id": "msg9",
+           "timestampUsec": "1793354466458824",
+           "authorBadges": [
+            {
+             "liveChatAuthorBadgeRenderer": {
+              "customThumbnail": {
+               "thumbnails": [
+                {
+                 "url": "https://yt3.ggpht.com/J11Qk1czzzX99J7zke_pTCGfA8wH0k-2koFG7jde9kSjY0I1z8O5KOL0vwwfH6ER_Ylixi6lUwA=s16-c-k",
+                 "width": 16,
+                 "height": 16
+                },
+                {
+                 "url": "https://yt3.ggpht.com/J11Qk1czzzX99J7zke_pTCGfA8wH0k-2koFG7jde9kSjY0I1z8O5KOL0vwwfH6ER_Ylixi6lUwA=s32-c-k",
+                 "width": 32,
+                 "height": 32
+                }
+               ]
+              },
+              "tooltip": "Member (1 year)"
+             }
+            }
+           ],
+           "authorExternalChannelId": "UCviewer8xxxxxxxxxxxxxxx",
+           "timestampText": {
+            "simpleText": "-0:47"
+           }
+          }
+         }
+        }
+       }
+      ],
+      "videoOffsetTimeMsec": "0"
+     }
+    },
+    {
+     "replayChatItemAction": {
+      "actions": [
+       {
+        "addChatItemAction": {
+         "item": {
+          "liveChatPaidMessageRenderer": {
+           "id": "msg10",
+           "timestampUsec": "1793356552492547",
+           "authorName": {
+            "simpleText": "@viewer9"
+           },
+           "purchaseAmountText": {
+            "simpleText": "CA$10.00"
+           },
+           "message": {
+            "runs": [
+             {
+              "text": "chat text "
+             }
+            ]
+           },
+           "headerBackgroundColor": 4294947584,
+           "headerTextColor": 3741319168,
+           "bodyBackgroundColor": 4294953512,
+           "bodyTextColor": 3741319168,
+           "authorExternalChannelId": "UCviewer9xxxxxxxxxxxxxxx",
+           "authorNameTextColor": 2315255808,
+           "timestampColor": 2147483648,
+           "timestampText": {
+            "simpleText": "33:56"
+           },
+           "authorBadges": [
+            {
+             "liveChatAuthorBadgeRenderer": {
+              "customThumbnail": {
+               "thumbnails": [
+                {
+                 "url": "https://yt3.ggpht.com/2wHknAwKzXI2_-Llj5mshNkxREp8qI_uxRX0N3OkeX19iWhygm7siEcimyIS6BUXfPvNt0TMwg=s16-c-k",
+                 "width": 16,
+                 "height": 16
+                },
+                {
+                 "url": "https://yt3.ggpht.com/2wHknAwKzXI2_-Llj5mshNkxREp8qI_uxRX0N3OkeX19iWhygm7siEcimyIS6BUXfPvNt0TMwg=s32-c-k",
+                 "width": 32,
+                 "height": 32
+                }
+               ]
+              },
+              "tooltip": "Member (2 years)"
+             }
+            }
+           ]
+          }
+         }
+        }
+       }
+      ],
+      "videoOffsetTimeMsec": "2036180"
+     }
+    },
+    {
+     "replayChatItemAction": {
+      "actions": [
+       {
+        "addChatItemAction": {
+         "item": {
+          "liveChatMembershipItemRenderer": {
+           "id": "msg11",
+           "timestampUsec": "1793354552373862",
+           "timestampText": {
+            "simpleText": "0:36"
+           },
+           "authorExternalChannelId": "UCviewer10xxxxxxxxxxxxxx",
+           "headerSubtext": {
+            "runs": [
+             {
+              "text": "Welcome to "
+             },
+             {
+              "text": "Emotive Dead Beat!"
+             },
+             {
+              "text": "!"
+             }
+            ]
+           },
+           "authorName": {
+            "simpleText": "@viewer10"
+           },
+           "authorBadges": [
+            {
+             "liveChatAuthorBadgeRenderer": {
+              "customThumbnail": {
+               "thumbnails": [
+                {
+                 "url": "https://yt3.ggpht.com/E21UDdFk8Tx8ev_oFzzDOKNTpWclr0SAERBRPqzwE5UxHjHULFTngcUOnMF6tfy1s8_svGmS=s16-c-k",
+                 "width": 16,
+                 "height": 16
+                },
+                {
+                 "url": "https://yt3.ggpht.com/E21UDdFk8Tx8ev_oFzzDOKNTpWclr0SAERBRPqzwE5UxHjHULFTngcUOnMF6tfy1s8_svGmS=s32-c-k",
+                 "width": 32,
+                 "height": 32
+                }
+               ]
+              },
+              "tooltip": "Member (2 months)"
+             }
+            }
+           ]
+          }
+         }
+        }
+       }
+      ],
+      "videoOffsetTimeMsec": "36258"
+     }
+    },
+    {
+     "replayChatItemAction": {
+      "actions": [
+       {
+        "addChatItemAction": {
+         "item": {
+          "liveChatMembershipItemRenderer": {
+           "id": "msg12",
+           "timestampUsec": "1793354712924765",
+           "timestampText": {
+            "simpleText": "3:16"
+           },
+           "authorExternalChannelId": "UCviewer11xxxxxxxxxxxxxx",
+           "headerPrimaryText": {
+            "runs": [
+             {
+              "text": "Member for "
+             },
+             {
+              "text": "42"
+             },
+             {
+              "text": " months"
+             }
+            ]
+           },
+           "headerSubtext": {
+            "simpleText": "Dead Beat +"
+           },
+           "message": {
+            "runs": [
+             {
+              "text": "chat text "
+             }
+            ]
+           },
+           "authorName": {
+            "simpleText": "@viewer11"
+           },
+           "authorBadges": [
+            {
+             "liveChatAuthorBadgeRenderer": {
+              "customThumbnail": {
+               "thumbnails": [
+                {
+                 "url": "https://yt3.ggpht.com/LErW5h58ysQYioeQXcLTa8QNFmXqVWedMQC-smKX7XCQeDAdh6ekU2QP1-0v0jpkLRJcD8tg7gQ=s16-c-k",
+                 "width": 16,
+                 "height": 16
+                },
+                {
+                 "url": "https://yt3.ggpht.com/LErW5h58ysQYioeQXcLTa8QNFmXqVWedMQC-smKX7XCQeDAdh6ekU2QP1-0v0jpkLRJcD8tg7gQ=s32-c-k",
+                 "width": 32,
+                 "height": 32
+                }
+               ]
+              },
+              "tooltip": "Member (3 years)"
+             }
+            }
+           ]
+          }
+         }
+        }
+       }
+      ],
+      "videoOffsetTimeMsec": "196724"
+     }
+    },
+    {
+     "replayChatItemAction": {
+      "actions": [
+       {
+        "addLiveChatTickerItemAction": {
+         "item": {
+          "liveChatTickerPaidMessageItemRenderer": {
+           "id": "msg10",
+           "amountTextColor": 3741319168,
+           "startBackgroundColor": 4294953512,
+           "endBackgroundColor": 4294947584,
+           "durationSec": 300,
+           "authorExternalChannelId": "UCviewer9xxxxxxxxxxxxxxx",
+           "fullDurationSec": 300,
+           "authorUsername": {
+            "simpleText": "@viewer9"
+           },
+           "animationOrigin": "ANIMATION_ORIGIN_PDG_TICKER_LIKE",
+           "openEngagementPanelCommand": {}
+          }
+         },
+         "durationSec": "300"
+        }
+       }
+      ],
+      "videoOffsetTimeMsec": "2036180"
+     }
+    },
+    {
+     "replayChatItemAction": {
+      "actions": [
+       {
+        "addLiveChatTickerItemAction": {
+         "item": {
+          "liveChatTickerSponsorItemRenderer": {
+           "id": "msg11",
+           "detailText": {
+            "runs": [
+             {
+              "text": "Member"
+             }
+            ]
+           },
+           "detailTextColor": 4294967295,
+           "startBackgroundColor": 4279213400,
+           "endBackgroundColor": 4278943811,
+           "durationSec": 300,
+           "authorExternalChannelId": "UCviewer10xxxxxxxxxxxxxx",
+           "fullDurationSec": 300
+          }
+         },
+         "durationSec": "300"
+        }
+       }
+      ],
+      "videoOffsetTimeMsec": "36258"
+     }
+    }
+   ]
+  }
+ }
+}

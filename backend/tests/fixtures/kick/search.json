@@ -1,0 +1,26 @@
+{
+  "channels": [
+    {
+      "id": 668,
+      "slug": "xqc",
+      "isLive": true,
+      "user": {
+        "id": 676,
+        "username": "xQc",
+        "profilePic": "https://files.kick.com/images/user/676/profile_image/conversion/931b4e8f-5445-427c-bd82-b473530390cc-fullsize.webp"
+      }
+    },
+    {
+      "id": 101691,
+      "slug": "xqcisoffline",
+      "isLive": false,
+      "user": {
+        "id": 102847,
+        "username": "xqcisoffline",
+        "profilePic": null
+      }
+    }
+  ],
+  "categories": [],
+  "livestreams": []
+}

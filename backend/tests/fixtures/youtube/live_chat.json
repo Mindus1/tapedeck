@@ -1,0 +1,239 @@
+{
+ "continuationContents": {
+  "liveChatContinuation": {
+   "continuations": [
+    {
+     "invalidationContinuationData": {
+      "invalidationId": {
+       "objectSource": 1056,
+       "objectId": "<objectId>",
+       "topic": "chat~xGWaMnF6bVc",
+       "subscribeToGcmTopics": true,
+       "protoCreationTimestampMs": "<protoCreationTimestampMs>"
+      },
+      "timeoutMs": 10000,
+      "continuation": "<continuation>"
+     }
+    }
+   ],
+   "actions": [
+    {
+     "addChatItemAction": {
+      "item": {
+       "liveChatTextMessageRenderer": {
+        "message": {
+         "runs": [
+          {
+           "text": "chat text "
+          }
+         ]
+        },
+        "authorName": {
+         "simpleText": "@viewer1"
+        },
+        "id": "msg1",
+        "timestampUsec": "1793479609049169",
+        "authorExternalChannelId": "UCviewer1xxxxxxxxxxxxxxx"
+       }
+      }
+     }
+    },
+    {
+     "addChatItemAction": {
+      "item": {
+       "liveChatTextMessageRenderer": {
+        "message": {
+         "runs": [
+          {
+           "text": "chat text "
+          }
+         ]
+        },
+        "authorName": {
+         "simpleText": "@viewer2"
+        },
+        "id": "msg2",
+        "timestampUsec": "1793479796730786",
+        "authorBadges": [
+         {
+          "liveChatAuthorBadgeRenderer": {
+           "icon": {
+            "iconType": "MODERATOR"
+           },
+           "tooltip": "Moderator"
+          }
+         }
+        ],
+        "authorExternalChannelId": "UCviewer2xxxxxxxxxxxxxxx"
+       }
+      }
+     }
+    },
+    {
+     "addChatItemAction": {
+      "item": {
+       "liveChatTextMessageRenderer": {
+        "message": {
+         "runs": [
+          {
+           "text": "chat text "
+          },
+          {
+           "emoji": {
+            "emojiId": "🤣",
+            "shortcuts": [
+             ":rolling_on_the_floor_laughing:"
+            ],
+            "image": {
+             "thumbnails": [
+              {
+               "url": "https://fonts.gstatic.com/s/e/notoemoji/15.1/1f923/72.png"
+              }
+             ]
+            }
+           }
+          },
+          {
+           "emoji": {
+            "emojiId": "🤣",
+            "shortcuts": [
+             ":rolling_on_the_floor_laughing:"
+            ],
+            "image": {
+             "thumbnails": [
+              {
+               "url": "https://fonts.gstatic.com/s/e/notoemoji/15.1/1f923/72.png"
+              }
+             ]
+            }
+           }
+          }
+         ]
+        },
+        "authorName": {
+         "simpleText": "@viewer3"
+        },
+        "id": "msg3",
+        "timestampUsec": "1793479647299917",
+        "authorExternalChannelId": "UCviewer3xxxxxxxxxxxxxxx"
+       }
+      }
+     }
+    },
+    {
+     "addChatItemAction": {
+      "item": {
+       "giftMessageViewModel": {
+        "text": {
+         "content": "sent Go team!",
+         "styleRuns": [
+          {
+           "startIndex": 0,
+           "length": 13
+          }
+         ]
+        },
+        "authorName": {
+         "simpleText": "@viewer4"
+        },
+        "id": "msg4",
+        "giftImage": {
+         "sources": [
+          {
+           "url": "//www.gstatic.com/youtube/img/pdg/gift/assets/go_team.png=w480-h480",
+           "width": 480,
+           "height": 480
+          },
+          {
+           "url": "//www.gstatic.com/youtube/img/pdg/gift/assets/go_team.png=w640-h640",
+           "width": 640,
+           "height": 640
+          }
+         ]
+        }
+       }
+      }
+     }
+    },
+    {
+     "addChatItemAction": {
+      "item": {
+       "liveChatPlaceholderItemRenderer": {
+        "id": "msg5",
+        "timestampUsec": "1793479939668940"
+       }
+      }
+     }
+    },
+    {
+     "replaceChatItemAction": {
+      "targetItemId": "msg5",
+      "replacementItem": {
+       "liveChatTextMessageRenderer": {
+        "message": {
+         "runs": [
+          {
+           "text": "chat text "
+          }
+         ]
+        },
+        "authorName": {
+         "simpleText": "@viewer5"
+        },
+        "id": "msg5",
+        "timestampUsec": "1793479939668940",
+        "authorExternalChannelId": "UCviewer5xxxxxxxxxxxxxxx"
+       }
+      }
+     }
+    },
+    {
+     "removeChatItemAction": {
+      "targetItemId": "msg6"
+     }
+    },
+    {
+     "removeChatItemByAuthorAction": {
+      "externalChannelId": "UCviewer6xxxxxxxxxxxxxxx"
+     }
+    },
+    {
+     "addChatItemAction": {
+      "item": {
+       "liveChatViewerEngagementMessageRenderer": {
+        "id": "msg7",
+        "timestampUsec": "1793479862868771",
+        "icon": {
+         "iconType": "YOUTUBE_ROUND"
+        },
+        "message": {
+         "runs": [
+          {
+           "text": "chat text "
+          }
+         ]
+        },
+        "actionButton": {
+         "buttonRenderer": {
+          "style": "STYLE_BLUE_TEXT",
+          "size": "SIZE_DEFAULT",
+          "isDisabled": false,
+          "text": {
+           "simpleText": "Learn more"
+          },
+          "navigationEndpoint": {
+           "urlEndpoint": {
+            "url": "//support.google.com/youtube/answer/2853856?hl=en#safe",
+            "target": "TARGET_NEW_WINDOW"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   ]
+  }
+ }
+}

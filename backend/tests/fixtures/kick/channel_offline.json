@@ -1,0 +1,17 @@
+{
+  "id": 715,
+  "user_id": 723,
+  "slug": "trainwreckstv",
+  "playback_url": "https://fa723fc1b171.us-west-2.playback.live-video.net/api/video/v1/us-west-2.196233775518.channel.p0mBRipm9p81.m3u8?token=signed-token",
+  "vod_enabled": true,
+  "is_banned": false,
+  "user": {
+    "id": 723,
+    "username": "Trainwreckstv",
+    "profile_pic": "https://files.kick.com/images/user/723/profile_image/conversion/87a305ea-3bc8-4e65-8772-9a453e8b9f37-fullsize.webp"
+  },
+  "chatroom": {
+    "id": 715
+  },
+  "livestream": null
+}

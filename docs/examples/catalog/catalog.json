@@ -1,0 +1,11 @@
+{
+  "name": "My extensions",
+  "extensions": [
+    {
+      "id": "demo",
+      "description": { "en": "What it records, in a sentence or two." },
+      "homepage": "https://github.com/owner/repository",
+      "versions": []
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "plugin": "youtube",
+  "metadata": {
+    "id": "Qx7mN2pLk4A",
+    "author": "Example News",
+    "category": "News & Politics",
+    "title": "Morning news, live"
+  },
+  "streams": {
+    "480p": { "type": "hls", "url": "https://cdn.example.tv/live/480p.m3u8" },
+    "720p": { "type": "hls", "url": "https://cdn.example.tv/live/720p.m3u8" },
+    "worst": { "type": "hls", "url": "https://cdn.example.tv/live/480p.m3u8" },
+    "best": { "type": "hls", "url": "https://cdn.example.tv/live/720p.m3u8" }
+  }
+}

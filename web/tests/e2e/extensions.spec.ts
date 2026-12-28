@@ -1,0 +1,179 @@
+// Settings › Extensions: catalogs, what they have, and what is installed. The first test installs for real, from a
+// catalog on this computer.
+import type { Page } from "@playwright/test";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { answerWith, confirm, expect, panelOf, schedule, stubChannels, test } from "./fixtures";
+
+const DEMO = join(process.cwd(), "..", "docs", "examples", "demo");
+const { manifest } = JSON.parse(readFileSync(join(DEMO, "installed.json"), "utf8"));
+const program = readFileSync(join(DEMO, "1.0.0", "program"));
+
+// A web server with a catalog that has the example extension, in the versions `publish` was given.
+async function catalog() {
+  let versions: object[] = [];
+  const server = createServer((request, response) => {
+    if (request.url === "/program") return response.end(program);
+    const extensions = [{ id: "demo", description: { en: "Records a made-up service." }, homepage: "https://demo.example/", versions }];
+    response.end(JSON.stringify({ name: "Try-outs", extensions }));
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const file = { url: `${base}/program`, sha256: createHash("sha256").update(program).digest("hex") };
+  return {
+    address: `${base}/catalog.json`,
+    publish: (version: string, changes?: string) => (versions = [...versions, { version, changes, manifest, files: { any: file } }]),
+    close: () => server.close(),
+  };
+}
+
+const offer = (id: string, name: string, more: object = {}) => ({
+  id, name, description: null, homepage: null, version: "1.0.0", changes: null, refused: null, installed: null, newer: false, ...more,
+});
+const shelf = (address: string, name: string | null, more: object = {}) => ({ address, name, error: null, extensions: [], ...more });
+
+// What the catalogs answer; one that isn't among them keeps everyone waiting.
+const answer = (page: Page, ...shelves: { address: string }[]) =>
+  page.route("**/api/extensions/available", (route) => {
+    const json = shelves.find((s) => s.address === route.request().postDataJSON().address);
+    return json && route.fulfill({ json });
+  });
+
+// for the worker's other tests, should this one stop halfway
+test.afterEach(({ page }) => page.request.delete("/api/extensions/demo"));
+
+test("an extension is installed from a catalog, updated and removed", async ({ page, errors }) => {
+  const shop = await catalog();
+  shop.publish("1.0.0");
+  await page.goto("/settings?section=extensions");
+  await expect(panelOf(page, "Installed").getByText("No extensions installed.")).toBeVisible();
+
+  // looked into first, then added
+  const catalogs = panelOf(page, "Catalogs");
+  await catalogs.getByRole("textbox", { name: "Address of the catalog" }).fill(shop.address);
+  await catalogs.getByRole("button", { name: "Add", exact: true }).click();
+  const found = catalogs.getByRole("group", { name: "Try-outs" });
+  await expect(found.getByText("1 extension: Demo")).toBeVisible();
+  await expect(found.getByText("Only add catalogs you trust.", { exact: false })).toBeVisible();
+  await expect(panelOf(page, "Available").getByText("Demo")).toHaveCount(0);
+  await found.getByRole("button", { name: "Add catalog" }).click();
+  await expect(page.getByText("Try-outs added")).toBeVisible();
+
+  const available = panelOf(page, "Available");
+  await expect(available.getByText("Records a made-up service.")).toBeVisible();
+  await expect(available.getByRole("link", { name: "Website" })).toHaveAttribute("href", "https://demo.example/");
+  await available.getByRole("button", { name: "Install" }).click();
+  await expect(page.getByText("Demo installed")).toBeVisible();
+  await expect(available.getByText("Nothing to install.")).toBeVisible();
+
+  // its service is there at once
+  const installed = panelOf(page, "Installed");
+  await expect(installed.getByText("from Try-outs")).toBeVisible();
+  await installed.getByRole("link", { name: "Demo" }).click();
+  await expect(page.getByRole("heading", { name: "Demo", level: 2 })).toBeVisible();
+  await page.getByRole("textbox", { name: "Server" }).fill("http://127.0.0.1:9");
+
+  // the edit that isn't saved yet neither gets in the way of an update nor outlives the extension
+  shop.publish("1.1.0", "Asks less often.");
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Extensions" }).click();
+  await expect(installed.getByText("New in 1.1.0: Asks less often.")).toBeVisible();
+  await installed.getByRole("button", { name: "Update to 1.1.0" }).click();
+  await expect(page.getByText("Demo updated to 1.1.0")).toBeVisible();
+  await expect(installed.getByText("1.1.0", { exact: true })).toBeVisible();
+  await expect(installed.getByRole("button", { name: /^Update/ })).toHaveCount(0);
+
+  await expect(page.getByText("Unsaved changes in Demo")).toBeVisible();
+  await installed.getByRole("button", { name: "Remove" }).click();
+  await confirm(installed.getByRole("button", { name: "Its settings stay for the next time you install it. Confirm?" }));
+  await expect(page.getByText("Demo removed")).toBeVisible();
+  await expect(installed.getByText("No extensions installed.")).toBeVisible();
+  await expect(page.getByText("Unsaved changes")).toHaveCount(0);
+  // nor does the edit come back with the extension
+  await available.getByRole("button", { name: "Install" }).click();
+  await expect(installed.getByText("from Try-outs")).toBeVisible();
+  await expect(page.getByText("Unsaved changes")).toHaveCount(0);
+  await installed.getByRole("button", { name: "Remove" }).click();
+  await confirm(installed.getByRole("button", { name: /Confirm/ }));
+  await expect(installed.getByText("No extensions installed.")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Demo" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+  shop.close();
+});
+
+test("a catalog that can't be read says why, and the others still work", async ({ page }) => {
+  const [good, bad, empty] = ["https://github.com/anna/extensions", "https://github.com/bea/extensions", "https://cat.example/catalog.json"];
+  await answerWith(page, "**/api/extensions", { catalogs: ["https://slow.example/catalog.json", good, bad, empty] });
+  await answer(
+    page,
+    shelf(good, "Anna's", { extensions: [offer("one", "One"), offer("two", "Two", { version: null, refused: "Not available for this system" })] }),
+    shelf(bad, null, { error: "The server answered 404 Not Found" }),
+    shelf(empty, "Empty one"),
+  );
+  await page.goto("/settings?section=extensions");
+  const available = panelOf(page, "Available");
+  await expect(available.getByRole("listitem").filter({ hasText: "One" }).getByRole("button", { name: "Install" })).toBeVisible();
+  const two = available.getByRole("listitem").filter({ hasText: "Two" });
+  await expect(two.getByText("Not available for this system")).toBeVisible();
+  await expect(two.getByRole("button")).toHaveCount(0);
+
+  const row = (address: string) => panelOf(page, "Catalogs").getByRole("listitem").filter({ hasText: address.replace("https://", "") });
+  await expect(row(good).getByText("2 extensions")).toBeVisible();
+  await expect(row(bad).getByText("The server answered 404 Not Found")).toBeVisible();
+  await expect(row(empty).getByText("This catalog has no extensions yet.")).toBeVisible();
+});
+
+test("an address that is no catalog isn't added", async ({ page }) => {
+  await page.goto("/settings?section=extensions");
+  const catalogs = panelOf(page, "Catalogs");
+  const address = catalogs.getByRole("textbox", { name: "Address of the catalog" });
+  for (const [text, why] of [
+    ["ftp://cat.example/catalog.json", "Enter the address of a GitHub repository"],
+    ["http://127.0.0.1:9/catalog.json", "Can't load it"],
+    ["https://github.com/Mindus1/tapedeck-extensions/", "This catalog is on the list already."],
+  ]) {
+    await address.fill(text);
+    await catalogs.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(catalogs.getByRole("alert").getByText(why, { exact: false })).toBeVisible();
+    await expect(catalogs.getByRole("button", { name: "Add catalog" })).toHaveCount(0);
+  }
+  await expect(catalogs.getByRole("listitem")).toHaveCount(1);
+});
+
+test("what is added is what the field says, whenever the catalog answers", async ({ page }) => {
+  let answerNow = () => {};
+  await page.route("**/api/extensions/available", async (route) => {
+    const { address } = route.request().postDataJSON();
+    if (address.endsWith("/slow")) await new Promise<void>((done) => (answerNow = done));
+    await route.fulfill({ json: shelf(address, address.endsWith("/slow") ? "The slow one" : "The other one") });
+  });
+  await page.goto("/settings?section=extensions");
+  const catalogs = panelOf(page, "Catalogs");
+  const address = catalogs.getByRole("textbox", { name: "Address of the catalog" });
+  const add = catalogs.getByRole("button", { name: "Add", exact: true });
+  await address.fill("https://github.com/anna/slow");
+  await add.click();
+  await address.fill("https://github.com/bea/other");
+  answerNow();
+  await add.click();
+  const found = catalogs.getByRole("group", { name: "The other one" });
+  await expect(found.getByText("github.com/bea/other")).toBeVisible();
+  await expect(page.getByText("The slow one")).toHaveCount(0);
+});
+
+test("channels without their service lead to the extensions", async ({ page }) => {
+  await stubChannels(page, schedule("zx:anna", "anna", 0), schedule("zx:bea", "bea", 0), schedule("vexa", "Vexa", 0));
+  const text = "2 channels belong to a service that isn't installed";
+  await page.goto("/channels");
+  await expect(page.getByRole("alert").getByText(text)).toBeVisible();
+  await page.getByRole("link", { name: "Open extensions" }).click();
+  await expect(page.getByRole("heading", { name: "Extensions", level: 2 })).toBeVisible();
+  // the section's own state, and the overview's
+  await expect(page.locator("header").getByText(text)).toBeVisible();
+  await page.goto("/settings");
+  await expect(page.getByRole("list").getByRole("link", { name: text, description: text })).toHaveAttribute("href", /section=extensions$/);
+  await page.goto("/channel?name=zx:anna");
+  await expect(page.getByRole("link", { name: "Open extensions" })).toBeVisible();
+});

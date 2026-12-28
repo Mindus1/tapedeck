@@ -1,0 +1,26 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "simple",
+  "include-component-in-tag": false,
+  "initial-version": "0.2.0",
+  "bump-minor-pre-major": true,
+  "draft": true,
+  "force-tag-creation": true,
+  "changelog-sections": [
+    { "type": "feat", "section": "Added" },
+    { "type": "fix", "section": "Fixed" },
+    { "type": "perf", "section": "Faster" },
+    { "type": "revert", "section": "Reverted" },
+    { "type": "deps", "section": "Dependencies" }
+  ],
+  "packages": {
+    ".": {
+      "package-name": "tapedeck",
+      "extra-files": [
+        { "type": "toml", "path": "backend/Cargo.toml", "jsonpath": "$.package.version" },
+        { "type": "toml", "path": "backend/Cargo.lock", "jsonpath": "$.package[?(@.name.value=='tapedeck')].version" },
+        { "type": "json", "path": "web/package.json", "jsonpath": "$.version" }
+      ]
+    }
+  }
+}

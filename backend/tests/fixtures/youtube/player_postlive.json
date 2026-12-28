@@ -1,0 +1,39 @@
+{
+ "playabilityStatus": {
+  "status": "UNPLAYABLE",
+  "reason": "Video unavailable",
+  "errorScreen": {
+   "playerErrorMessageRenderer": {}
+  }
+ },
+ "videoDetails": {
+  "videoId": "cidZ807JTBo",
+  "title": "LIVE: ABC News Live - Saturday, October 31",
+  "lengthSeconds": "39596",
+  "channelId": "UCBi2mrWuNuyYy4gbM6fU18Q",
+  "author": "ABC News",
+  "viewCount": "45442",
+  "isLiveContent": true,
+  "isPostLiveDvr": true,
+  "isLowLatencyLiveStream": false,
+  "latencyClass": "MDE_STREAM_OPTIMIZATIONS_RENDERER_LATENCY_NORMAL"
+ },
+ "microformat": {
+  "playerMicroformatRenderer": {
+   "title": {
+    "simpleText": "LIVE: ABC News Live - Saturday, October 31"
+   },
+   "externalChannelId": "UCBi2mrWuNuyYy4gbM6fU18Q",
+   "ownerChannelName": "ABC News",
+   "isUnlisted": false,
+   "category": "News & Politics",
+   "publishDate": "2026-10-21T16:45:04-07:00",
+   "uploadDate": "2026-10-21T16:45:04-07:00",
+   "liveBroadcastDetails": {
+    "isLiveNow": false,
+    "startTimestamp": "2026-10-31T09:58:25+00:00",
+    "endTimestamp": "2026-10-31T20:58:07+00:00"
+   }
+  }
+ }
+}

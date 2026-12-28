@@ -1,0 +1,204 @@
+@import "tailwindcss";
+
+/* A phone held sideways: little height to share between the video and theater mode's chat. In px, which Android's font
+   size doesn't move, as it does a rem. */
+@custom-variant short (@media (orientation: landscape) and (max-height: 500px));
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-text: var(--accent-text);
+  --color-live: var(--live);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-control: var(--control);
+  --color-twitch: var(--twitch);
+  --color-youtube: var(--youtube);
+  --color-kick: var(--kick);
+  --color-image-edge: var(--image-edge);
+
+  /* The one shadow, for what floats over the page without a backdrop (menus, tooltips, toasts, the save bar).
+     As a class only: the utility resolves light-dark() on the element, so it follows scheme-dark in the player. */
+  --shadow-pop: 0 8px 24px -6px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.5)), 0 2px 6px -2px light-dark(rgb(0 0 0 / 0.06), rgb(0 0 0 / 0.3));
+}
+
+/* Motion: one easing (Tailwind's ease-out); 150 ms for feedback (Tailwind's default transition), 200 ms for what
+   enters. What appears fades in, with a slight scale (on top of the page) or rise (at the page's edge). Not inline:
+   the base rules below read these variables too. */
+@theme {
+  /* every transition eases out; Tailwind's own default eases in too, which starts a hover's answer late */
+  --default-transition-timing-function: var(--ease-out);
+  --animate-pop: pop 150ms var(--ease-out);
+  --animate-rise: rise 200ms var(--ease-out);
+  --animate-fade: fade 200ms var(--ease-out);
+  /* a placeholder shows only once the wait is noticeable (a quick answer shows nothing in between) */
+  --animate-wait: fade 200ms var(--ease-out) 200ms backwards;
+  /* and its blocks breathe while the wait lasts */
+  --animate-skeleton: fade 200ms var(--ease-out) 200ms backwards, pulse 2s cubic-bezier(0.4, 0, 0.6, 1) 400ms infinite;
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+:root {
+  color-scheme: light dark;
+}
+/* One value per token: light-dark() follows the system, or [data-theme] when the user picked one.
+   Text colors keep at least 4.5:1 against bg and surface in both themes. Lightning CSS turns light-dark()
+   into variables resolved where a token is declared, so theater mode's dark overlay and the player's controls
+   (scheme-dark) declare them again. */
+:root,
+[data-theater],
+[data-player] {
+  --bg: light-dark(#fafafa, #09090b);
+  --surface: light-dark(#ffffff, #111113);
+  --raised: light-dark(#f4f4f5, #1c1c20);
+  --border: light-dark(#e4e4e7, #27272a);
+  --border-strong: light-dark(#d4d4d8, #3f3f46);
+  --fg: light-dark(#18181b, #fafafa);
+  --fg-2: light-dark(#3f3f46, #d4d4d8);
+  --muted: light-dark(#52525b, #a1a1aa);
+  /* a picked accent (Settings › Appearance, _lib/accent.ts) is set on <html> and inherited down to here */
+  --accent: var(--accent-pick, #7c3aed);
+  --accent-hover: var(--accent-hover-pick, #6d28d9);
+  --accent-soft: light-dark(var(--accent-soft-light, #ede9fe), var(--accent-soft-dark, #221b33));
+  --accent-text: light-dark(var(--accent-text-light, #5b21b6), var(--accent-text-dark, #c4b5fd));
+  --live: #dc2626;
+  --ok: light-dark(#047857, #6ee7b7);
+  --ok-soft: light-dark(#d1fae5, #0c2a22);
+  --warn: light-dark(#b45309, #fcd34d);
+  --warn-soft: light-dark(#fef3c7, #2a2009);
+  --danger: light-dark(#b91c1c, #fca5a5);
+  --danger-soft: light-dark(#fee2e2, #2d1414);
+  /* shapes that carry a state (a toggle that's off, a dropdown's arrow): 3:1 on every surface in both themes */
+  --control: #71717a;
+  /* a picture's edge against the surface around it: black or white, never a tinted gray, which reads as dirt */
+  --image-edge: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
+  --twitch: light-dark(#9146ff, #a970ff);
+  --youtube: light-dark(#dc2626, #f87171);
+  --kick: light-dark(#15803d, #53fc18);
+}
+[data-theme="light"] {
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* Theater mode on the watch page: the app's navigation (data-nav in shell.tsx) makes way for the video.
+   Outside a layer, so it wins over the display utilities on those elements. */
+body:has([data-theater]) [data-nav] {
+  display: none;
+}
+
+@layer base {
+  /* Tailwind's default is the text color at half strength, 3.4:1 in the light theme */
+  ::placeholder {
+    color: var(--muted);
+  }
+  /* digits keep their width, so counts, times and sizes don't jitter as they change and line up in columns */
+  body {
+    font-variant-numeric: tabular-nums;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  /* headings share their lines evenly, and a paragraph doesn't end on a single word */
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  /* What opens on top of the page fades in, a dialog from a slightly smaller size; it closes at once. An animation
+     rather than a transition, so it starts again on every open, for dialogs that stay mounted too. A menu only fades:
+     scaled, its box would still be moving under the pointer when it is clicked at once. */
+  dialog[open] {
+    animation: var(--animate-pop);
+  }
+  [popover]:popover-open {
+    animation: var(--animate-fade);
+  }
+  dialog[open]::backdrop {
+    animation: var(--animate-fade);
+  }
+  /* a disclosure's content fades in as it opens */
+  details[open] > :not(summary) {
+    animation: var(--animate-fade);
+  }
+}
+
+/* Popover menus open under their button (the button is the popover's implicit anchor). */
+.menu {
+  inset: auto;
+  /* the left margin keeps a menu that runs out of room on a phone off the screen's edge, at the page's gutter */
+  margin: 4px 0 0 1rem;
+  position-area: bottom span-left;
+  position-try-fallbacks: flip-block;
+}
+/* The player's menus open above its control bar. On a phone, whose player is lower than the menu, below it and as far to
+   the right as the page goes: up to the gear there is less room than the menu is wide. */
+.menu-up {
+  margin: 0 0 8px 1rem;
+  position-area: top span-left;
+  position-try-fallbacks: flip-block, --below-player;
+}
+@position-try --below-player {
+  margin: 8px 1rem 0;
+  position-area: bottom span-all;
+}
+
+/* A name in the chat, in its color for each theme (_lib/name-color.ts). Resolved on the element, so it follows
+   theater mode's scheme-dark. */
+.chat-name {
+  color: light-dark(var(--name-light), var(--name-dark));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    /* without the count an infinite animation flickers at frame rate; delays stay, so a placeholder still waits */
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

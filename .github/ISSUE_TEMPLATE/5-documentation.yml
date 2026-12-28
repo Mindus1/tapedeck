@@ -1,0 +1,17 @@
+name: 📝 Documentation
+description: Something in the README or the docs is wrong, out of date, unclear or missing.
+labels: ["documentation"]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Page
+      description: A link to the page and section, if it exists.
+      placeholder: https://github.com/Mindus1/tapedeck/blob/main/docs/installation.md#proxmox-ve
+  - type: textarea
+    id: what
+    attributes:
+      label: What's wrong or missing
+      description: What you read, what actually happens, and what would have helped.
+    validations:
+      required: true

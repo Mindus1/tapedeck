@@ -1,0 +1,6 @@
+# What GitHub Actions has gained since actionlint's latest version. Remove a line once actionlint knows it.
+paths:
+  .github/workflows/*.yml:
+    ignore:
+      - 'reusable workflow call "\$/'
+      - 'unexpected key "queue" for "concurrency"'

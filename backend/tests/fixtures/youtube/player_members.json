@@ -1,0 +1,37 @@
+{
+ "playabilityStatus": {
+  "status": "UNPLAYABLE",
+  "reason": "Join this channel to get access to members-only content like this video, and other exclusive perks.",
+  "errorScreen": {
+   "playerLegacyDesktopYpcOfferRenderer": {}
+  }
+ },
+ "videoDetails": {
+  "videoId": "Pw0wchRQJac",
+  "title": "【メンバー限定】ハロウィン🎃お菓子作り【ホロライブ/兎田ぺこら】",
+  "lengthSeconds": "5844",
+  "channelId": "UC1DCedRgGHBdm81E1llLhOQ",
+  "author": "Pekora Ch. 兎田ぺこら",
+  "isLiveContent": true,
+  "isLowLatencyLiveStream": true,
+  "latencyClass": "MDE_STREAM_OPTIMIZATIONS_RENDERER_LATENCY_LOW"
+ },
+ "microformat": {
+  "playerMicroformatRenderer": {
+   "title": {
+    "simpleText": "【メンバー限定】ハロウィン🎃お菓子作り【ホロライブ/兎田ぺこら】"
+   },
+   "externalChannelId": "UC1DCedRgGHBdm81E1llLhOQ",
+   "ownerChannelName": "Pekora Ch. 兎田ぺこら",
+   "isUnlisted": false,
+   "category": "Gaming",
+   "publishDate": "2026-10-30T23:41:27-07:00",
+   "uploadDate": "2026-10-30T23:41:27-07:00",
+   "liveBroadcastDetails": {
+    "isLiveNow": false,
+    "startTimestamp": "2026-10-31T09:03:03+00:00",
+    "endTimestamp": "2026-10-31T10:40:25+00:00"
+   }
+  }
+ }
+}

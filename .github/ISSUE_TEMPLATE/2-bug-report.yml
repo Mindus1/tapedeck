@@ -1,0 +1,78 @@
+name: 🐞 Bug report
+description: Something in the web UI or the server doesn't work as it should (not a recording problem).
+labels: ["bug", "needs triage"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Screenshots help for anything in the UI.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Settings → Recordings
+        2. …
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options:
+        - Now page
+        - Library or Watch page
+        - Calendar
+        - Channels or a channel's page
+        - Settings
+        - Login
+        - Notifications
+        - Transcripts or summaries
+        - Storage (trash, cleanup, archive, transcodes)
+        - API or metrics
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How Tapedeck runs
+      options:
+        - Docker Compose, prebuilt image
+        - Docker Compose, built from source
+        - Coolify
+        - Proxmox LXC
+        - install.sh (systemd)
+        - Windows
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tapedeck version
+      placeholder: 0.2.0, edge, or a commit
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      description: For UI problems.
+      placeholder: Firefox 140 on Windows, Safari on iPhone
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The server log, or errors from the browser's console. Remove tokens, cookies and passwords first.
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I looked for an existing issue about this.
+          required: true

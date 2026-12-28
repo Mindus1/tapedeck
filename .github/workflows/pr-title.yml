@@ -1,0 +1,25 @@
+# Pull requests are squashed into one commit named after their title, and the release notes and the next version
+# number come from those names (Conventional Commits, see CONTRIBUTING.md).
+name: Pull request title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+concurrency:
+  group: title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  title:
+    name: Pull request title
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|perf|deps|revert|docs|refactor|style|test|build|ci|chore)(\([a-z0-9-]+\))?!?: [^ ]'
+          [[ $TITLE =~ $pattern ]] || { echo "::error::Start the title with its type, such as \"feat: \" or \"fix(player): \". CONTRIBUTING.md lists them."; exit 1; }

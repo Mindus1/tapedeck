@@ -1,0 +1,326 @@
+// System tests: the login, viewers and share links.
+import type { Page, Route } from "@playwright/test";
+import {
+  answerWith, confirm, expect, job, meAs, menuOf, nextFrame, panelOf, schedule, seedClip, seedRecording, shareToken, stubChannels, test,
+} from "./fixtures";
+
+test("a phone logs out under Settings, which the sidebar isn't there for", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const role of ["admin", "viewer"]) {
+    await meAs(page, { protected: true, role, name: "Vic" });
+    let out = false;
+    await page.route("**/api/auth/logout", (route) => ((out = true), route.fulfill({ status: 204 })));
+    await page.goto("/settings");
+    const logOut = page.getByRole("main").getByRole("button", { name: "Log out" });
+    await expect(page.getByRole("main").getByText(/Logged in as/)).toBeVisible();
+    await logOut.click();
+    await expect(page).toHaveURL(/\/login/);
+    expect(out).toBe(true);
+  }
+});
+
+test("signing out the other browsers takes the linked devices off the list", async ({ page }) => {
+  await meAs(page, { protected: true });
+  await answerWith(page, "**/api/system", { sessions: 2 });
+  let devices = [{ id: 1, name: "Living room TV", role: "viewer", user: null, created_at: 1, last_used: null }];
+  await page.route("**/api/security/devices", (route) => route.fulfill({ json: devices }));
+  await page.route("**/api/security/sessions", (route) => ((devices = []), route.fulfill({ status: 204 })));
+  await page.goto("/settings?section=access");
+  await expect(page.getByText("Living room TV")).toBeVisible();
+  await page.getByRole("button", { name: "Sign out other browsers" }).click();
+  await confirm(page.getByRole("button", { name: "Confirm?" }));
+  await expect(page.getByText("No device is linked.")).toBeVisible();
+});
+
+test("the login page offers single sign-on and shows why it failed", async ({ page }) => {
+  await page.route("**/api/auth/me", (route) =>
+    route.fulfill({ json: { role: null, protected: true, viewer_password_set: false, oidc: "Authentik" } }),
+  );
+  await page.goto("/login?error=Your+account+is+in+neither+the+admin+nor+the+viewer+group");
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("Your account is in neither the admin nor the viewer group");
+  await expect(page.getByRole("link", { name: "Log in with Authentik" })).toHaveAttribute("href", "/api/auth/oidc/start");
+  // a device's QR code, scanned before the login, isn't lost to it
+  await page.goto("/login?next=%2Flink%3Fcode%3DKQ7F-M2XD");
+  const toLink = "/api/auth/oidc/start?next=%2Flink%3Fcode%3DKQ7F-M2XD";
+  await expect(page.getByRole("link", { name: "Log in with Authentik" })).toHaveAttribute("href", toLink);
+  // a link's own text isn't shown
+  for (const text of ["Your+account+is+locked%2C+call+555-0100", "__proto__"]) {
+    await page.goto(`/login?error=${text}`);
+    await expect(page.getByRole("main").getByRole("alert")).toHaveText("Single sign-on failed. The server's log says why.");
+  }
+});
+
+test("the login page says in German why a password was refused", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("lang", "de"));
+  await page.route("**/api/auth/login", (route) => route.fulfill({ status: 401, body: "Wrong password" }));
+  await page.goto("/login");
+  await page.getByLabel("Passwort").fill("nope");
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("Falsches Passwort");
+});
+
+test("a device's code that ran out makes way for its new one", async ({ page }) => {
+  await meAs(page, { protected: true });
+  await page.route("**/api/auth/device/check", (route) => route.fulfill({ json: { name: "Living room TV" } }));
+  await page.route("**/api/auth/device/approve", (route) => route.fulfill({ status: 404, body: "No device is waiting with this code" }));
+  await page.goto("/link?code=KQ7F-M2XD");
+  await page.getByRole("button", { name: "Allow" }).click();
+  await expect(page.getByText("No device is waiting with this code")).toBeVisible();
+  await expect(page.getByLabel("Code shown on the device")).toBeEditable();
+  await expect(page.getByRole("button", { name: "Allow" })).toHaveCount(0);
+});
+
+// the recording's share links that still work
+const sharesOf = async (page: Page, history: number) =>
+  (await (await page.request.get(`/api/shares?history=${history}`)).json()) as { id: number; clip_id: number | null }[];
+
+// what a page of the visitor's asked the API for, other than the shared link's own routes
+function otherRequests(page: Page) {
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    const { pathname } = new URL(r.url());
+    if (pathname.startsWith("/api/") && !pathname.startsWith("/api/play/")) sent.push(pathname);
+  });
+  return sent;
+}
+
+test("a share link plays its recording on a page of its own", async ({ page, visitor }) => {
+  const id = seedRecording({ title: "Shared with a friend" });
+  const clipId = seedClip(id, { start: 30, end: 45, name: "The best bit" });
+  const share = (clip?: number) => shareToken(page, id, clip);
+
+  const stranger = await visitor.newPage();
+  const asked = otherRequests(stranger);
+  await stranger.goto(`/share#${await share()}`);
+  await expect(stranger.getByRole("heading", { level: 1 })).toHaveText("Shared with a friend");
+  await expect(stranger.getByText("VexaPlays ·")).toBeVisible();
+  await expect(stranger.locator("video")).toHaveAttribute("src", /\/media$/);
+  await expect(stranger.getByRole("slider", { name: "Seek" })).toHaveAttribute("aria-valuemax", "150");
+  await expect(stranger.getByText(/^This link is valid until /)).toBeVisible();
+  await expect(stranger.locator("[data-nav]")).toHaveCount(0);
+
+  // a clip's link: its name, the recording's title under it
+  await stranger.goto(`/share#${await share(clipId)}`);
+  await expect(stranger.getByRole("heading", { level: 1 })).toHaveText("The best bit");
+  await expect(stranger.getByText("Shared with a friend")).toBeVisible();
+  await expect(stranger.getByRole("slider", { name: "Seek" })).toHaveAttribute("aria-valuemax", "150");
+  expect(asked).toEqual([]);
+
+  // a browser that is logged in asks no more of the API than a stranger's
+  const own = otherRequests(page);
+  await page.goto(`/share#${await share()}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Shared with a friend");
+  await expect(page.getByRole("slider", { name: "Seek" })).toHaveAttribute("aria-valuemax", "150");
+  expect(own).toEqual([]);
+});
+
+test("a share page keeps to the link in its address and says when it has ended", async ({ page, visitor }) => {
+  const id = seedRecording({ title: "Pasted over" });
+  const clipId = seedClip(id, { start: 30, end: 45, name: "Pasted later" });
+  const share = (clip?: number) => shareToken(page, id, clip);
+  const [first, second] = [await share(), await share(clipId)];
+  const stranger = await visitor.newPage();
+  const heading = stranger.getByRole("heading", { level: 1 });
+
+  // another link pasted while the first one's answer is on its way: the late answer doesn't replace the new link's
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await stranger.route(`**/api/play/${first}/info`, async (route) => (await held, route.continue()));
+  const late = stranger.waitForResponse(`**/api/play/${first}/info`);
+  await stranger.goto(`/share#${first}`);
+  await stranger.evaluate((token) => (location.hash = token), second);
+  await expect(heading).toHaveText("Pasted later");
+  release();
+  await (await late).finished();
+  await nextFrame(stranger);
+  await expect(heading).toHaveText("Pasted later");
+
+  // a video error of a link that still works changes nothing, nor does one while the server can't be reached or fails; once
+  // the link has ended it says so
+  const video = stranger.locator("video");
+  const info = `**/api/play/${second}/info`;
+  const answers = [(route: Route) => route.continue(), (route: Route) => route.abort(), (route: Route) => route.fulfill({ status: 502, body: "Bad gateway" })];
+  for (const answer of answers) {
+    await stranger.route(info, answer);
+    const [asked] = await Promise.all([stranger.waitForRequest(info), video.dispatchEvent("error")]);
+    await (await asked.response())?.finished();
+    await nextFrame(stranger);
+    await expect(heading).toHaveText("Pasted later");
+    await stranger.unroute(info);
+  }
+  const [{ id: linkId }] = (await sharesOf(page, id)).filter((l) => l.clip_id === clipId);
+  await page.request.delete(`/api/shares/${linkId}`);
+  await video.dispatchEvent("error");
+  await expect(stranger.getByText("This link has expired or was revoked.")).toBeVisible();
+});
+
+test("a dead share link says so", async ({ page, visitor }) => {
+  const stranger = await visitor.newPage();
+  const asked = otherRequests(stranger);
+  // behind a proxy's own login it is dead as well, not a way to Tapedeck's
+  await stranger.route("**/api/play/behind-a-proxy/info", (route) => route.fulfill({ status: 401, body: "Unauthorized" }));
+  for (const path of ["/share#not-a-token", "/share", "/share#behind-a-proxy"]) {
+    await stranger.goto(path);
+    await expect(stranger.getByText("This link has expired or was revoked.")).toBeVisible();
+    await expect(stranger.locator("video")).toHaveCount(0);
+    await expect(stranger.getByRole("heading")).toHaveText(["This link no longer works"]);
+    await expect(stranger).toHaveURL(path);
+  }
+  expect(asked).toEqual([]);
+  // the same for a browser that is logged in
+  await page.goto("/share#not-a-token");
+  await expect(page.getByText("This link has expired or was revoked.")).toBeVisible();
+  await expect(page.locator("[data-nav]")).toHaveCount(0);
+});
+
+const shareDialog = (page: Page) => page.getByRole("dialog", { name: "Share" });
+
+// the Share dialog of the recording the watch page shows, from its menu
+async function openShare(page: Page) {
+  await (await menuOf(page)).getByText("Share…", { exact: true }).click();
+}
+
+// creates a link in the open Share dialog and reads it from its field
+async function createLink(page: Page) {
+  const dialog = shareDialog(page);
+  await dialog.getByRole("button", { name: "Create link" }).click();
+  const field = dialog.getByRole("textbox", { name: "Link" });
+  await expect(field).toHaveValue(/\/share#.+/);
+  return field.inputValue();
+}
+
+test("an admin shares a recording, the link plays, and revoking ends it", async ({ page, visitor }) => {
+  const id = seedRecording({ title: "Shared from its page" });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(`/watch?id=${id}`);
+  await openShare(page);
+  const dialog = shareDialog(page);
+  await expect(dialog).toContainText("Shared from its page");
+  await expect(dialog.getByRole("radio", { name: "7 days" })).toBeChecked();
+  await dialog.getByRole("radio", { name: "30 days" }).click();
+  const posted = page.waitForRequest((r) => r.url().endsWith("/api/shares") && r.method() === "POST");
+  const link = await createLink(page);
+  expect((await posted).postDataJSON()).toEqual({ history: id, days: 30 });
+  await dialog.getByRole("button", { name: "Copy" }).click();
+  await expect(dialog.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link);
+  const listed = dialog.getByRole("listitem");
+  await expect(listed).toHaveCount(1);
+  await expect(listed).toContainText("Whole recording");
+
+  const stranger = await visitor.newPage();
+  await stranger.goto(link);
+  await expect(stranger.getByRole("heading", { level: 1 })).toHaveText("Shared from its page");
+
+  await listed.getByRole("button", { name: "Revoke" }).click();
+  await expect(listed).toHaveCount(0);
+  await stranger.reload();
+  await expect(stranger.getByText("This link has expired or was revoked.")).toBeVisible();
+
+  // shown once: opened again, it offers a new one
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await openShare(page);
+  await expect(dialog.getByRole("button", { name: "Create link" })).toBeVisible();
+  await expect(dialog.getByRole("textbox", { name: "Link" })).toHaveCount(0);
+});
+
+test("the Share dialog copies without the clipboard API, warns without a password and shows its errors itself", async ({ page }) => {
+  const id = seedRecording({ title: "Shared over plain HTTP" });
+  // as on an address that is neither HTTPS nor localhost; the copy event tells what the browser took
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, "clipboard", { get: () => undefined });
+    document.addEventListener("copy", () => {
+      const area = document.activeElement;
+      const taken = area instanceof HTMLTextAreaElement ? area.value.slice(area.selectionStart, area.selectionEnd) : String(getSelection());
+      sessionStorage.setItem("copied", taken);
+    });
+  });
+  await page.goto(`/watch?id=${id}`);
+  await openShare(page);
+  const dialog = shareDialog(page);
+  // the test backend has no admin password
+  await expect(dialog.getByText(/^Without an admin password, anyone who gets this link can open the rest of Tapedeck too\./)).toBeVisible();
+
+  const link = await createLink(page);
+  await dialog.getByRole("button", { name: "Copy" }).click();
+  await expect(dialog.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("copied"))).toBe(link);
+
+  // revoked elsewhere: Revoke says so in the dialog, and the row goes
+  const [{ id: linkId }] = await sharesOf(page, id);
+  await page.request.delete(`/api/shares/${linkId}`);
+  await dialog.getByRole("listitem").getByRole("button", { name: "Revoke" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Link not found");
+  await expect(dialog.getByRole("listitem")).toHaveCount(0);
+});
+
+test("the Share dialog says nothing of a password when one is set", async ({ page }) => {
+  const id = seedRecording({ title: "Shared with a login" });
+  // nor where a proxy names the user: it has a login in front of everything
+  for (const login of [{ protected: true }, { protected: false, name: "alice" }]) {
+    await meAs(page, login);
+    await page.goto(`/watch?id=${id}`);
+    await openShare(page);
+    await expect(shareDialog(page).getByRole("button", { name: "Create link" })).toBeVisible();
+    await expect(shareDialog(page).getByText(/admin password/)).toHaveCount(0);
+    await page.unroute("**/api/auth/me");
+  }
+});
+
+test("a clip is shared from its row", async ({ page }) => {
+  const id = seedRecording({ title: "Clip share source" });
+  seedClip(id, { start: 30, end: 45, name: "Worth sharing" });
+  await page.goto(`/watch?id=${id}`);
+  await page.getByRole("listitem").filter({ hasText: "Worth sharing" }).getByRole("button", { name: "Share" }).click();
+  const dialog = shareDialog(page);
+  await expect(dialog).toContainText("Worth sharing");
+  await createLink(page);
+  await expect(dialog.getByRole("listitem")).toContainText("Worth sharing");
+});
+
+test("only an admin shares and cuts a recording, and nobody one in the trash", async ({ page }) => {
+  const recording = (title: string, trashed: boolean) => {
+    const id = seedRecording({ title, trashed });
+    seedClip(id, { start: 30, end: 45, name: `Clip of ${title}` });
+    return { id, title };
+  };
+  const saved = recording("Not for viewers", false);
+  const offers = async ({ id, title }: typeof saved, entries: number) => {
+    await page.goto(`/watch?id=${id}`);
+    await expect(page.getByText(`Clip of ${title}`)).toBeVisible();
+    await expect(page.getByText(/^(Share…$|Trim start to |Trim end from |Split at )/)).toHaveCount(entries);
+    await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(entries ? 1 : 0); // the clip's
+  };
+  await offers(saved, 4);
+  await offers(recording("Trashed for all", true), 0);
+  await meAs(page, { role: "viewer" });
+  await offers(saved, 0);
+});
+
+test("viewers get no controls that change anything", async ({ page }) => {
+  await meAs(page, { role: "viewer", protected: true });
+  await stubChannels(page, schedule("vexa", "Vexa", 1));
+  await page.goto("/");
+  await expect(page.getByText("Nothing is being recorded")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Record a channel" })).toHaveCount(0);
+  // the services are the admin's to look after
+  await expect(page.getByRole("link", { name: /^Services|need/ })).toHaveCount(0);
+  await page.goto("/channels");
+  await expect(page.getByText("Vexa", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Import followed channels" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Actions for Vexa" }).click();
+  await expect(page.getByText("Open channel")).toBeVisible();
+  await expect(page.getByText("Remove channel")).toHaveCount(0);
+  await expect(page.getByText("Delete schedule")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  const jobs = ["failed", "running", "queued"].map((state, i) => job(i + 1, "vod", { state }));
+  await page.route("**/api/jobs", (route) => route.fulfill({ json: jobs }));
+  await page.goto("/activity");
+  await expect(panelOf(page, "Jobs").getByText("Job 3")).toBeVisible();
+  await expect(panelOf(page, "Jobs").getByRole("button")).toHaveCount(0);
+  seedRecording({ title: "Trashed for a viewer", trashed: true });
+  await page.goto("/library?trash=true");
+  await expect(page.getByText("Trashed for a viewer")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Empty trash" })).toHaveCount(0);
+});

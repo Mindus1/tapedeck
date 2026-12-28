@@ -1,0 +1,40 @@
+name: ✨ Feature request
+description: An idea for something Tapedeck should do, or do better.
+labels: ["enhancement", "needs triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: The situation or problem behind the idea, in your words. "I record a channel that…" helps more than a finished design.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: What you'd like to see in the UI or behaviour. Sketches and screenshots of other apps are welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do today instead
+      description: Workarounds, or other tools you use for it.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Recording and scheduling
+        - Twitch
+        - YouTube
+        - Library and watching
+        - Chat
+        - Transcripts and AI
+        - Storage and files
+        - Notifications and integrations
+        - Installation and Docker
+        - Something else
+    validations:
+      required: true

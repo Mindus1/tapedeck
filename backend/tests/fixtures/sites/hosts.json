@@ -1,0 +1,20 @@
+[
+  ["https://www.twitch.tv/vexaplays", "Twitch"],
+  ["https://twitch.tv/directory", "Twitch"],
+  ["https://m.youtube.com/@LofiGirl", "YouTube"],
+  ["https://www.youtube.com/playlist?list=PL1", "YouTube"],
+  ["https://youtu.be/abc", "YouTube"],
+  ["https://kick.com/xqc", "Kick"],
+  ["https://kick.com:443/xqc", "Kick"],
+  ["HTTPS://WWW.Twitch.tv/Vexa", "Twitch"],
+  ["https://example.tv/news", null],
+  ["HTTP://Live.Example.org", null],
+  ["https://nottwitch.tv/x", null],
+  ["https://notkick.com/x", null],
+  ["https://example.com/twitch.tv/x", null],
+  ["https://example.com/?from=https://kick.com/xqc", null],
+  ["https://twitch.tv./x", "Twitch"],
+  ["https://twitch.tv.example.com/x", null],
+  ["https://twitch.example.com/x", null],
+  ["http://192.168.1.20:8080/live.m3u8", null]
+]

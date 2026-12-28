@@ -1,0 +1,30 @@
+{
+  "id": 132295361,
+  "live_stream_id": 136597226,
+  "uuid": "b054e4a9-f252-4a42-95b9-deeaf14ecc9b",
+  "deleted_at": null,
+  "is_pruned": false,
+  "is_private": false,
+  "status": "public",
+  "source": "https://stream.kick.com/3c81249a5ce0/ivs/v1/196233775518/DsuAwCgUc9Bh/2026/11/7/23/0/beJsNXtQeUYE/media/hls/master.m3u8",
+  "livestream": {
+    "id": 136597226,
+    "session_title": "🌞 LIVE 🌞 CLICK 🌞 HERE 🌞 DRAMA 🌞 NEWS 🌞 GTA V 🌞 NOPIXEL V 🌞 MYSTERY COMPLETE 🌞 BUT IS THERE MORE 🌞 CASINO ROBBED 🌞 NICE 🌞",
+    "is_live": false,
+    "start_time": "2026-11-07T23:00:53+00:00",
+    "duration": 39006000,
+    "thumbnail": null,
+    "channel": {
+      "id": 668,
+      "slug": "xqc",
+      "user": {
+        "username": "xQc"
+      }
+    },
+    "categories": [
+      {
+        "name": "Just Chatting"
+      }
+    ]
+  }
+}

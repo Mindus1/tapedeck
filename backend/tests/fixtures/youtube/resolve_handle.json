@@ -1,0 +1,15 @@
+{
+ "endpoint": {
+  "commandMetadata": {
+   "webCommandMetadata": {
+    "url": "/youtubei/v1/navigation/resolve_url",
+    "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+    "apiUrl": "/youtubei/v1/browse"
+   }
+  },
+  "browseEndpoint": {
+   "browseId": "UCSJ4gkVC6NrvII8umztf0Ow",
+   "params": "<params>"
+  }
+ }
+}

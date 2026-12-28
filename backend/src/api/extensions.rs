@@ -1,0 +1,391 @@
+//! The services that aren't built in (`services::extension`), for admins: what is installed and its settings.
+
+use super::*;
+use crate::services::extension::{Field, Kind, Manifest, Program, Text, store};
+use std::collections::BTreeMap;
+
+#[derive(Serialize)]
+pub(super) struct SettingOut {
+    key: &'static str,
+    #[serde(rename = "type")]
+    kind: Kind,
+    label: &'static Text,
+    hint: Option<&'static Text>,
+    /// What is set, a proxy's password masked; never a secret's.
+    value: Option<String>,
+    /// Whether anything is set.
+    set: bool,
+}
+
+#[derive(Serialize)]
+pub(super) struct ExtensionOut {
+    id: &'static str,
+    name: &'static str,
+    version: String,
+    /// The address of the catalog it came from; none for one put in its folder by hand.
+    catalog: Option<String>,
+    about: Option<&'static Text>,
+    /// Why its checks fail, or what is only partly working.
+    problem: Option<Text>,
+    settings: Vec<SettingOut>,
+}
+
+/// A folder that isn't an extension that works.
+#[derive(Serialize)]
+pub(super) struct Broken {
+    id: String,
+    why: String,
+}
+
+#[derive(Serialize)]
+pub(super) struct ExtensionsOut {
+    installed: Vec<ExtensionOut>,
+    broken: Vec<Broken>,
+    /// The catalogs' addresses.
+    catalogs: Vec<String>,
+}
+
+/// The proxy as Settings shows it: with `****` for its password, which stays write-only like the other secrets.
+fn masked_proxy(proxy: &str) -> String {
+    let masked = proxy.split_once("://").and_then(|(scheme, rest)| {
+        let (userinfo, host) = rest.rsplit_once('@')?;
+        let (user, _) = userinfo.split_once(':')?;
+        Some(format!("{scheme}://{user}:****@{host}"))
+    });
+    masked.unwrap_or_else(|| proxy.to_string())
+}
+
+/// A proxy sent back with the masked password (`masked_proxy`), edited or not, keeps the stored password.
+fn unmasked_proxy(proxy: &str, stored: Option<&str>) -> String {
+    let password = stored.and_then(|p| p.split_once("://")?.1.rsplit_once('@')?.0.split_once(':').map(|(_, pw)| pw));
+    match password {
+        Some(pw) => proxy.replacen(":****@", &format!(":{pw}@"), 1),
+        None => proxy.to_string(),
+    }
+}
+
+/// It ends up in a curl argument too.
+fn check_proxy(proxy: &str) -> Result<(), ApiError> {
+    let scheme = proxy.split_once("://").map(|(scheme, _)| scheme);
+    let known = matches!(scheme, Some("http" | "https" | "socks5" | "socks5h"));
+    if !known || proxy.contains(char::is_whitespace) || reqwest::Proxy::all(proxy).is_err() {
+        return Err(bad("The proxy should look like http://host:port or socks5://user:password@host:port"));
+    }
+    Ok(())
+}
+
+fn out(s: &St, program: &Program) -> ExtensionOut {
+    let manifest = program.manifest;
+    let setting = |field: &'static Field| {
+        let value = s.setting(&manifest.setting(&field.key)).unwrap_or_default();
+        SettingOut {
+            key: &field.key,
+            kind: field.kind,
+            label: &field.label,
+            hint: field.hint.as_ref(),
+            set: !value.is_empty(),
+            value: match field.kind {
+                Kind::Text => Some(value),
+                Kind::Proxy => Some(masked_proxy(&value)),
+                Kind::Secret => None,
+            },
+        }
+    };
+    ExtensionOut {
+        id: &manifest.id,
+        name: &manifest.name,
+        version: program.version.clone(),
+        catalog: program.catalog.clone(),
+        about: manifest.about.as_ref(),
+        problem: program.problem(),
+        settings: manifest.settings.iter().map(setting).collect(),
+    }
+}
+
+pub(super) async fn list_extensions(State(s): State<St>) -> Json<ExtensionsOut> {
+    let broken = s.extensions.broken.lock().unwrap().iter().map(|(id, why)| Broken { id: id.clone(), why: why.clone() }).collect();
+    let installed = s.extensions.all().iter().map(|program| out(&s, program)).collect();
+    Json(ExtensionsOut { installed, broken, catalogs: store::catalogs(&s) })
+}
+
+#[derive(Deserialize)]
+pub(super) struct CatalogIn {
+    address: String,
+}
+
+/// What a catalog has, on the list or not yet, asked of it now. One at a time, so that none waits for another.
+pub(super) async fn available_extensions(State(s): State<St>, Json(b): Json<CatalogIn>) -> ApiResult<store::Shelf> {
+    let address = store::address(&b.address).map_err(bad)?;
+    Ok(Json(store::look(&s, &address).await))
+}
+
+/// Adds a catalog, once it can be read.
+pub(super) async fn add_catalog(State(s): State<St>, Json(b): Json<CatalogIn>) -> ApiResult<ExtensionsOut> {
+    let address = store::address(&b.address).map_err(bad)?;
+    if let Some(error) = store::look(&s, &address).await.error {
+        return Err(bad(error));
+    }
+    let mut catalogs = store::catalogs(&s);
+    if !catalogs.contains(&address) {
+        catalogs.push(address);
+        store::save_catalogs(&s, &catalogs)?;
+    }
+    s.changed("services");
+    Ok(list_extensions(State(s)).await)
+}
+
+/// Takes a catalog off the list. What was installed from it stays, without updates.
+pub(super) async fn remove_catalog(State(s): State<St>, Json(b): Json<CatalogIn>) -> ApiResult<ExtensionsOut> {
+    let mut catalogs = store::catalogs(&s);
+    catalogs.retain(|address| *address != b.address);
+    store::save_catalogs(&s, &catalogs)?;
+    s.changed("services");
+    Ok(list_extensions(State(s)).await)
+}
+
+#[derive(Deserialize)]
+pub(super) struct InstallIn {
+    catalog: String,
+    id: String,
+}
+
+/// Installs an extension's newest version, or updates to it.
+pub(super) async fn install_extension(State(s): State<St>, Json(b): Json<InstallIn>) -> ApiResult<ExtensionsOut> {
+    // on its own, so that a browser that leaves doesn't end it halfway
+    let task = {
+        let s = s.clone();
+        tokio::spawn(async move { store::install(&s, &b.catalog, &b.id).await })
+    };
+    task.await?.map_err(bad)?;
+    Ok(list_extensions(State(s)).await)
+}
+
+pub(super) async fn remove_extension(State(s): State<St>, Path(id): Path<String>) -> ApiResult<ExtensionsOut> {
+    let task = {
+        let s = s.clone();
+        tokio::spawn(async move { store::remove(&s, &id).await })
+    };
+    task.await?.map_err(not_found)?;
+    Ok(list_extensions(State(s)).await)
+}
+
+#[derive(Deserialize)]
+pub(super) struct ExtensionSettings {
+    /// By the settings' keys; one that isn't there stays. An empty secret keeps the stored one, too.
+    #[serde(default)]
+    values: BTreeMap<String, String>,
+    /// The secrets to remove.
+    #[serde(default)]
+    clear: Vec<String>,
+}
+
+/// The rows an extension's changed settings make, unless one isn't one.
+fn rows(s: &St, manifest: &Manifest, changed: &ExtensionSettings) -> Result<Vec<(String, String)>, ApiError> {
+    let mut rows = Vec::new();
+    for (key, value) in &changed.values {
+        let field = manifest.settings.iter().find(|f| f.key == *key);
+        let field = field.ok_or_else(|| bad(format!("{} has no setting \"{key}\"", manifest.name)))?;
+        let (name, value) = (manifest.setting(key), value.trim());
+        if value.len() > 2000 || value.chars().any(char::is_control) {
+            return Err(bad("A setting can have up to 2000 characters and no line breaks"));
+        }
+        match field.kind {
+            Kind::Secret if value.is_empty() => {}
+            Kind::Proxy if !value.is_empty() => {
+                check_proxy(value)?;
+                let stored = s.setting(&name);
+                rows.push((name, unmasked_proxy(value, stored.as_deref())));
+            }
+            Kind::Text | Kind::Secret | Kind::Proxy => rows.push((name, value.to_string())),
+        }
+    }
+    let secrets = manifest.settings.iter().filter(|f| f.kind == Kind::Secret && changed.clear.contains(&f.key));
+    rows.extend(secrets.map(|f| (manifest.setting(&f.key), String::new())));
+    Ok(rows)
+}
+
+/// Saves the settings of the extensions named, by id: all of them, or none when one can't be.
+pub(super) async fn put_extension_settings(
+    State(s): State<St>,
+    Json(changed): Json<BTreeMap<String, ExtensionSettings>>,
+) -> ApiResult<ExtensionsOut> {
+    let (mut all, mut programs) = (Vec::new(), Vec::new());
+    for (id, settings) in &changed {
+        let program = s.extensions.of(id).ok_or_else(|| not_found("No such extension"))?;
+        all.extend(rows(&s, program.manifest, settings)?);
+        programs.push(program);
+    }
+    s.set_settings(&all)?;
+    for program in programs {
+        program.settings_changed(&s);
+    }
+    s.changed("settings");
+    s.wake.notify_one();
+    Ok(list_extensions(State(s)).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::api::tests::*;
+    use crate::services::extension::tests::{channels, demo, scripted, with_manifest};
+    use axum::http::StatusCode;
+    use serde_json::{Value, json};
+
+    fn setting<'a>(extension: &'a Value, key: &str) -> &'a Value {
+        extension["settings"].as_array().unwrap().iter().find(|f| f["key"] == key).unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_extensions_settings_are_kept_and_its_secrets_never_told() {
+        let s = crate::test_state();
+        demo(&s, "http://nas:9000");
+        let list = call(&s, "GET", "/extensions", None, None).await.json();
+        let found = &list["installed"][0];
+        assert_eq!(
+            (&found["id"], &found["version"], &found["catalog"], &found["problem"]),
+            (&json!("demo"), &json!("1.0.0"), &json!(null), &json!(null))
+        );
+        assert_eq!(setting(found, "server")["value"], "http://nas:9000");
+        assert_eq!((&setting(found, "token")["value"], &setting(found, "token")["set"]), (&json!(null), &json!(false)));
+
+        let put = async |body: Value| call(&s, "PUT", "/extensions/settings", Some(json!({ "demo": body })), None).await;
+        let saved = put(json!({ "values": { "token": " abc123 " } })).await;
+        assert!(!saved.body.contains("abc123"));
+        assert_eq!(
+            (setting(&saved.json()["installed"][0], "token")["set"].clone(), s.setting("demo_token").as_deref()),
+            (json!(true), Some("abc123"))
+        );
+        // an empty one keeps it, and what isn't named stays
+        put(json!({ "values": { "token": "", "server": "http://nas:9001" } })).await;
+        assert_eq!((s.setting("demo_token").as_deref(), s.setting("demo_server").as_deref()), (Some("abc123"), Some("http://nas:9001")));
+        put(json!({ "clear": ["token", "server"] })).await;
+        assert_eq!((s.setting("demo_token").as_deref(), s.setting("demo_server").as_deref()), (Some(""), Some("http://nas:9001")));
+
+        for body in [
+            json!({ "values": { "server": "a\nb" } }),
+            json!({ "values": { "server": "x".repeat(2001) } }),
+            json!({ "values": { "other": "x" } }),
+        ] {
+            assert_eq!(put(body).await.status, StatusCode::BAD_REQUEST);
+        }
+        assert_eq!(call(&s, "PUT", "/extensions/settings", Some(json!({ "gone": {} })), None).await.status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_proxys_password_is_kept_but_never_shown() {
+        let s = crate::test_state();
+        let field = json!([{ "key": "proxy", "type": "proxy", "label": "Proxy" }]);
+        with_manifest(&s, "hotel2", json!({ "settings": field }));
+        let save = async |proxy: &str| {
+            let body = json!({ "hotel2": { "values": { "proxy": proxy } } });
+            call(&s, "PUT", "/extensions/settings", Some(body), None).await
+        };
+        for bad in ["proxy.example:8080", "ftp://proxy.example", "http://a b", "http://proxy.example:8080\noutput = /config/x"] {
+            assert_eq!(save(bad).await.status, StatusCode::BAD_REQUEST, "{bad}");
+        }
+        let shown = |answer: Answer| setting(&answer.json()["installed"][0], "proxy")["value"].clone();
+        assert_eq!(shown(save(" socks5://user:pw@proxy.example:1080 ").await), "socks5://user:****@proxy.example:1080");
+        // saving the form unchanged keeps the password, and so does changing something else in it
+        for port in [1080, 1081] {
+            save(&format!("socks5://user:****@proxy.example:{port}")).await;
+            assert_eq!(s.setting("hotel2_proxy"), Some(format!("socks5://user:pw@proxy.example:{port}")));
+        }
+        assert_eq!(shown(save("http://proxy.example:3128").await), "http://proxy.example:3128");
+        assert_eq!(shown(save("").await), "");
+    }
+
+    #[tokio::test]
+    async fn only_admins_see_and_change_extensions() {
+        use crate::auth::{Role, allowed};
+        use axum::http::Method;
+        for (method, path) in [
+            (Method::GET, "/extensions"),
+            (Method::POST, "/extensions/available"),
+            (Method::POST, "/extensions"),
+            (Method::PUT, "/extensions/settings"),
+            (Method::DELETE, "/extensions/demo"),
+            (Method::POST, "/extensions/catalogs"),
+        ] {
+            assert!(allowed(true, Some(Role::Viewer), &method, path).is_err(), "{method} {path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_added_service_has_rules_folders_and_a_place_in_every_list() {
+        let s = crate::test_state();
+        scripted(&s, "romeo2", "");
+        // a channel's key is one also where the prefix is the id
+        assert!(crate::services::is_added_key("romeo2:Anna"));
+        let services = call(&s, "GET", "/services", None, None).await.json();
+        let found = services.as_array().unwrap().iter().find(|p| p["id"] == "romeo2").unwrap();
+        assert_eq!(
+            (&found["prefix"], &found["built_in"], &found["chat"], &found["held"]),
+            (&json!("romeo2:"), &json!(false), &json!(false), &json!({}))
+        );
+        assert_eq!(call(&s, "PUT", "/services/romeo2/rules", Some(json!({ "min_minutes": 5 })), None).await.status, StatusCode::OK);
+        assert_eq!(crate::channels::rules(&s.db.lock().unwrap(), "romeo2:anna").min_minutes, Some(5));
+
+        let templates = json!({ "filename_template": "{login}", "folder_template_twitch": "", "folder_template_youtube": "", "folder_templates": { "romeo2": "{service}/x" } });
+        let preview = call(&s, "POST", "/naming/preview", Some(templates), None).await.json();
+        assert_eq!(preview["romeo2"], "romeo2/x/somebody.mp4");
+        let settings = call(&s, "GET", "/settings", None, None).await.json();
+        assert_eq!(settings["folder_templates"]["romeo2"], "{service}/{channel}");
+    }
+
+    #[tokio::test]
+    #[ignore = "runs python"]
+    async fn a_pasted_link_finds_the_channel_and_adds_it() {
+        let (server, _) = channels(json!({ "anna": { "live": false }, "bob": 500 })).await;
+        let s = crate::test_state();
+        demo(&s, &server);
+        for typed in ["https%3A%2F%2Fwww.demo.example%2FAnna", "demo.example%2Fanna", "demo:Anna"] {
+            let found = call(&s, "GET", &format!("/search/channels?q={typed}"), None, None).await.json();
+            assert_eq!((&found[0]["broadcaster_login"], &found[0]["is_live"]), (&json!("demo:anna"), &json!(false)), "{typed}");
+        }
+        let nobody = call(&s, "GET", "/search/channels?q=demo.example%2Fnobody", None, None).await;
+        assert_eq!((nobody.status, nobody.body.as_str()), (StatusCode::NOT_FOUND, "Demo channel 'nobody' not found"));
+        let add = async |channel: &str, mode: &str| {
+            call(&s, "POST", "/channels", Some(json!({ "channel": channel, "quality": "720p", "mode": mode })), None).await
+        };
+        assert_eq!(add("https://demo.example/anna", "always").await.json(), json!({ "login": "demo:anna", "display_name": "anna" }));
+        assert_eq!(add("demo:anna", "next").await.status, StatusCode::OK);
+        // one that can't be checked now can still be added for every stream, as a link names it
+        assert_eq!(
+            (add("demo:bob", "always").await.status, add("demo:bob", "current").await.status),
+            (StatusCode::OK, StatusCode::BAD_GATEWAY)
+        );
+        let refused = call(&s, "POST", "/sites/probe", Some(json!({ "url": "https://demo.example/anna" })), None).await;
+        assert_eq!(refused.body, "This address is a Demo channel: add it as one");
+    }
+
+    #[tokio::test]
+    async fn catalogs_are_added_once_they_can_be_read() {
+        let catalog = axum::routing::get(|| async { r#"{"name": "Anna's", "extensions": []}"# });
+        let base = crate::test_serve(axum::Router::new().route("/catalog.json", catalog)).await;
+        let s = crate::test_state();
+        assert_eq!(
+            call(&s, "GET", "/extensions", None, None).await.json()["catalogs"],
+            json!(["https://github.com/Mindus1/tapedeck-extensions"])
+        );
+        let address = format!("{base}/catalog.json");
+        // asked by POST: another website could make a browser send a GET, and with it any request from here
+        let found = call(&s, "POST", "/extensions/available", Some(json!({ "address": address })), None).await.json();
+        assert_eq!((&found["name"], &found["error"], &found["extensions"]), (&json!("Anna's"), &json!(null), &json!([])));
+
+        let add = async |address: &str| call(&s, "POST", "/extensions/catalogs", Some(json!({ "address": address })), None).await;
+        for _ in 0..2 {
+            let added = add(&address).await.json();
+            assert_eq!(added["catalogs"], json!(["https://github.com/Mindus1/tapedeck-extensions", address]));
+        }
+        let gone = add(&format!("{base}/gone.json")).await;
+        assert_eq!((gone.status, gone.body.as_str()), (StatusCode::BAD_REQUEST, "The server answered 404 Not Found"));
+        assert_eq!(add("http://example.com/catalog.json").await.status, StatusCode::BAD_REQUEST);
+        // the preset can go, too
+        let preset = json!({ "address": "https://github.com/Mindus1/tapedeck-extensions" });
+        let left = call(&s, "DELETE", "/extensions/catalogs", Some(preset), None).await.json();
+        assert_eq!(left["catalogs"], json!([address]));
+        assert_eq!(call(&s, "DELETE", "/extensions/nobody", None, None).await.status, StatusCode::NOT_FOUND);
+        let refused = call(&s, "POST", "/extensions", Some(json!({ "catalog": address, "id": "demo" })), None).await;
+        assert_eq!((refused.status, refused.body.as_str()), (StatusCode::BAD_REQUEST, "The catalog doesn't have it any more"));
+    }
+}

@@ -1,0 +1,15 @@
+{
+ "continuationContents": {
+  "liveChatContinuation": {
+   "continuations": [
+    {
+     "timedContinuationData": {
+      "timeoutMs": 5042,
+      "continuation": "<continuation>"
+     }
+    }
+   ],
+   "actions": []
+  }
+ }
+}

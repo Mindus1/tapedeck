@@ -1,0 +1,11 @@
+#!/command/with-contenv sh
+umask "${UMASK:-022}"
+# as in init-tapedeck: one of the two set alone stands for both
+uid=${PUID:-${PGID:-0}}
+gid=${PGID:-${PUID:-0}}
+if [ "$uid" = 0 ] && [ "$gid" = 0 ]; then
+  exec tapedeck
+fi
+# root's home isn't writable for another user, and streamlink keeps a cache there
+export HOME=/tmp
+exec s6-applyuidgid -u "$uid" -g "$gid" -G "$gid" tapedeck

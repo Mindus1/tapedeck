@@ -1,0 +1,96 @@
+[← README](../README.md)
+
+# Development
+
+[CONTRIBUTING.md](../CONTRIBUTING.md) says how a change gets in. [CLAUDE.md](../CLAUDE.md) has the conventions and a tour of every backend file; [How it works](architecture.md) the bigger picture; [Design system](design.md) the UI's tokens, shared pieces and rules.
+
+**Requirements:** Rust 1.89+ installed with [rustup](https://rustup.rs), Node.js with pnpm, [Streamlink](https://streamlink.github.io/install.html), [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) (past YouTube streams and other sites), [ffmpeg](https://ffmpeg.org/download.html) and curl (for Kick; Windows has it) on your `PATH`.
+
+```bash
+# terminal 1: API on http://127.0.0.1:8080
+cd backend
+cargo run
+
+# terminal 2: UI with hot reload on http://localhost:3000 (proxies /api to :8080)
+cd web
+pnpm install
+pnpm dev
+```
+
+**Tests:** `cargo test` in `backend/` (with `-- --ignored`, the ones that run Streamlink, yt-dlp and ffmpeg); in `web/`, `pnpm test` (component tests) and `pnpm test:e2e` (headless browser tests, four at a time, each worker against a test backend of its own; once before: `pnpm exec playwright install --only-shell chromium`). `cargo fmt`, `cargo clippy --all-targets`, `pnpm lint` and `pnpm typecheck` keep CI green.
+
+To try a production-like setup without Docker, run `pnpm build` in `web/`, then `cargo run --release` in `backend/`. The backend serves `web/out` at http://127.0.0.1:8080.
+
+## Frontend environment variables
+
+The backend's variables (`BIND`, `CONFIG_DIR` …) are under [Installation](installation.md#backend-environment-variables).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `API_URL` | *(unset)* | Backend URL to proxy `/api` to, for example `https://recorder-api.example.com`. If it is unset, `pnpm build` creates the static export in `web/out` that the backend serves, and `pnpm dev` proxies to `http://127.0.0.1:8080`. |
+
+> [!NOTE]
+> If port 8080 is already in use, run the backend with `BIND=127.0.0.1:9000` and the UI with `API_URL=http://127.0.0.1:9000 pnpm dev`.
+
+## Licenses
+
+Tapedeck is under the [MIT License](../LICENSE), and so is what you contribute. A new dependency needs a license that allows this: MIT, Apache-2.0, BSD, ISC and similar ones do, GPL and AGPL don't. [THIRD-PARTY.md](../THIRD-PARTY.md) says what is built in and what is only started as a program. `scripts/third-party.py` collects the texts for the image; a package that ends up in the browser has to be in its list.
+
+## Adding a service
+
+Most services are best added as an [extension](extensions.md): a program of its own in any language, installed without touching Tapedeck. A service belongs into Tapedeck itself if it needs what extensions can't do, such as chat or past streams.
+
+A built-in service is a module in `backend/src/services/`:
+
+1. Add the module with its status (`recorder::Status`), its lookup and its links, and recorded answers of the service in `backend/tests/fixtures/`. `services/kick.rs` is the one to look at first.
+2. Add it to `Platform` in `services/mod.rs`. From there the compiler leads you: every question about a service has to be answered, from its name and key prefix to whether it has chat, past streams or categories. `lookup`, `capture` and `channel_url` are in the same file.
+3. Ask for its channels in the poll (`poll_platforms` in `recorder.rs`). If it keeps past streams, say how they are found in `finalize.rs` (`backfill`, `fetch_vod`) and `api/vods.rs`.
+4. In the web, give it a mark (`icons.tsx`, its color in `globals.css`), a section in Settings (`services.tsx`) and a line in the overview (`settings-overview.tsx`). Everywhere else it appears by itself: the pages take the services from `GET /services`.
+5. Cover its parsers with the fixtures, and its row in `every_service_answers_for_itself`.
+
+## Continuous integration
+
+Everything runs on GitHub's own runners. The workflows are in `.github/workflows/`:
+
+| Workflow | Runs on | Does |
+|---|---|---|
+| `ci.yml` | pull requests, and `main` through `release.yml` | Lints the Rust code, the web UI, the scripts, the Dockerfile and the workflows. Runs the backend's tests (at least 85 % of the lines covered) and the browser tests. Builds the image for amd64 and arm64, starts each one (`scripts/smoke-test.sh`) and scans it for critical vulnerabilities that have a fix |
+| `pr-title.yml` | pull requests | Checks the title against [Conventional Commits](../CONTRIBUTING.md#pull-requests) |
+| `release.yml` | `main` | Runs `ci.yml` again, keeps the release pull request up to date, publishes the image and the release |
+
+The jobs run side by side, and a change to documentation alone skips those that build or test the code. **CI passed** sums them up. Builds are cached on `main`, and pull requests start from there. When a browser test fails, the run keeps Playwright's report with traces as an artifact.
+
+Actions are pinned to commits, jobs get only the permissions they need, and [zizmor](https://docs.zizmor.sh) checks the workflows for mistakes. CodeQL is turned on in the repository's settings. Dependabot opens update pull requests once a week.
+
+## Releases
+
+`main` can be released at any time. There are no release branches and no release candidates: whoever wants to test what is coming runs the `edge` image, which every change to `main` publishes.
+
+1. [Release Please](https://github.com/googleapis/release-please) keeps a pull request open, **chore(main): release 1.2.3**, with the next version number and its changelog, both made from the titles of the merged pull requests. It changes with every merge.
+2. To release, check the changelog and merge it. GitHub holds back the checks of a pull request that a workflow opened: **Approve workflows to run** starts them.
+3. `release.yml` tags the commit, publishes the image as `1.2.3`, `1.2` and `latest`, and then publishes the GitHub release.
+4. Write a summary on top of the release's notes when it has more than a few fixes.
+
+`Release-As: 1.2.3` in a commit's description sets the next version by hand. A published release's tag and files can't be changed: a broken one is replaced by the next. If a run on `main` fails for a reason outside the code, run it again.
+
+The image carries an SBOM and signed provenance, so anyone can check that this repository's workflow built it:
+
+```bash
+gh attestation verify oci://ghcr.io/mindus1/tapedeck:latest --repo Mindus1/tapedeck
+```
+
+## Repository rules
+
+`.github/rulesets/` holds the rules as GitHub enforces them:
+
+- **`main.json`**: `main` changes only through pull requests that pass **CI passed** and **Pull request title** and have no open review threads. They are squashed, so the history stays a line of one commit per change. No approval is required, so a single maintainer can merge their own pull requests, and admins can bypass the checks in a pull request when CI itself is broken.
+- **`release-tags.json`**: `v*` tags can't be moved or deleted, except by an admin.
+
+After changing a file, import it under **Settings → Rules → Rulesets**, or with `gh api repos/Mindus1/tapedeck/rulesets/<id> --method PUT --input .github/rulesets/main.json`.
+
+The workflows and the rules rely on these settings of the repository:
+
+- **General:** squash merging only, with the pull request's title as the commit's title and no description; branches are deleted once merged; releases are immutable.
+- **Actions → General:** workflows get a read-only token, may create pull requests, and only actions pinned to a commit run.
+- **Advanced Security:** private vulnerability reporting, Dependabot alerts and security updates, CodeQL's default setup, secret scanning with push protection.
+- **Labels:** the ones the issue forms name (`gh label list`).

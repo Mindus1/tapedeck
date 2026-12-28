@@ -1,0 +1,97 @@
+name: 🎥 Recording problem
+description: A stream wasn't recorded, started late, has gaps, or the saved file is broken.
+labels: ["bug", "recording", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Most recording problems come down to what Twitch, YouTube, streamlink or ffmpeg said, so the error text and the logs below matter most.
+        Check [Troubleshooting](https://github.com/Mindus1/tapedeck/blob/main/docs/troubleshooting.md) first; the answer may be there.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Twitch
+        - YouTube
+        - Kick
+        - Another site
+        - A service from an extension
+        - Several (simulcast twins)
+    validations:
+      required: true
+  - type: input
+    id: channel
+    attributes:
+      label: Channel or stream link
+      description: Public channels only. Leave it out if you'd rather not share it.
+      placeholder: https://www.twitch.tv/somechannel
+  - type: dropdown
+    id: schedule
+    attributes:
+      label: How it was scheduled
+      options:
+        - This stream
+        - Next stream
+        - Every stream
+        - Planned days
+        - Raid or simulcast twin
+    validations:
+      required: true
+  - type: dropdown
+    id: what
+    attributes:
+      label: What went wrong
+      multiple: true
+      options:
+        - The recording didn't start
+        - It started late
+        - It stopped early or has gaps
+        - It shows as failed
+        - The MP4 is broken or won't play
+        - The chat is missing or out of sync
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What happened
+      description: When the stream went live, when the recording started and stopped, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Error from the app
+      description: The sentence on the recording's card (expand it for streamlink's or ffmpeg's last lines), and related entries on the Activity page.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Server log around that time
+      description: "`docker compose logs --since 2h tapedeck`, `journalctl -u tapedeck`, or `/var/log/tapedeck.log` in the Proxmox container. Remove tokens, cookies and passwords first."
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: Tapedeck version
+      description: The release or image tag, or the commit you built.
+      placeholder: 0.2.0, edge, or a commit
+    validations:
+      required: true
+  - type: input
+    id: tools
+    attributes:
+      label: streamlink and ffmpeg versions
+      description: Shown under Settings → Overview.
+      placeholder: streamlink 8.6.3, ffmpeg 9.1
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I looked for an existing issue about this.
+          required: true
+        - label: The logs above contain no tokens, cookies or passwords.
+          required: true

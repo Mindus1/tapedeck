@@ -1,0 +1,5 @@
+failure-threshold: warning
+ignored:
+  # Alpine's repositories keep only the current version of a package, so pinned versions break the build
+  # as soon as a security update lands. The base images are pinned instead.
+  - DL3018

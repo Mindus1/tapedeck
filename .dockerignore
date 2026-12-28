@@ -1,0 +1,8 @@
+**/node_modules
+web/.next
+web/out
+backend/target
+config
+recordings
+*.db
+.claude

@@ -1,0 +1,26 @@
+#!/command/with-contenv sh
+# With PUID/PGID (Unraid, Synology, TrueNAS …) Tapedeck runs as that user and group: the config becomes
+# theirs, and so does the recordings folder itself. Only its top: a big library would take long, and new
+# recordings go into new folders anyway. Without them Tapedeck runs as root, as it always did.
+set -eu
+# one of the two set alone stands for both: filled up with 0, Tapedeck would run in root's group, or as root
+uid=${PUID:-${PGID:-0}}
+gid=${PGID:-${PUID:-0}}
+case "$uid$gid" in
+*[!0-9]*)
+  echo "PUID and PGID must be numbers, got '$uid' and '$gid'" >&2
+  exit 1
+  ;;
+esac
+if [ "$uid" = 0 ] && [ "$gid" = 0 ]; then
+  exit 0
+fi
+config=${CONFIG_DIR:-/config}
+recordings=${RECORDINGS_DIR:-/recordings}
+mkdir -p "$config" "$recordings"
+chown -R "$uid:$gid" "$config"
+# a read-only /recordings with writable folders mounted below it is fine: new recordings go into those
+if ! chown "$uid:$gid" "$recordings"; then
+  echo "Leaving $recordings as it is; Tapedeck needs write access to the folders it records into" >&2
+fi
+echo "Tapedeck runs as $uid:$gid"

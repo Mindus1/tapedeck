@@ -1,0 +1,56 @@
+name: 📦 Installation or update problem
+description: Tapedeck won't install, start or update, or files have the wrong owner.
+labels: ["installation", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: The [installation guide](https://github.com/Mindus1/tapedeck/blob/main/docs/installation.md) and [troubleshooting](https://github.com/Mindus1/tapedeck/blob/main/docs/troubleshooting.md) cover the common cases.
+  - type: dropdown
+    id: method
+    attributes:
+      label: Installation method
+      options:
+        - Docker Compose, prebuilt image
+        - Docker Compose, built from source
+        - Coolify
+        - Proxmox LXC (create-lxc.sh)
+        - install.sh (systemd)
+        - Windows
+        - Vercel (UI only)
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: OS or NAS, and the CPU type (amd64 or ARM).
+      placeholder: Unraid 7.1 on amd64, Debian 13, Synology DSM 7.2
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Your compose file or settings
+      description: For Docker, your `compose.yaml` and any `PUID`, `PGID`, `UMASK` or `RECORDINGS_PATH` you set. Remove secrets.
+      render: yaml
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The full output of the failing command, or the container log (`docker compose logs tapedeck`).
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tapedeck version
+      placeholder: 0.2.0, edge, or a commit

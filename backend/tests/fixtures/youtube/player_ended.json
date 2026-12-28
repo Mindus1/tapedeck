@@ -1,0 +1,38 @@
+{
+ "playabilityStatus": {
+  "status": "UNPLAYABLE",
+  "reason": "Video unavailable",
+  "errorScreen": {
+   "playerErrorMessageRenderer": {}
+  }
+ },
+ "videoDetails": {
+  "videoId": "qL0wnGz_-wg",
+  "title": "Unrest sweeps across European cities as protests intensify",
+  "lengthSeconds": "2186",
+  "channelId": "UCoMdktPbSTixAyNGwb-UYkQ",
+  "author": "Sky News",
+  "viewCount": "40483",
+  "isLiveContent": true,
+  "isLowLatencyLiveStream": false,
+  "latencyClass": "MDE_STREAM_OPTIMIZATIONS_RENDERER_LATENCY_NORMAL"
+ },
+ "microformat": {
+  "playerMicroformatRenderer": {
+   "title": {
+    "simpleText": "Unrest sweeps across European cities as protests intensify"
+   },
+   "externalChannelId": "UCoMdktPbSTixAyNGwb-UYkQ",
+   "ownerChannelName": "Sky News",
+   "isUnlisted": false,
+   "category": "News & Politics",
+   "publishDate": "2026-10-31T10:28:48-07:00",
+   "uploadDate": "2026-10-31T10:28:48-07:00",
+   "liveBroadcastDetails": {
+    "isLiveNow": false,
+    "startTimestamp": "2026-10-31T13:37:33+00:00",
+    "endTimestamp": "2026-10-31T17:19:53+00:00"
+   }
+  }
+ }
+}

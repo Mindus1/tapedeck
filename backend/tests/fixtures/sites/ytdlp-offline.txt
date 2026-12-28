@@ -1,0 +1,3 @@
+WARNING: Your yt-dlp version (2026.03.17) is older than 90 days!
+         It is strongly recommended to always use the latest version.
+ERROR: [twitch:stream] somebody: The channel is not currently live

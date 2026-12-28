@@ -1,0 +1,35 @@
+{
+  "version": "1.0.0",
+  "manifest": {
+    "api": 1,
+    "id": "demo",
+    "prefix": "demo",
+    "name": "Demo",
+    "hosts": ["demo.example"],
+    "channel_url": "https://demo.example/{channel}",
+    "qualities": ["best", "720p", "worst"],
+    "categories": true,
+    "placeholder_title": "{channel}'s stream",
+    "about": {
+      "en": "Records the channels of a web server that has one small file per channel. An example to write other extensions from.",
+      "de": "Nimmt die Kanäle eines Webservers auf, der für jeden Kanal eine kleine Datei hat. Ein Beispiel, um eigene Erweiterungen zu schreiben."
+    },
+    "settings": [
+      {
+        "key": "server",
+        "type": "text",
+        "label": { "en": "Server", "de": "Server" },
+        "hint": { "en": "Where the channels' files are, such as http://192.168.1.20:9000", "de": "Wo die Dateien der Kanäle liegen, etwa http://192.168.1.20:9000" }
+      },
+      {
+        "key": "token",
+        "type": "secret",
+        "label": { "en": "Access token (optional)", "de": "Zugriffstoken (optional)" },
+        "hint": { "en": "Sent along with every request.", "de": "Wird mit jeder Anfrage gesendet." }
+      }
+    ],
+    "held": {
+      "break": { "en": "On a break", "de": "In der Pause" }
+    }
+  }
+}

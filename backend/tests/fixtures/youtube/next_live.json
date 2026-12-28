@@ -1,0 +1,53 @@
+{
+ "contents": {
+  "twoColumnWatchNextResults": {
+   "results": {
+    "results": {
+     "contents": [
+      {
+       "videoPrimaryInfoRenderer": {
+        "title": {
+         "runs": [
+          {
+           "text": "lofi hip hop radio 📚 beats to relax/study to"
+          }
+         ]
+        },
+        "viewCount": {
+         "videoViewCountRenderer": {
+          "viewCount": {
+           "runs": [
+            {
+             "text": "8,449"
+            },
+            {
+             "text": " watching now"
+            }
+           ]
+          },
+          "isLive": true,
+          "originalViewCount": "8449"
+         }
+        },
+        "dateText": {
+         "simpleText": "Started streaming on Aug 19, 2026"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "conversationBar": {
+    "liveChatRenderer": {
+     "continuations": [
+      {
+       "reloadContinuationData": {
+        "continuation": "<continuation>"
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

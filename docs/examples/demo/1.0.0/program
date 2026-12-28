@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""A Tapedeck extension for a made-up service, to write others from. docs/extensions.md explains every message.
+
+The service is any web server with one file per channel, <server>/<channel>.json:
+
+    {"live": true, "id": "42", "title": "Morning show", "category": "Music", "video": "https://example.com/live.m3u8"}
+
+"live" is true, false, or a reason why the stream can't be recorded right now, such as "break".
+"""
+
+import json
+import subprocess
+import sys
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+
+output = threading.Lock()
+
+
+def send(message):
+    """Answers Tapedeck: one line of JSON, sent at once."""
+    with output:
+        sys.stdout.write(json.dumps(message) + "\n")
+        sys.stdout.flush()
+
+
+def log(text):
+    """Writes a line into Tapedeck's log."""
+    print(text, file=sys.stderr, flush=True)
+
+
+def fetch(settings, channel):
+    """What the server says about a channel, or None if it doesn't know the channel."""
+    request = urllib.request.Request(f"{settings['server'].rstrip('/')}/{urllib.parse.quote(channel)}.json")
+    if settings["token"]:
+        request.add_header("Authorization", f"Bearer {settings['token']}")
+    try:
+        with urllib.request.urlopen(request, timeout=15) as answer:
+            return json.load(answer)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+
+
+def check(settings, channel):
+    """The state of one channel. Whatever goes wrong, it is "unknown", and the other channels are checked all the same."""
+    unknown = {"channel": channel, "state": "unknown"}
+    if not settings["server"]:
+        return {**unknown, "error": "No server is set"}
+    try:
+        return state(channel, fetch(settings, channel))
+    except urllib.error.HTTPError as error:
+        return {**unknown, "error": f"The server answered {error.code}"}
+    except OSError as error:
+        # no answer at all: Tapedeck then knows that the connection may be down, not the channel
+        return {**unknown, "error": str(error), "reached": False}
+    except Exception as error:
+        return {**unknown, "error": f"The channel's file can't be read: {error!r}"}
+
+
+def state(channel, found):
+    """What the channel's file says, as Tapedeck wants to hear it."""
+    if found is None:
+        return {"channel": channel, "state": "missing"}
+    if found["live"] is False:
+        return {"channel": channel, "state": "offline"}
+    if found["live"] is not True:
+        return {"channel": channel, "state": "held", "reason": found["live"]}
+    return {
+        "channel": channel,
+        "state": "live",
+        "name": found.get("name", channel),
+        "stream": {
+            "id": found["id"],
+            "title": found.get("title", ""),
+            "category": found.get("category", ""),
+            "viewers": found.get("viewers", 0),
+            "capture": found["video"],  # comes back when the capture starts
+        },
+    }
+
+
+def check_all(settings, request):
+    """Answers a check: a line for each channel as soon as it is known, and one that says it is done."""
+    for asked in request["check"]:
+        send({"id": request["id"], **check(settings, asked["channel"])})
+    send({"id": request["id"], "done": True, "problem": None if settings["server"] else "No server is set"})
+
+
+def resolve(text):
+    """The channel a link or a typed name means."""
+    path = urllib.parse.urlparse(text if "://" in text else f"https://{text}").path
+    name = text.removeprefix("demo:") if text.startswith("demo:") else path.strip("/").split("/")[0]
+    return name.lower() if name.replace("_", "").isalnum() else None
+
+
+def serve():
+    """Runs for as long as Tapedeck does and answers its questions."""
+    settings = {}
+    for line in sys.stdin:
+        request = json.loads(line)
+        if "hello" in request:
+            settings = request["hello"]["settings"]
+            log("ready")
+        elif "settings" in request:
+            settings = request["settings"]
+        elif "check" in request:
+            # in the background: someone may be waiting for an "urgent" one while many channels are checked
+            threading.Thread(target=check_all, args=(settings, request), daemon=True).start()
+        elif "resolve" in request:
+            send({"id": request["id"], "channel": resolve(request["resolve"])})
+        elif "renew" in request:
+            send({"id": request["id"], **check(settings, request["renew"])})
+
+
+def capture():
+    """Sends the video of one stream to Tapedeck until it is over, or until Tapedeck closes our input."""
+    job = json.loads(sys.stdin.readline())
+    log(f"recording {job['channel']}")
+    ffmpeg = subprocess.Popen(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", job["capture"], "-c", "copy", "-f", "mpegts", "pipe:1"],
+        stdin=subprocess.PIPE,
+    )
+
+    def stop_when_told():
+        sys.stdin.read()
+        ffmpeg.communicate(b"q")  # ffmpeg ends in its own time, so the last seconds are whole
+
+    threading.Thread(target=stop_when_told, daemon=True).start()
+    return ffmpeg.wait()
+
+
+if __name__ == "__main__":
+    sys.exit(capture() if sys.argv[1:] == ["capture"] else serve())

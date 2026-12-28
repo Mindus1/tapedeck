@@ -1,0 +1,3 @@
+# Wide lines, as the code was written by hand before formatting was enforced (CI checks it).
+max_width = 140
+use_small_heuristics = "Max"

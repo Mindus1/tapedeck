@@ -1,0 +1,18 @@
+services:
+  tapedeck:
+    image: ghcr.io/mindus1/tapedeck:latest  # the latest release, for amd64 and arm64
+    build: .                              # `docker compose up -d --build` builds it from source instead
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}                      # timezone for recording filenames
+      PUID: ${PUID:-}                     # run as this user and group (Unraid: 99 and 100); unset: root
+      PGID: ${PGID:-}
+      UMASK: ${UMASK:-022}                # permissions of new files (002: writable for the group too)
+    ports:
+      - 8080:8080
+    volumes:
+      - ./config:/config                  # SQLite DB: settings, schedules, history, Twitch creds
+      - ${RECORDINGS_PATH:-./recordings}:/recordings   # set RECORDINGS_PATH to store recordings elsewhere
+    # night transcodes on an Intel GPU (Quick Sync, VAAPI; amd64 image); NVIDIA needs the NVIDIA Container Toolkit instead
+    # devices:
+    #   - /dev/dri:/dev/dri

@@ -1,0 +1,774 @@
+use crate::{plan::Plan, recorder};
+use rusqlite::Connection;
+
+/// Seconds between a `history` row's start and end that its video lacks (gaps that weren't filled), an SQL
+/// expression; a missed start (`head`) lies before the start and doesn't count. The video of one still recording ends with
+/// its last part: the gap after that counts once a part follows.
+macro_rules! missing {
+    () => {
+        "(SELECT COALESCE(SUM(MAX(0, MIN(to_at, COALESCE(history.ended_at,
+             (SELECT MAX(COALESCE(p.ended_at, to_at)) FROM recording_parts p WHERE p.history_id = history.id), to_at))
+             - MAX(from_at, history.started_at))), 0)
+         FROM gaps WHERE history_id = history.id AND filled = 0)"
+    };
+}
+
+/// A `history` row's span from start to end, in seconds, an SQL expression.
+macro_rules! span_secs {
+    () => {
+        "(COALESCE(history.ended_at, history.started_at) - history.started_at)"
+    };
+}
+
+/// How long a `history` row's video is, in seconds, an SQL expression: its span without the gaps that stay in it.
+macro_rules! video_secs {
+    () => {
+        concat!("(", span_secs!(), " - ", missing!(), ")")
+    };
+}
+
+/// When the recording `$id` last ended, as far as the wait for its stream goes, an SQL expression: at its last part's end (one
+/// still open ends now), or with the gap after it, which runs to the last try that got no video.
+macro_rules! last_end {
+    ($id:literal) => {
+        concat!(
+            "(SELECT MAX(at) FROM (SELECT COALESCE(ended_at, unixepoch()) AS at FROM recording_parts WHERE history_id = ",
+            $id,
+            " UNION ALL SELECT to_at FROM gaps WHERE history_id = ",
+            $id,
+            "))"
+        )
+    };
+}
+
+/// Whether the `watch_progress` row `w` counts its `history` row as watched, an SQL condition: 90 % of the video seen.
+/// Continue watching, the cards' Watched badge and the cleanup rule for watched recordings all go by it. One still
+/// recording has no end, so no length yet.
+macro_rules! watched {
+    () => {
+        concat!("(history.ended_at IS NOT NULL AND w.position >= 0.9 * ", video_secs!(), ")")
+    };
+}
+
+/// Whether `w` counts its `history` row as started: past the first minute, not watched yet. Continue watching and the
+/// Library's Started filter go by it.
+macro_rules! started {
+    () => {
+        concat!("(w.position > 60 AND NOT ", watched!(), ")")
+    };
+}
+
+/// Whether the recording `$id` was cut in the tables while its files aren't as they say yet (`cut::finish`), or its files
+/// are on their way to the current folders (`relayout`), an SQL condition: a job with a `swap` in its `arg`. It counts for
+/// both halves of a split; nothing else may work on, move or delete them meanwhile.
+macro_rules! cut_pending {
+    ($id:literal) => {
+        concat!(
+            "EXISTS(SELECT 1 FROM jobs c WHERE c.state != 'done' AND c.arg ->> '$.swap' IS NOT NULL AND ",
+            $id,
+            " IN (c.history_id, c.arg ->> '$.swap.second'))"
+        )
+    };
+}
+
+// up to one schedule of each kind per channel
+const SCHEDULES: &str = "
+CREATE TABLE IF NOT EXISTS schedules(
+    login TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('current','next','always','planned')),
+    quality TEXT NOT NULL,
+    last_stream_id TEXT, -- stream this schedule records
+    skip_stream_id TEXT, -- stream this schedule must not record; always: set = paused after a stop
+    offline_since INTEGER, -- paused always: first offline poll, resumes after 5 minutes offline
+    display_name TEXT, -- capitalized like on Twitch
+    profile_image_url TEXT,
+    plan TEXT, -- JSON plan::Plan, for kind 'planned'
+    PRIMARY KEY(login, kind)
+)";
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS history(
+    id INTEGER PRIMARY KEY,
+    login TEXT NOT NULL,
+    stream_id TEXT,
+    title TEXT,
+    quality TEXT,
+    file TEXT,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    bytes INTEGER,
+    status TEXT NOT NULL CHECK(status IN ('recording','processing','done','failed')),
+    error TEXT,
+    display_name TEXT
+);";
+
+// Each step upgrades the schema by one version; `PRAGMA user_version` counts the steps applied.
+const STEPS: &[&str] = &[
+    // 1: what was polled while recording (chapters, viewer graph) and the activity log
+    "CREATE TABLE stream_events(
+        id INTEGER PRIMARY KEY,
+        history_id INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        title TEXT,
+        game_name TEXT,
+        viewer_count INTEGER
+     );
+     CREATE INDEX stream_events_history ON stream_events(history_id, at);
+     CREATE TABLE activity(
+        id INTEGER PRIMARY KEY,
+        at INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        login TEXT,
+        history_id INTEGER,
+        text TEXT NOT NULL
+     );
+     ALTER TABLE history ADD COLUMN stream_started_at INTEGER;",
+    // 2: logins, see auth.rs
+    "CREATE TABLE sessions(
+        token_hash TEXT PRIMARY KEY,
+        role TEXT NOT NULL CHECK(role IN ('admin', 'viewer')),
+        expires_at INTEGER NOT NULL
+     );",
+    // 3: recordings in parts (each start of the capture, and parts filled in from the VOD) and their gaps
+    "CREATE TABLE recording_parts(
+        history_id INTEGER NOT NULL,
+        idx INTEGER NOT NULL,
+        dir TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        from_vod INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(history_id, idx)
+     );
+     CREATE TABLE gaps(
+        id INTEGER PRIMARY KEY,
+        history_id INTEGER NOT NULL,
+        from_at INTEGER NOT NULL,
+        to_at INTEGER NOT NULL,
+        cause TEXT NOT NULL CHECK(cause IN ('interrupted', 'ad')),
+        filled INTEGER NOT NULL DEFAULT 0
+     );
+     ALTER TABLE history ADD COLUMN user_id TEXT;",
+    // 4: background jobs (transcripts, summaries) and searchable transcripts
+    "CREATE TABLE jobs(
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK(kind IN ('transcribe', 'summarize')),
+        history_id INTEGER NOT NULL,
+        state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN ('queued', 'running', 'done', 'failed')),
+        progress INTEGER NOT NULL DEFAULT 0, -- transcribe: audio chunks done
+        total INTEGER,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        not_before INTEGER NOT NULL DEFAULT 0, -- retry after a failure, see jobs::retry_delay
+        error TEXT,
+        cost_usd REAL NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+     );
+     CREATE TABLE transcript_segments(
+        id INTEGER PRIMARY KEY,
+        history_id INTEGER NOT NULL,
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        text TEXT NOT NULL
+     );
+     CREATE INDEX transcript_segments_history ON transcript_segments(history_id, start_ms);
+     CREATE VIRTUAL TABLE transcript_fts USING fts5(text, content='transcript_segments', content_rowid='id');
+     CREATE TRIGGER transcript_added AFTER INSERT ON transcript_segments BEGIN
+        INSERT INTO transcript_fts(rowid, text) VALUES (new.id, new.text);
+     END;
+     CREATE TRIGGER transcript_removed AFTER DELETE ON transcript_segments BEGIN
+        INSERT INTO transcript_fts(transcript_fts, rowid, text) VALUES ('delete', old.id, old.text);
+     END;
+     ALTER TABLE history ADD COLUMN language TEXT;
+     ALTER TABLE history ADD COLUMN summary TEXT;",
+    // 5: scrub previews as a job kind (SQLite can't change a CHECK: the table is rebuilt), clips, stars,
+    // and where each role stopped watching
+    "CREATE TABLE jobs_new(
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK(kind IN ('transcribe', 'summarize', 'previews')),
+        history_id INTEGER NOT NULL,
+        state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN ('queued', 'running', 'done', 'failed')),
+        progress INTEGER NOT NULL DEFAULT 0,
+        total INTEGER,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        not_before INTEGER NOT NULL DEFAULT 0,
+        error TEXT,
+        cost_usd REAL NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+     );
+     INSERT INTO jobs_new SELECT * FROM jobs;
+     DROP TABLE jobs;
+     ALTER TABLE jobs_new RENAME TO jobs;
+     CREATE TABLE clips(
+        id INTEGER PRIMARY KEY,
+        history_id INTEGER NOT NULL,
+        start REAL NOT NULL,
+        end REAL NOT NULL,
+        file TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+     );
+     CREATE TABLE watch_progress(
+        role TEXT NOT NULL,
+        history_id INTEGER NOT NULL,
+        position REAL NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY(role, history_id)
+     );
+     ALTER TABLE history ADD COLUMN starred INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE history ADD COLUMN previews INTEGER NOT NULL DEFAULT 0; -- scrub preview sheets made",
+    // 6: storage: the trash, cleanup rules, night transcodes, integrity checks and the free-space trend.
+    // jobs loses its kind CHECK, so new kinds need no rebuild (unknown ones fail in jobs::run).
+    "CREATE TABLE jobs_new(
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL,
+        history_id INTEGER NOT NULL,
+        state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN ('queued', 'running', 'done', 'failed')),
+        progress INTEGER NOT NULL DEFAULT 0,
+        total INTEGER,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        not_before INTEGER NOT NULL DEFAULT 0,
+        error TEXT,
+        cost_usd REAL NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+     );
+     INSERT INTO jobs_new SELECT * FROM jobs;
+     DROP TABLE jobs;
+     ALTER TABLE jobs_new RENAME TO jobs;
+     ALTER TABLE history ADD COLUMN deleted_at INTEGER; -- in the trash since
+     ALTER TABLE history ADD COLUMN transcoded INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE history ADD COLUMN checked_at INTEGER;
+     ALTER TABLE history ADD COLUMN damaged TEXT; -- what the last integrity check found
+     CREATE TABLE retention(
+        login TEXT PRIMARY KEY,
+        keep_days INTEGER,
+        keep_last INTEGER,
+        max_gb REAL,
+        watched_days INTEGER
+     );
+     CREATE TABLE storage_samples(
+        day TEXT PRIMARY KEY,
+        at INTEGER NOT NULL,
+        free INTEGER NOT NULL
+     );",
+    // 7: per-channel rules (JSON channels::Rules) and the streams channels announced on their Twitch schedule
+    "CREATE TABLE channel_rules(
+        login TEXT PRIMARY KEY,
+        rules TEXT NOT NULL
+     );
+     CREATE TABLE announced(
+        login TEXT NOT NULL,
+        start_at INTEGER NOT NULL,
+        end_at INTEGER,
+        title TEXT NOT NULL,
+        category TEXT
+     );
+     CREATE INDEX announced_login ON announced(login, start_at);",
+    // 8: recording from the stream's start: `gaps` loses its cause CHECK for the new `head` gap (and any
+    // later cause); parts know their first and last HLS segment and gaps the ones they miss, which
+    // YouTube still serves from its rewind window
+    "CREATE TABLE gaps_new(
+        id INTEGER PRIMARY KEY,
+        history_id INTEGER NOT NULL,
+        from_at INTEGER NOT NULL,
+        to_at INTEGER NOT NULL,
+        cause TEXT NOT NULL,
+        filled INTEGER NOT NULL DEFAULT 0,
+        from_seq INTEGER,
+        to_seq INTEGER
+     );
+     INSERT INTO gaps_new(id, history_id, from_at, to_at, cause, filled) SELECT id, history_id, from_at, to_at, cause, filled FROM gaps;
+     DROP TABLE gaps;
+     ALTER TABLE gaps_new RENAME TO gaps;
+     ALTER TABLE recording_parts ADD COLUMN first_seq INTEGER;
+     ALTER TABLE recording_parts ADD COLUMN last_seq INTEGER;",
+    // 9: YouTube recordings whose video was removed since (privated or deleted) are the only copy left
+    "ALTER TABLE history ADD COLUMN source_gone_at INTEGER;
+     ALTER TABLE history ADD COLUMN source_checked_at INTEGER;",
+    // 10: a channel's chat and raids options may be unset, taking its service's default; the old defaults
+    // (chat on, raids off) saved with other rules become unset
+    "UPDATE channel_rules SET rules = json_remove(rules, '$.chat') WHERE json_extract(rules, '$.chat') = 1;
+     UPDATE channel_rules SET rules = json_remove(rules, '$.raids') WHERE json_extract(rules, '$.raids') = 0;",
+    // 11: channel pictures set by hand (the files are in CONFIG_DIR/avatars/)
+    "CREATE TABLE avatars(login TEXT PRIMARY KEY, updated_at INTEGER NOT NULL);",
+    // 12: what a transcode that replaced the file did: the encoder, its quality arguments and the size before
+    "ALTER TABLE history ADD COLUMN transcode_encoder TEXT;
+     ALTER TABLE history ADD COLUMN transcode_args TEXT;
+     ALTER TABLE history ADD COLUMN original_bytes INTEGER;",
+    // 13: a channel's simulcast twin becomes a list of twins, at most one per other platform
+    "UPDATE channel_rules SET rules = json_set(rules, '$.twins', json_array(json_extract(rules, '$.twin')))
+        WHERE json_type(rules, '$.twin') = 'text';
+     UPDATE channel_rules SET rules = json_remove(rules, '$.twin');",
+    // 14: the saved video's resolution, like 1080p60 (`quality` is what was asked for, e.g. best)
+    "ALTER TABLE history ADD COLUMN resolution TEXT;",
+    // 15: simulcast twins link both ways: each channel of a group lists all the others (so far only the one
+    // that records listed its twins, which had none of their own)
+    "INSERT INTO channel_rules(login, rules)
+        SELECT t.value, json_object('twins', json((SELECT json_group_array(k) FROM
+            (SELECT c.login AS k UNION ALL SELECT o.value FROM json_each(c.rules, '$.twins') o WHERE o.value <> t.value))))
+        FROM channel_rules c, json_each(c.rules, '$.twins') t WHERE true
+        ON CONFLICT(login) DO UPDATE SET rules = json_set(rules, '$.twins', json(json_extract(excluded.rules, '$.twins')));",
+    // 16: a recording its channel's rules paused while its title had a skip word: that word, until it goes on
+    "ALTER TABLE history ADD COLUMN paused_for TEXT;",
+    // 17: why the stream couldn't be recorded any more when a part's capture ended, and so for the gap after it
+    "ALTER TABLE recording_parts ADD COLUMN held TEXT;
+     ALTER TABLE gaps ADD COLUMN held TEXT;",
+    // 18: free space per disk, by the folder on it (the download path, the archive folder); the samples so far
+    // are the download path's
+    "CREATE TABLE storage_samples_new(
+        disk TEXT NOT NULL,
+        day TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        free INTEGER NOT NULL,
+        PRIMARY KEY(disk, day)
+     );
+     INSERT INTO storage_samples_new(disk, day, at, free)
+        SELECT COALESCE((SELECT value FROM settings WHERE key = 'download_path'), ''), day, at, free FROM storage_samples;
+     DROP TABLE storage_samples;
+     ALTER TABLE storage_samples_new RENAME TO storage_samples;",
+    // 19: links that play one recording without a login, for players like mpv (auth::play_link); only their hash
+    "CREATE TABLE play_links(
+        token_hash TEXT PRIMARY KEY,
+        history_id INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+     );",
+    // 20: gaps are read per recording (`missing!()` once per /history row)
+    "CREATE INDEX gaps_history ON gaps(history_id, from_at);",
+    // 21: the VOD a Twitch or Kick recording's stream had when it was saved (Twitch's video id, Kick's video uuid),
+    // so a later check can tell that it is gone
+    "ALTER TABLE history ADD COLUMN vod_id TEXT;",
+    // 22: the entries about videos gone from YouTube get the wording the UI translates
+    "UPDATE activity SET text = replace(text, ' is no longer on YouTube; ', ' is no longer available on YouTube; ') WHERE kind = 'source_gone';",
+    // 23: when a past stream was downloaded from its VOD: cleanup counts its age from then, not from the stream's day.
+    // And recordings are listed by when they started, which isn't their id's order: an index of its own.
+    "ALTER TABLE history ADD COLUMN downloaded_at INTEGER;
+     CREATE INDEX history_started ON history(started_at, id);",
+    // 24: the picture a platform reports for a channel, kept apart from its schedules so it outlives them
+    "CREATE TABLE channel_pictures(login TEXT PRIMARY KEY, url TEXT NOT NULL);
+     INSERT OR IGNORE INTO channel_pictures(login, url)
+        SELECT login, profile_image_url FROM schedules WHERE NULLIF(profile_image_url, '') IS NOT NULL;
+     ALTER TABLE schedules DROP COLUMN profile_image_url;",
+    // 25: when the preview sheets were made, so their URL changes when they're made again and can be cached for good
+    "ALTER TABLE history ADD COLUMN previews_at INTEGER NOT NULL DEFAULT 0;",
+    // 26: a clip's own name, empty until given one
+    "ALTER TABLE clips ADD COLUMN name TEXT NOT NULL DEFAULT '';",
+    // 27: who logged in through single sign-on (`sso:<sub>`) or the proxy's header (`proxy:<name>`), so they keep
+    // their own watch progress; a password login stays its role. `users.role` is the role at the last login, for
+    // cleanup's "any admin"; a request's authority is always its session's role, never this column.
+    "CREATE TABLE users(id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, first_seen INTEGER NOT NULL);
+     ALTER TABLE sessions ADD COLUMN user TEXT;",
+    // 28: watch progress belongs to a viewer: a user's id, or the role a password logged in as (what `role` held)
+    "ALTER TABLE watch_progress RENAME COLUMN role TO viewer;",
+    // 29: stars belong to a viewer like watch progress; lists and cleanup look them up per recording. The shared ones
+    // go to the admin, and to the `viewer` key only where a viewer can log in (a viewer password or single sign-on
+    // viewer group): viewer-password logins saw them too, and a new single sign-on viewer starts with that key's.
+    // Elsewhere nobody could ever take such a star back, and it would keep its recording from cleanup for good.
+    "CREATE TABLE stars(viewer TEXT NOT NULL, history_id INTEGER NOT NULL, PRIMARY KEY(viewer, history_id));
+     CREATE INDEX stars_history ON stars(history_id);
+     INSERT INTO stars SELECT 'admin', id FROM history WHERE starred = 1;
+     INSERT INTO stars SELECT 'viewer', id FROM history WHERE starred = 1
+       AND EXISTS(SELECT 1 FROM settings WHERE key IN ('viewer_password', 'oidc_viewer_group') AND value != '');
+     ALTER TABLE history DROP COLUMN starred;",
+    // 30: since when the recording limit holds an open recording back: its next part's gap, or the time after its last
+    // part, is then the limit's. And the channel whose raid made a "this stream" schedule: it ranks as that channel.
+    "ALTER TABLE history ADD COLUMN limited_at INTEGER;
+     ALTER TABLE schedules ADD COLUMN raid_of TEXT;",
+    // 31: a viewer's notes on moments of a recording. `t` is wall-clock milliseconds, not video seconds: a gap filled
+    // later, or a missed start, moves what the video shows at a given second, never what happened at a given time.
+    "CREATE TABLE bookmarks(id INTEGER PRIMARY KEY, viewer TEXT NOT NULL, history_id INTEGER NOT NULL, t INTEGER NOT NULL,
+       note TEXT NOT NULL, created_at INTEGER NOT NULL);
+     CREATE INDEX bookmarks_history ON bookmarks(history_id, viewer);",
+    // 32: links an admin shares (auth::share_link): they end at a fixed time, whatever their use, and may open one clip
+    "ALTER TABLE play_links ADD COLUMN shared INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE play_links ADD COLUMN clip_id INTEGER;
+     ALTER TABLE play_links ADD COLUMN created_at INTEGER;",
+    // 33: another site's address (`web:` keys), the tool that records it, the one that says whether it is live (yt-dlp
+    // where it knows the address), its name, and since when (unix seconds) it is live while it is, its stream's id
+    // where the tool gives none; of that stream, until the site is offline: whether a part of it ran at real time (so it
+    // is no finished video), and whether it is over though the site still says live (sites::judge)
+    "CREATE TABLE sites(login TEXT PRIMARY KEY, url TEXT NOT NULL UNIQUE, tool TEXT NOT NULL, judge TEXT NOT NULL, name TEXT NOT NULL,
+        live_id TEXT, live_real_time INTEGER NOT NULL DEFAULT 0, live_over INTEGER NOT NULL DEFAULT 0);",
+    // 34: what a job needs besides its recording, as JSON: a cut's position, and the file it still has to swap (cut::Arg)
+    "ALTER TABLE jobs ADD COLUMN arg TEXT;",
+    // 35: the browsers and installed apps that get notifications (push.rs): `viewer` as in `watch_progress`, the role
+    // they subscribed with, `events` a JSON array of `push::EVENTS`, `origin` where they reach this server
+    "CREATE TABLE push_subscriptions(endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, viewer TEXT NOT NULL,
+        role TEXT NOT NULL, events TEXT NOT NULL, origin TEXT NOT NULL);",
+    // 36: the resolution before a transcode replaced the file, beside `original_bytes`. The resolution noted for such a
+    // file was the original's, and a rate a little off a usual one is now named after that one (`usual_rate`): both are
+    // noted again (`storage::note_resolutions`), the original's stays unknown.
+    "ALTER TABLE history ADD COLUMN original_resolution TEXT;
+     UPDATE history SET resolution = NULL WHERE (transcoded = 1 AND transcode_encoder IS NOT NULL)
+        OR substr(resolution, instr(resolution, 'p') + 1)
+            IN ('23', '26', '29', '31', '46', '47', '49', '51', '52', '57', '58', '59', '61', '62', '63');",
+    // 37: the recordings joined before a part's segments kept their timestamps, with a short gap in the sound at every
+    // segment, so the sound runs ahead of the picture: Settings › Storage offers to repair them (`transcode::fix_sound`)
+    "ALTER TABLE history ADD COLUMN sound_gaps INTEGER NOT NULL DEFAULT 0;
+     UPDATE history SET sound_gaps = 1 WHERE status = 'done' AND file LIKE '%.mp4';",
+    // 38: what 0.1.9rc8's repair did stretched the sound to the picture's gapped timeline, which chat and chapters don't
+    // follow: marked again, so the repair closes the picture's gaps and brings the sound back to it
+    "UPDATE history SET sound_gaps = 2 WHERE id IN (SELECT history_id FROM jobs WHERE kind = 'fix_sound' AND state = 'done');",
+    // 39: devices linked with a code (auth::device_code): a session with the device's name, since when and when it was last
+    // used; and the codes waiting for someone to confirm them (`role` once they did)
+    "ALTER TABLE sessions ADD COLUMN device TEXT;
+     ALTER TABLE sessions ADD COLUMN created_at INTEGER;
+     ALTER TABLE sessions ADD COLUMN last_used INTEGER;
+     CREATE TABLE device_codes(device_hash TEXT PRIMARY KEY, user_code TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+        expires_at INTEGER NOT NULL, role TEXT, user TEXT, denied INTEGER NOT NULL DEFAULT 0, polled_at INTEGER NOT NULL DEFAULT 0);",
+    // 40: what cloud requests cost, by the month (local time, "2026-12") they were made in, for the budget
+    // (`jobs::spent_this_month`): the jobs that note their cost too go with their recording or from the list. What the
+    // jobs still there cost is carried over, under the month each was last worked on, as it counted until now.
+    "CREATE TABLE spending(month TEXT PRIMARY KEY, usd REAL NOT NULL);
+     INSERT INTO spending SELECT strftime('%Y-%m', updated_at, 'unixepoch', 'localtime'), SUM(cost_usd) FROM jobs
+        WHERE cost_usd > 0 GROUP BY 1;",
+    // 41: when a recording's thumbnail was last thrown away to be made again (0: never), so its URL changes with it
+    // and no browser or media player shows the old one from its cache
+    "ALTER TABLE history ADD COLUMN thumbnail_at INTEGER NOT NULL DEFAULT 0;",
+    // 42: who asked for a device's code (`auth::client`), so one address can't take all the codes that may wait
+    "ALTER TABLE device_codes ADD COLUMN address TEXT NOT NULL DEFAULT '';",
+    // 43: how a viewer (as in `watch_progress`) arranged the Now page: its sections' order and the hidden ones, as JSON
+    "CREATE TABLE now_layouts(viewer TEXT PRIMARY KEY, layout TEXT NOT NULL);",
+];
+
+#[cfg(test)]
+pub fn test_db() -> Connection {
+    let db = Connection::open_in_memory().unwrap();
+    migrate(&db).unwrap();
+    db
+}
+
+/// Whether a later version of Tapedeck used this database already: it may have changed what this one relies on.
+pub fn is_newer(db: &Connection) -> rusqlite::Result<bool> {
+    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    Ok(version as usize > STEPS.len())
+}
+
+/// Brings any database up to the latest version: the schema from before versioning first (version 0,
+/// safe to run again), then each step not applied yet.
+pub fn migrate(db: &Connection) -> rusqlite::Result<()> {
+    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version == 0 {
+        unversioned(db)?;
+    }
+    for (i, step) in STEPS.iter().enumerate().skip(version as usize) {
+        // on lines of their own, so a comment ending a step can't swallow them
+        db.execute_batch(&format!("BEGIN;\n{step};\nPRAGMA user_version = {};\nCOMMIT;", i + 1))?;
+    }
+    Ok(())
+}
+
+/// The schema before versioning. Older DBs had one `channels(login, quality, mode, last_stream_id,
+/// skip_stream_id)` row per login; they move to `schedules`. Old "always" skips were never
+/// cleared and would now mean paused, so they are dropped.
+fn unversioned(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(SCHEMA)?;
+    db.execute_batch(SCHEDULES)?;
+    let has_old: bool = db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'channels'", [], |r| r.get(0))?;
+    if has_old {
+        db.execute_batch(
+            "BEGIN;
+             INSERT OR IGNORE INTO schedules(login, kind, quality, last_stream_id, skip_stream_id)
+                SELECT login, CASE mode WHEN 'always' THEN 'always' ELSE 'next' END, quality, last_stream_id,
+                       CASE mode WHEN 'always' THEN NULL ELSE skip_stream_id END FROM channels;
+             DROP TABLE channels;
+             COMMIT;",
+        )?;
+    }
+    // qualities used to include the framerate ("1080p60")
+    db.execute("UPDATE schedules SET quality = replace(quality, 'p60', 'p') WHERE quality LIKE '%p60'", [])?;
+    // columns added after the first release
+    for (table, column) in [("schedules", "display_name"), ("history", "display_name"), ("schedules", "profile_image_url")] {
+        let has: bool =
+            db.query_row(&format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}'"), [], |r| r.get(0))?;
+        if !has {
+            db.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} TEXT"), [])?;
+        }
+    }
+    // 'planned' came later; SQLite can't change a CHECK constraint, so the table is rebuilt once
+    let sql: String = db.query_row("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'schedules'", [], |r| r.get(0))?;
+    if !sql.contains("'planned'") {
+        let create = SCHEDULES.replace("IF NOT EXISTS schedules(", "schedules_new(");
+        db.execute_batch(&format!(
+            "BEGIN;
+             {create};
+             INSERT INTO schedules_new(login, kind, quality, last_stream_id, skip_stream_id, offline_since, display_name,
+                                       profile_image_url)
+                SELECT login, kind, quality, last_stream_id, skip_stream_id, offline_since, display_name, profile_image_url
+                FROM schedules;
+             DROP TABLE schedules;
+             ALTER TABLE schedules_new RENAME TO schedules;
+             COMMIT;"
+        ))?;
+    }
+    Ok(())
+}
+
+/// A `schedules` row; `recorder::decide` explains `last` and `skip`.
+pub struct Schedule {
+    pub login: String,
+    pub kind: String,
+    pub quality: String,
+    pub last: Option<String>,
+    pub skip: Option<String>,
+    pub offline_since: Option<i64>,
+    pub display_name: String,
+    pub plan: Option<Plan>,
+    /// The channel whose raid made this "this stream" schedule.
+    pub raid_of: Option<String>,
+}
+
+impl Schedule {
+    /// "current" and "next" record one stream; "always" and "planned" every stream (planned only on its days).
+    pub fn once(&self) -> bool {
+        matches!(self.kind.as_str(), "current" | "next")
+    }
+
+    /// An "all streams"/"planned" schedule the user stopped; it resumes after the channel was offline a while.
+    pub fn paused(&self) -> bool {
+        !self.once() && self.skip.is_some()
+    }
+
+    pub fn wants(&self, stream_id: &str) -> bool {
+        recorder::wants(self.once(), self.last.as_deref(), self.skip.as_deref(), stream_id)
+    }
+}
+
+/// All schedules, or those of one login; each channel's in the order current, next, always.
+pub fn schedules(db: &Connection, login: Option<&str>) -> rusqlite::Result<Vec<Schedule>> {
+    db.prepare(
+        "SELECT login, kind, quality, last_stream_id, skip_stream_id, offline_since, COALESCE(display_name, login), plan, raid_of
+         FROM schedules WHERE ?1 IS NULL OR login = ?1
+         ORDER BY login, CASE kind WHEN 'current' THEN 0 WHEN 'next' THEN 1 ELSE 2 END",
+    )?
+    .query_map([login], |r| {
+        Ok(Schedule {
+            login: r.get(0)?,
+            kind: r.get(1)?,
+            quality: r.get(2)?,
+            last: r.get(3)?,
+            skip: r.get(4)?,
+            offline_since: r.get(5)?,
+            display_name: r.get(6)?,
+            plan: r.get::<_, Option<String>>(7)?.and_then(|p| serde_json::from_str(&p).ok()),
+            raid_of: r.get(8)?,
+        })
+    })?
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{migrate, schedules};
+    use crate::rows;
+    use rusqlite::Connection;
+
+    #[test]
+    fn loads_schedules_per_channel_in_kind_order() {
+        let db = super::test_db();
+        db.execute_batch(
+            "INSERT INTO schedules(login, kind, quality, skip_stream_id) VALUES
+                ('b', 'always', 'best', 's1'), ('b', 'current', '720p', NULL), ('a', 'next', 'best', NULL);",
+        )
+        .unwrap();
+        let all = schedules(&db, None).unwrap();
+        let keys: Vec<_> = all.iter().map(|s| (s.login.as_str(), s.kind.as_str())).collect();
+        assert_eq!(keys, [("a", "next"), ("b", "current"), ("b", "always")]);
+        assert_eq!(all[0].display_name, "a"); // no display name stored: the login
+        assert!(all[2].paused() && !all[1].paused());
+        assert_eq!(schedules(&db, Some("b")).unwrap().len(), 2);
+    }
+
+    /// A database as a version with this many of the `STEPS` left it.
+    fn at_version(steps: usize) -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        super::unversioned(&db).unwrap();
+        super::STEPS[..steps].iter().for_each(|step| db.execute_batch(step).unwrap());
+        db.execute_batch(&format!("PRAGMA user_version = {steps}")).unwrap();
+        db
+    }
+
+    #[test]
+    fn migrates_released_channels_table() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE channels(login TEXT PRIMARY KEY, quality TEXT NOT NULL,
+                mode TEXT NOT NULL CHECK(mode IN ('once','always')), last_stream_id TEXT, skip_stream_id TEXT);
+             INSERT INTO channels VALUES ('a', 'best', 'once', NULL, 's0'), ('b', '720p', 'always', 's1', 's1');",
+        )
+        .unwrap();
+        migrate(&db).unwrap();
+        let found =
+            rows::<String>(&db, "SELECT login || ' ' || kind || ' ' || COALESCE(skip_stream_id, '-') FROM schedules ORDER BY login");
+        assert_eq!(found, ["a next s0", "b always -"]);
+        migrate(&db).unwrap(); // idempotent on the next start
+    }
+
+    #[test]
+    fn upgrades_unversioned_database_once() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(super::SCHEMA).unwrap();
+        db.execute("INSERT INTO history(login, started_at, status) VALUES ('a', 1, 'done')", []).unwrap();
+        migrate(&db).unwrap();
+        migrate(&db).unwrap(); // the next start finds nothing to do
+        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version as usize, super::STEPS.len());
+        assert!(!super::is_newer(&db).unwrap());
+        db.execute("INSERT INTO stream_events(history_id, at, title) VALUES (1, 2, 't')", []).unwrap();
+        let started: Option<i64> = db.query_row("SELECT stream_started_at FROM history", [], |r| r.get(0)).unwrap();
+        assert_eq!(started, None);
+    }
+
+    #[test]
+    fn a_later_versions_database_is_recognized() {
+        let db = super::test_db();
+        db.execute_batch(&format!("PRAGMA user_version = {}", super::STEPS.len() + 1)).unwrap();
+        assert!(super::is_newer(&db).unwrap());
+    }
+
+    #[test]
+    fn moves_channel_pictures_out_of_schedules() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(super::SCHEMA).unwrap();
+        db.execute_batch(super::SCHEDULES).unwrap();
+        db.execute_batch(
+            "INSERT INTO schedules(login, kind, quality, profile_image_url) VALUES
+                ('vexa', 'always', 'best', 'https://img/a.png'), ('vexa', 'next', 'best', 'https://img/b.png'),
+                ('kick:x', 'always', 'best', '');",
+        )
+        .unwrap();
+        migrate(&db).unwrap();
+        let pictures = rows::<String>(&db, "SELECT login || ' ' || url FROM channel_pictures");
+        assert!(pictures.len() == 1 && pictures[0].starts_with("vexa https://img/"), "{pictures:?}");
+        assert!(db.prepare("SELECT profile_image_url FROM schedules").is_err());
+    }
+
+    #[test]
+    fn rewrites_what_earlier_versions_stored() {
+        let rules = "SELECT login || ' ' || rules FROM channel_rules ORDER BY login";
+        let cases: [(&str, usize, &str, &str, &[&str]); 3] = [
+            (
+                "a twin moves into a list",
+                12,
+                r#"INSERT INTO channel_rules(login, rules) VALUES ('a', '{"twin":"yt:UCx","chat":false}'), ('b', '{"twin":null}'), ('c', '{}');"#,
+                rules,
+                &[r#"a {"chat":false,"twins":["yt:UCx"]}"#, "b {}", "c {}"],
+            ),
+            (
+                "twins are linked both ways",
+                14,
+                r#"INSERT INTO channel_rules(login, rules) VALUES ('a', '{"twins":["yt:UCx","kick:a"]}'), ('yt:UCx', '{"chat":false}');"#,
+                rules,
+                &[
+                    r#"a {"twins":["yt:UCx","kick:a"]}"#,
+                    r#"kick:a {"twins":["a","yt:UCx"]}"#,
+                    r#"yt:UCx {"chat":false,"twins":["a","kick:a"]}"#,
+                ],
+            ),
+            (
+                "a video gone from YouTube is worded anew, the same words in a raid's title are not",
+                21,
+                r#"INSERT INTO activity(at, kind, login, text) VALUES
+                    (1, 'source_gone', 'yt:a', 'Lo: "Fi" is no longer on YouTube; this recording is the only copy'),
+                    (2, 'raid', 'b', 'A raided B: "It is no longer on YouTube; sad" goes on');"#,
+                "SELECT text FROM activity ORDER BY at",
+                &[
+                    r#"Lo: "Fi" is no longer available on YouTube; this recording is the only copy"#,
+                    r#"A raided B: "It is no longer on YouTube; sad" goes on"#,
+                ],
+            ),
+        ];
+        for (what, step, before, query, after) in cases {
+            let db = super::test_db();
+            db.execute_batch(before).unwrap();
+            db.execute_batch(super::STEPS[step]).unwrap();
+            assert_eq!(rows::<String>(&db, query), after, "{what}");
+        }
+    }
+
+    #[test]
+    fn moves_stars_to_the_roles_that_can_log_in() {
+        let stars_after = |settings: &str| {
+            let db = at_version(28);
+            db.execute_batch(&format!(
+                "INSERT INTO history(id, login, started_at, status, starred) VALUES (1, 'a', 1, 'done', 1), (2, 'a', 2, 'done', 0);
+                 {settings}"
+            ))
+            .unwrap();
+            migrate(&db).unwrap();
+            assert!(db.prepare("SELECT starred FROM history").is_err());
+            rows::<String>(&db, "SELECT viewer || ':' || history_id FROM stars ORDER BY viewer")
+        };
+        // nobody can log in as a viewer: a `viewer` star could never be taken back
+        assert_eq!(stars_after("INSERT INTO settings(key, value) VALUES ('viewer_password', '')"), ["admin:1"]);
+        assert_eq!(stars_after("INSERT INTO settings(key, value) VALUES ('viewer_password', 'hash')"), ["admin:1", "viewer:1"]);
+        assert_eq!(stars_after("INSERT INTO settings(key, value) VALUES ('oidc_viewer_group', 'viewers')"), ["admin:1", "viewer:1"]);
+    }
+
+    #[test]
+    fn marks_the_sound_0_1_9rc8_stretched_for_another_repair() {
+        let db = at_version(37);
+        db.execute_batch(
+            "INSERT INTO history(id, login, started_at, status, file, sound_gaps) VALUES
+                (1, 'a', 0, 'done', 'a.mp4', 0), (2, 'a', 0, 'done', 'b.mp4', 1), (3, 'a', 0, 'done', 'c.mp4', 0);
+             INSERT INTO jobs(kind, history_id, state, created_at, updated_at) VALUES ('fix_sound', 1, 'done', 0, 0), ('fix_sound', 2, 'queued', 0, 0);",
+        )
+        .unwrap();
+        migrate(&db).unwrap();
+        assert_eq!(rows::<i64>(&db, "SELECT sound_gaps FROM history ORDER BY id"), [2, 1, 0]);
+    }
+
+    #[test]
+    fn carries_what_the_jobs_cost_over_to_the_months_spending() {
+        let db = at_version(39);
+        // two paid for this month, one that cost nothing, one from an earlier month
+        db.execute(
+            "INSERT INTO jobs(kind, history_id, state, cost_usd, created_at, updated_at) VALUES
+                ('transcribe', 1, 'done', 0.5, 0, ?1), ('summarize', 1, 'failed', 0.25, 0, ?1), ('previews', 1, 'done', 0, 0, ?1),
+                ('summarize', 2, 'done', 9, 0, 0)",
+            [crate::now()],
+        )
+        .unwrap();
+        migrate(&db).unwrap();
+        assert_eq!(crate::jobs::spent_this_month(&db).unwrap(), 0.75);
+        let months: i64 = db.query_row("SELECT COUNT(*) FROM spending", [], |r| r.get(0)).unwrap();
+        assert_eq!(months, 2);
+    }
+
+    #[test]
+    fn notes_again_the_resolutions_of_transcoded_files_and_of_rates_now_named_otherwise() {
+        let db = at_version(35);
+        db.execute_batch(
+            "INSERT INTO history(id, login, started_at, status, resolution, transcoded, transcode_encoder) VALUES
+                (1, 'a', 0, 'done', '1080p60', 1, 'libx265'), (2, 'a', 0, 'done', '1080p60', 1, NULL), (3, 'a', 0, 'done', '1440p', 0, NULL);",
+        )
+        .unwrap();
+        for rate in 1..=240 {
+            db.execute("INSERT INTO history(login, started_at, status, resolution) VALUES ('a', 0, 'done', ?1)", [format!("1080p{rate}")])
+                .unwrap();
+        }
+        migrate(&db).unwrap();
+        let ids = |sql: &str| rows::<i64>(&db, sql);
+        assert_eq!(ids("SELECT id FROM history WHERE id <= 3 AND resolution IS NULL"), [1]);
+        // exactly the rates whose name differs now
+        let renamed: Vec<i64> =
+            (1..=240).filter(|rate| crate::transcode::resolution_name(&format!("1080,{rate}")) != Some(format!("1080p{rate}"))).collect();
+        assert_eq!(ids("SELECT id - 3 FROM history WHERE id > 3 AND resolution IS NULL ORDER BY id"), renamed);
+        assert!(ids("SELECT id FROM history WHERE original_resolution IS NOT NULL").is_empty());
+    }
+
+    #[test]
+    fn rebuilds_schedules_to_allow_planned() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE schedules(login TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('current','next','always')),
+                quality TEXT NOT NULL, last_stream_id TEXT, skip_stream_id TEXT, offline_since INTEGER,
+                display_name TEXT, profile_image_url TEXT, PRIMARY KEY(login, kind));
+             INSERT INTO schedules(login, kind, quality) VALUES ('a', 'always', 'best');",
+        )
+        .unwrap();
+        migrate(&db).unwrap();
+        db.execute("INSERT INTO schedules(login, kind, quality, plan) VALUES ('a', 'planned', 'best', '{}')", []).unwrap();
+        assert_eq!(schedules(&db, Some("a")).unwrap().len(), 2);
+    }
+}

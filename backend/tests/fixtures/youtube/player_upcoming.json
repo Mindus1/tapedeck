@@ -1,0 +1,56 @@
+{
+ "playabilityStatus": {
+  "status": "LIVE_STREAM_OFFLINE",
+  "reason": "This live event will begin in 3 days.",
+  "liveStreamability": {
+   "liveStreamabilityRenderer": {
+    "videoId": "WUTDiO_fXdE",
+    "pollDelayMs": "15000",
+    "offlineSlate": {
+     "liveStreamOfflineSlateRenderer": {
+      "scheduledStartTime": "1793743200",
+      "mainText": {
+       "runs": [
+        {
+         "text": "Live in "
+        },
+        {
+         "text": "3 days"
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ },
+ "videoDetails": {
+  "videoId": "WUTDiO_fXdE",
+  "title": "US midterms 2026 | Full Sky News coverage and analysis",
+  "lengthSeconds": "0",
+  "channelId": "UCoMdktPbSTixAyNGwb-UYkQ",
+  "author": "Sky News",
+  "viewCount": "0",
+  "isUpcoming": true,
+  "isLiveContent": true,
+  "isLowLatencyLiveStream": false,
+  "latencyClass": "MDE_STREAM_OPTIMIZATIONS_RENDERER_LATENCY_NORMAL"
+ },
+ "microformat": {
+  "playerMicroformatRenderer": {
+   "title": {
+    "simpleText": "US midterms 2026 | Full Sky News coverage and analysis"
+   },
+   "externalChannelId": "UCoMdktPbSTixAyNGwb-UYkQ",
+   "ownerChannelName": "Sky News",
+   "isUnlisted": false,
+   "category": "News & Politics",
+   "publishDate": "2026-10-28T09:48:26-07:00",
+   "uploadDate": "2026-10-28T09:48:26-07:00",
+   "liveBroadcastDetails": {
+    "isLiveNow": false,
+    "startTimestamp": "2026-11-03T22:00:00+00:00"
+   }
+  }
+ }
+}

@@ -1,0 +1,211 @@
+#!/bin/sh
+# The `tapedeck` command in the Alpine container: a menu on a terminal, or one action for scripts.
+set -eu
+# Uninstall removes this file while it runs: the braces make sh parse all of it first.
+{
+usage() {
+  cat <<'EOF'
+Usage: tapedeck [action]
+
+Without an action, a menu. Actions:
+  status    service, version, address, disk space
+  update [version]  fetch the latest release, rebuild, restart; or switch to another
+                    one (v1.2.3), or to main, the development version, and follow it.
+                    An older version doesn't open a newer one's database
+  logs      follow the log (Ctrl+C to stop)
+  restart   restart the service
+  settings  port and timezone
+  backup    copy the database to /root
+  uninstall remove Tapedeck from this container
+
+Recordings (ids from list):
+  list                       what is being recorded or saved, and the latest saved recordings
+  stop <channel> [--remove]  stop a channel's recording; --remove also deletes its schedule
+  delete <id>                move a saved recording to the trash
+  skip-fetch <id>            stop fetching what a recording missed; it is saved with what it has
+  stop-converting <id>       stop saving a recording; it fails and keeps its parts, to delete
+  transcode <id>             transcode a saved recording now, outside the set hours too
+EOF
+}
+
+# /usr/bin/tapedeck links to proxmox/tapedeck in the clone
+dir=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+service=tapedeck
+conf=/etc/conf.d/$service
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+. "$dir/scripts/ui.sh"
+
+setting() { sed -n "s/^export $1=//p" "$conf"; }
+db() { echo "$(setting CONFIG_DIR)/$service.db"; }
+query() { sqlite3 "$(db)" "$1" 2>/dev/null || true; }
+
+url() {
+  bind=$(setting BIND)
+  case ${bind%:*} in
+    0.0.0.0 | "[::]" | "") host=$(ip -4 -o addr show scope global | awk '{ sub("/.*", "", $4); print $4; exit }') ;;
+    *) host=${bind%:*} ;;
+  esac
+  echo "http://${host:-localhost}:${bind##*:}"
+}
+
+# the server binary asks the running service, with its address and database
+recordings() {
+  # shellcheck source=/dev/null
+  . "$conf"
+  exec "$dir/backend/target/release/$service" "$@"
+}
+
+# the branch it follows, or the tag it stays on
+on() { git -C "$dir" branch --show-current | grep . || git -C "$dir" describe --tags --exact-match 2>/dev/null || true; }
+
+# the menu's update: a recent release, the latest first, or main
+choose_update() {
+  run "Looking for versions" git -C "$dir" fetch --prune --tags origin
+  version=$({
+    git -C "$dir" tag --list 'v*' --sort=-v:refname | head -n 5
+    echo main
+  } | gum choose --header "Update to which version? main is the development version" --header.foreground 99 \
+    --cursor.foreground 99) || return 0
+  sh "$dir/proxmox/install-alpine.sh" "$version"
+}
+
+running() { [ -n "$(query "SELECT 1 FROM history WHERE status = 'recording' LIMIT 1")" ]; }
+
+# the menu's way to the recording commands: pick a recording (running, saving or one of the latest), then what to do
+manage() {
+  # a title is the streamer's: its line breaks would make rows, its other control characters run the terminal's commands
+  # (sed takes U+0080 to U+009F, two bytes each, which tr can't)
+  rows=$(query "SELECT replace(printf('%-6d  %-10s  %-24s  %s', id,
+      CASE status WHEN 'processing' THEN 'converting' WHEN 'done' THEN 'saved' ELSE status END,
+      COALESCE(display_name, login), COALESCE(title, '')), char(10), ' ')
+    FROM history WHERE deleted_at IS NULL
+      AND (status IN ('recording', 'processing') OR id IN (SELECT id FROM history WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 10))
+    ORDER BY status = 'recording' DESC, status = 'processing' DESC, id DESC" | tr -d '\000-\011\013-\037\177' |
+    LC_ALL=C sed "s/$(printf '\302[\200-\237]')//g")
+  [ -n "$rows" ] || { note "No recordings yet."; return; }
+  pick=$(echo "$rows" | gum choose --header "Which recording?" --header.foreground 99 --cursor.foreground 99) || return 0
+  id=${pick%% *}
+  login=$(query "SELECT login FROM history WHERE id = $id")
+  case $(query "SELECT status FROM history WHERE id = $id") in
+    recording) actions="Stop|Stop and remove schedule|Skip the missed parts" ;;
+    processing) actions="Stop converting|Skip the missed parts" ;;
+    done) actions="Transcode now|Move to trash" ;;
+    *) actions="Move to trash" ;;
+  esac
+  action=$(echo "$actions" | tr '|' '\n' | gum choose --header "$pick" --header.foreground 99 --cursor.foreground 99) || return 0
+  case $action in
+    Stop) (recordings stop "$login") ;;
+    "Stop and remove schedule") (recordings stop "$login" --remove) ;;
+    "Skip the missed parts") (recordings skip-fetch "$id") ;;
+    "Stop converting") (recordings stop-converting "$id") ;;
+    "Transcode now") (recordings transcode "$id") ;;
+    "Move to trash") ! confirm "Move recording $id to the trash?" || (recordings delete "$id") ;;
+  esac || true
+}
+
+status() {
+  if rc-service $service status >/dev/null 2>&1; then state="${green}running${reset}"; else state="${red}stopped${reset}"; fi
+  recordings=$(query "SELECT value FROM settings WHERE key = 'download_path'")
+  # the folder appears with the first recording; until then its disk is the parent's
+  disk=${recordings:-/}
+  while [ ! -d "$disk" ]; do disk=$(dirname "$disk"); done
+  printf '  %-12s %s\n' \
+    Service "$state" \
+    Version "$(on) $(git -C "$dir" log -1 --format='(%h from %cs)')" \
+    Open "$(url)" \
+    Recording "$(query "SELECT COUNT(*) FROM history WHERE status = 'recording'") now" \
+    Recordings "${recordings:-?}, $(df -h "$disk" | awk 'NR == 2 { print $4 " free" }')" \
+    Database "$(db)"
+}
+
+restart() {
+  if running && ! confirm "Recordings are running. Restarting cuts them short (the gap is filled from the VOD later). Restart?"; then
+    note "Not restarted."
+    return
+  fi
+  run "Restarting Tapedeck" rc-service $service restart
+  ok "restarted"
+}
+
+logs() {
+  # Ctrl+C stops tail, not the menu
+  trap : INT
+  tail -n 40 -f /var/log/$service.log || true
+  trap - INT
+}
+
+backup() {
+  out=/root/tapedeck-$(date +%Y-%m-%d-%H%M).db
+  # VACUUM INTO makes a consistent copy while the app keeps writing
+  run "Copying the database" sqlite3 "$(db)" "VACUUM INTO '$out'"
+  ok "saved to $out"
+  note "It holds the Twitch credentials, so keep it private."
+}
+
+settings() {
+  bind=$(setting BIND)
+  port=$(ask "Port of the web UI" "${bind##*:}")
+  case $port in '' | *[!0-9]*) fail "$port is not a port" ;; esac
+  if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then fail "$port is not a port"; fi
+  zone=$(ask "Timezone (names recordings, sets the night for transcodes)" "$(cat /etc/timezone 2>/dev/null || echo UTC)")
+  [ -f "/usr/share/zoneinfo/$zone" ] || fail "$zone is not a timezone, try one like Europe/Berlin"
+  sed -i "s|^export BIND=.*|export BIND=${bind%:*}:$port|" "$conf"
+  ln -sf "/usr/share/zoneinfo/$zone" /etc/localtime
+  echo "$zone" >/etc/timezone
+  ok "port $port, timezone $zone"
+  restart
+}
+
+uninstall() {
+  confirm "Remove Tapedeck from this container? Recordings stay where they are." || return 0
+  config=$(setting CONFIG_DIR)
+  keep_db=yes
+  if confirm "Also delete the database (settings, schedules, history) in $config?"; then keep_db=; fi
+  rc-service $service stop >/dev/null 2>&1 || true
+  rc-update del $service default >/dev/null 2>&1 || true
+  rm -f /etc/init.d/$service /etc/conf.d/$service /etc/logrotate.d/$service /var/log/$service.log* /usr/bin/$service
+  [ -n "$keep_db" ] || rm -rf "$config"
+  rm -rf "$dir"
+  ok "Tapedeck removed${keep_db:+, the database is kept in $config}"
+  exit
+}
+
+menu() {
+  fancy || { usage; exit 1; }
+  while true; do
+    header Tapedeck "$(url)"
+    choice=$(gum choose --header "What would you like to do?" --header.foreground 99 --cursor.foreground 99 \
+      Status Recordings Update Logs Restart Settings "Back up the database" Uninstall Quit) || exit 0
+    case $choice in
+      Status) status ;;
+      Recordings) manage ;;
+      Update) (choose_update) || true ;;
+      Logs) logs ;;
+      Restart) restart ;;
+      Settings) (settings) || true ;;
+      "Back up the database") backup ;;
+      Uninstall) uninstall ;;
+      Quit) exit 0 ;;
+    esac
+    printf '\n%sEnter: back to the menu%s' "$dim" "$reset"
+    read -r _
+    clear
+  done
+}
+
+case ${1:-} in
+  "") menu ;;
+  status) status ;;
+  update) shift; exec sh "$dir/proxmox/install-alpine.sh" "$@" ;;
+  logs) logs ;;
+  restart) restart ;;
+  settings) settings ;;
+  backup) backup ;;
+  uninstall) uninstall ;;
+  list | stop | delete | skip-fetch | stop-converting | transcode) recordings "$@" ;;
+  -h | --help) usage ;;
+  *) usage >&2; exit 1 ;;
+esac
+exit
+}
