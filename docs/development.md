@@ -60,11 +60,21 @@ Everything runs on GitHub's own runners. The workflows are in `.github/workflows
 | `pull-request.yml` | pull requests | Checks the title against [Conventional Commits](../CONTRIBUTING.md#pull-requests), and that no [AI tool is credited](../CONTRIBUTING.md#ai-tools) |
 | `release.yml` | `main` | Runs `ci.yml` again, keeps the release pull request up to date, publishes the image and the release |
 | `fuzz.yml` | once a week | Feeds the parsers of everything that comes from outside with random changes of real answers, 15 minutes each |
+| `pinned-versions.yml` | once a week | Opens a pull request for a new version of what Dependabot can't see |
 | `scorecard.yml` | `main`, once a week | Rates the repository with [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/Mindus1/tapedeck) |
 
 The jobs run side by side, and a change to documentation alone skips those that build or test the code. **CI passed** sums them up. Builds are cached on `main`, and pull requests start from there. When a browser test fails, the run keeps Playwright's report with traces as an artifact.
 
-Actions are pinned to commits, jobs get only the permissions they need, and [zizmor](https://docs.zizmor.sh) checks the workflows for mistakes. CodeQL is turned on in the repository's settings. Dependabot opens update pull requests once a week.
+Actions are pinned to commits, jobs get only the permissions they need, and [zizmor](https://docs.zizmor.sh) checks the workflows for mistakes. CodeQL is turned on in the repository's settings.
+
+## Dependency updates
+
+Updates arrive as pull requests and are never merged by themselves. A new version has to be a week old first, by when a compromised one has usually been pulled.
+
+- **Dependabot** (`.github/dependabot.yml`) looks after the crates, the npm packages, the base images with Rust, Node.js, Python and Alpine, the actions, and what CI runs as an image (`.github/tools/Dockerfile`), once a week. It checks Streamlink and yt-dlp every day and waits only two days, because recordings fail until these two know what a platform has changed. Security updates come at once.
+- **`scripts/pinned-versions.py`** looks after what Dependabot can't see, with its checksums: whisper.cpp, s6-overlay, corepack, pnpm and gum. `pinned-versions.yml` runs it once a week. A new pin of that kind goes into the script's list. Closing its pull request turns a version down.
+
+The people who use Tapedeck get an update with the next release.
 
 ## Releases
 
