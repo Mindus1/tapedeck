@@ -253,7 +253,7 @@ pub(super) struct HistoryOut {
     position: Option<f64>,
     /// When the asking viewer last stopped past 90 % of its video, while its position is there.
     watched_at: Option<i64>,
-    /// Another site's address, while its channel is kept; only `web:` keys have one.
+    /// Its channel's own address, while that is kept: another site's, or the page its extension names.
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
 }
@@ -277,8 +277,8 @@ const HISTORY_COLUMNS: &str = concat!(
     picture!("history.login"),
     ", EXISTS(SELECT 1 FROM transcript_segments WHERE history_id = history.id), transcoded, transcode_encoder, transcode_args, original_bytes, ",
     missing!(),
-    ", resolution, previews, previews_at, (SELECT sites.url FROM sites WHERE sites.login = history.login), original_resolution,
-    thumbnail_at"
+    ", resolution, previews, previews_at, (SELECT url FROM sites WHERE login = history.login
+        UNION ALL SELECT url FROM channel_pages WHERE login = history.login), original_resolution, thumbnail_at"
 );
 
 /// What `history_row` needs besides the row, read before the database is locked for the rows.

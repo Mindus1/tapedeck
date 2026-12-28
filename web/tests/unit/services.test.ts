@@ -38,8 +38,13 @@ test("a service that is added is known by its keys and addresses, one that isn't
 
   setServices([...BUILT_IN, DEMO]);
   assert.deepEqual([platformOf("dm:a"), channelUrl("dm:a"), channelUrlText("dm:a", "A")], ["demo", "https://demo.example/a/", "demo.example/a"]);
+  // the page the extension names for a channel comes before the manifest's pattern, which it may leave out
+  const page = "https://www.demo.example/user/a/";
+  assert.deepEqual([channelUrl("dm:a", page), channelUrlText("dm:a", "A", page)], [page, "demo.example/user/a"]);
   assert.ok(!isSiteAddress("https://www.demo.example/a") && isSiteAddress("https://notdemo.example/a"));
   assert.deepEqual([can("demo", "chat"), can("demo", "categories"), qualitiesOf("demo")], [false, false, ["best", "720p", "worst"]]);
+  setServices([...BUILT_IN, { ...DEMO, channel_url: null }]);
+  assert.deepEqual([channelUrl("dm:a"), channelUrl("dm:a", page)], [null, page]);
 });
 
 test("names services in the reader's language where the name isn't a brand", () => {

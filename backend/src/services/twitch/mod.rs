@@ -264,6 +264,9 @@ pub struct User {
     pub login: String,
     pub display_name: String,
     pub profile_image_url: String,
+    /// The channel's page, where its extension names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]

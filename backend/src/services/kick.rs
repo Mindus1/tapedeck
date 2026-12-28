@@ -97,6 +97,7 @@ pub fn parse_channel(key: &str, v: &Value) -> Result<Channel, String> {
         login: key.to_string(),
         display_name: name.to_string(),
         profile_image_url: v["user"]["profile_pic"].as_str().unwrap_or_default().to_string(),
+        url: None,
     };
     let stream = &v["livestream"];
     let live = if stream["is_live"] == true {
@@ -264,7 +265,7 @@ pub async fn lookup(s: &St, key: &str) -> Result<Option<(User, Option<StreamInfo
 
 /// What a channel's key alone tells about it.
 pub fn user(key: &str) -> User {
-    User { id: String::new(), login: key.to_string(), display_name: slug(key).to_string(), profile_image_url: String::new() }
+    User { id: String::new(), login: key.to_string(), display_name: slug(key).to_string(), profile_image_url: String::new(), url: None }
 }
 
 /// Channels whose name matches `query`.

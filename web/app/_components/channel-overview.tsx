@@ -98,8 +98,8 @@ function Channel({ login }: { login: string }) {
   useTitle(name);
 
   const picture = schedules[0]?.profile_image_url ?? history[0]?.profile_image_url ?? null;
-  // another site's; twins are never one
-  const address = schedules[0]?.url ?? history[0]?.url;
+  // another site's, or the page an extension names; the services of twins have neither
+  const address = schedules[0]?.url ?? history[0]?.url ?? profile?.user.url;
   const custom = !!picture?.startsWith("/api/");
   // filtered here, not by the server: the channel's numbers above go by all of its recordings
   const shown = history.filter((h) => status.includes(h.status) && (watched == null || watchedAs(h, watched)));

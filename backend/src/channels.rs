@@ -254,6 +254,14 @@ pub fn save_picture(db: &Connection, login: &str, url: &str) -> rusqlite::Result
     Ok(())
 }
 
+/// Keeps the page an extension names for a channel, unless it names none; whether that is news.
+pub fn save_page(db: &Connection, login: &str, url: Option<&str>) -> rusqlite::Result<bool> {
+    let Some(url) = url else { return Ok(false) };
+    let keep = "INSERT INTO channel_pages(login, url) VALUES (?1, ?2)
+                ON CONFLICT(login) DO UPDATE SET url = excluded.url WHERE url != excluded.url";
+    Ok(db.execute(keep, [login, url])? > 0)
+}
+
 pub fn save_rules(db: &Connection, login: &str, r: &Rules) -> rusqlite::Result<()> {
     if *r == Rules::default() {
         db.execute("DELETE FROM channel_rules WHERE login = ?1", [login])?;

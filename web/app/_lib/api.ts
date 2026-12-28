@@ -39,7 +39,7 @@ export type Service = {
   name: string;
   prefix: string; // what its channels' keys start with, "yt:"; "" for Twitch's
   hosts: string[];
-  channel_url: string | null; // a channel's page, with {channel} for its key without the prefix
+  channel_url: string | null; // a channel's page, with {channel} for its key without the prefix; its own `url` comes first
   qualities: string[];
   built_in: boolean;
   chat: boolean; // its chat is saved, so its channels can be simulcast twins
@@ -174,7 +174,7 @@ export type Schedule = {
   seconds: number; // of the streams, from when they went live
   video_seconds: number; // what the videos have
   twins: string[]; // its simulcast twins, whose chat is saved with its recordings
-  url?: string; // another site's address
+  url?: string; // its own address: another site's, or the page its extension names
 };
 
 // Seconds from the start of the recording.
@@ -259,7 +259,7 @@ export type HistoryEntry = {
   archived?: boolean; // its file is below the archive folder; unset while there is none
   position: number | null; // where you stopped watching, seconds
   watched_at: number | null; // when you last stopped past 90 % of its video, while your position is there
-  url?: string; // another site's address, while its channel is kept
+  url?: string; // its channel's own address (see Schedule), while that is kept
 };
 
 // A stretch the capture missed, in seconds from the start of the recording.
@@ -562,7 +562,7 @@ export type Live = {
   login: string;
   live: boolean | null; // null: another site the polls haven't heard of lately
   stream: { title: string; game_name: string; viewer_count: number; started_at: string } | null;
-  user: { display_name: string; profile_image_url: string };
+  user: { display_name: string; profile_image_url: string; url?: string }; // url: the page its extension names
 };
 
 // What an action reports: a message, optionally with a way to take it back.
