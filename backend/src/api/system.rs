@@ -315,8 +315,9 @@ pub(super) struct ServiceOut {
     problem: Option<Text>,
 }
 
-/// The services, in the order they are listed in; at the end the one for channels whose service isn't installed, while there
-/// are any or recordings of them.
+/// The services, in the order they are listed in: other sites stand for all that have no service of their own, so they come
+/// after the extensions. At the end the one for channels whose service isn't installed, while there are any or recordings of
+/// them.
 pub(super) async fn services_list(State(s): State<St>) -> ApiResult<Vec<ServiceOut>> {
     let missing = {
         let of = super::recordings::of_services(&[Platform::Missing(None)]);
@@ -324,8 +325,8 @@ pub(super) async fn services_list(State(s): State<St>) -> ApiResult<Vec<ServiceO
         s.db.lock().unwrap().query_row(&any, [], |r| r.get::<_, bool>(0))?
     };
     let oauth = has_oauth_token(&s);
-    let platforms =
-        Platform::BUILT_IN.into_iter().chain(services::extension::platforms(&s)).chain(missing.then_some(Platform::Missing(None)));
+    let named = Platform::BUILT_IN.into_iter().filter(|p| *p != Platform::Other).chain(services::extension::platforms(&s));
+    let platforms = named.chain([Platform::Other]).chain(missing.then_some(Platform::Missing(None)));
     Ok(Json(
         platforms
             .map(|p| ServiceOut {
