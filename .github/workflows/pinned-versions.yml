@@ -65,5 +65,10 @@ jobs:
           body="Release notes: $NOTES
 
           Found by the weekly check (\`scripts/pinned-versions.py\`), which waits until a release is a week old. The checks start with **Update branch**, or with **Approve workflows to run** when the branch is up to date."
-          gh pr edit "$branch" --title "$TITLE" --body "$body" 2>/dev/null ||
+          # one that is still open for an older version becomes this one's
+          open=$(gh pr list --head "$branch" --json number --jq '.[].number')
+          if [ -n "$open" ]; then
+            gh pr edit "$open" --title "$TITLE" --body "$body"
+          else
             gh pr create --head "$branch" --title "$TITLE" --body "$body"
+          fi
