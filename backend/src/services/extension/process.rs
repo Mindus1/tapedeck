@@ -545,6 +545,9 @@ pub fn hide(s: &St, manifest: &Manifest, line: &str) -> String {
 pub(super) fn command(program: &Path, data: &Path, what: &str) -> Command {
     let mut command = launcher(program);
     command.arg(what).env_clear().env("HOME", data).current_dir(data).kill_on_drop(true);
+    // Windows calls it this, and Streamlink doesn't start without one
+    #[cfg(windows)]
+    command.env("USERPROFILE", data);
     for name in ["PATH", "TZ", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "SSL_CERT_FILE", "SSL_CERT_DIR"] {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
@@ -957,6 +960,15 @@ mod tests {
         let asked = Instant::now();
         assert!(program.look_up(&s, "xray:b").await.unwrap().is_some() && asked.elapsed() < Duration::from_secs(2));
         assert!(program.round.lock().unwrap().0, "the round goes on");
+    }
+
+    #[tokio::test]
+    #[ignore = "runs python"]
+    async fn a_programs_home_is_its_data_folder() {
+        let s = crate::test_state();
+        let code = "import pathlib\nfor line in lines:\n    if 'id' in line: say(id=line['id'], channel='x' if pathlib.Path.home().samefile('.') else 'y')\n";
+        let program = scripted(&s, "papa4", code);
+        assert_eq!(program.resolve("x").await, Ok(Some("papa4:x".into())));
     }
 
     #[tokio::test]
