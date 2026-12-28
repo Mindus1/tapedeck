@@ -1,9 +1,9 @@
 import { type ComponentType, type CSSProperties, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { api, type BadgePicture, type ChatMessage } from "../_lib/api";
-import { chatKeys, chatPlatform, clock, serverText } from "../_lib/format";
+import { chatKeys, clock, serverText } from "../_lib/format";
 import { type T, useT } from "../_lib/i18n";
 import { nameColor } from "../_lib/name-color";
-import { type Platform, serviceName } from "../_lib/services";
+import { chatPlatform, type Platform, serviceName, serviceOf } from "../_lib/services";
 import { CheckIcon, CloseIcon, GemIcon, GiftIcon, PlatformIcon, RibbonIcon, SearchIcon, ShieldIcon, VideoIcon } from "./icons";
 import { useShell } from "./shell";
 import { atEnd, button, Filter, marked, panel, SearchField, Skeleton } from "./ui";
@@ -12,9 +12,11 @@ type EmoteMap = Map<string, string>; // emote name → image URL
 type BadgeMap = Map<string, BadgePicture>; // a Twitch badge's "set/version" → its picture
 
 // Third-party emotes of a channel (7TV for Twitch and Kick, BTTV and FFZ for Twitch only) plus the global ones (BTTV
-// doesn't run on Kick), by name. Loaded in the browser from their public APIs; any that fail are just shown as text.
+// doesn't run on Kick), by name; none for an extension's service, where nobody has them. Loaded in the browser from their
+// public APIs; any that fail are just shown as text.
 async function thirdPartyEmotes(platform: Platform, userId: string | null): Promise<EmoteMap> {
   const map: EmoteMap = new Map();
+  if (!serviceOf(platform)?.built_in) return map;
   const get = (url: string) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   type SevenTv = { emotes?: { name: string; data: { host: { url: string } } }[] };
   type Bttv = { id: string; code: string }[];
@@ -370,7 +372,7 @@ export function ChatReplay({
             label={t("Show")}
             value={only}
             options={(
-              [["all", t("All messages")], ...services.map((s) => [s.id, serviceName(s.id, t)]), ["paid", t("Super Chats")]] as [Only, string][]
+              [["all", t("All messages")], ...services.map((s) => [s.id, serviceName(s.id, t)]), ["paid", platforms.has("youtube") ? t("Super Chats") : t("Paid messages")]] as [Only, string][]
             ).filter(([v]) => v === "all" || v === only || (v === "paid" ? paid : merged && platforms.has(v)))}
             onChange={setOnly}
           />

@@ -321,8 +321,8 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
   // a player that gave up, or a recording moved to the trash meanwhile, brings back the page
   const inTheater = theater && (saved || live);
   const hasChat = !!heat?.counts.some((n) => n > 0);
-  // where a service's chat is never saved there is nothing to wait for either
-  const chats = can(platformOf(h.login), "chat");
+  // where a service's chat is never saved there is nothing to wait for either; what one saved that was removed is still there
+  const chats = hasChat || can(platformOf(h.login), "chat");
   // the server reports how far the cut is; until its first report, it has just begun
   const clipPercent = h.progress?.step === "clipping" ? h.progress.percent : cutting ? 0 : null;
 

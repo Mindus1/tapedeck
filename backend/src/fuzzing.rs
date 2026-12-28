@@ -1,6 +1,10 @@
 //! What the fuzz targets (fuzz/) feed with anything at all: the functions that read what others write, such as chat
 //! lines, playlists, titles and the services' answers. None of them may panic.
-use crate::{ai, capture, chat, kick, naming, services::Platform, sites, transcribe, twitch, youtube};
+use crate::{
+    ai, capture, chat, kick, naming,
+    services::{Platform, extension},
+    sites, transcribe, twitch, youtube,
+};
 use serde_json::Value;
 use std::path::Component;
 
@@ -43,6 +47,7 @@ pub fn json(input: &Value) {
     ai::parse_summary(input);
     ai::parse_transcription(input, 60.0);
     let _ = kick::parse_channel("kick:anna", input);
+    extension::parse_message(input, "demo", 0);
     kick::parse_followed(input);
     kick::parse_search(input);
     kick::parse_video(input);

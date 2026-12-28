@@ -28,7 +28,6 @@ import {
   usd,
   timeOfDay,
   transcodeText,
-  twinInput,
   usualStep,
   viewerLine,
   viewerSpot,
@@ -133,13 +132,6 @@ test("finds a moment of the video again once gaps before it were filled in", () 
   const now = { started_at: 940, gaps: [gap(0, 60, 0, true), gap(160, 260, 160, true), gap(360, 460, 360)] };
   assert.deepEqual([50, 150, 250].map((secs) => movedTo(secs, before, now)), [110, 310, 410]);
   assert.deepEqual([50.25, 100, 250].map((secs) => movedTo(secs, before, before)), [50.25, 100, 250]);
-});
-
-test("reads a simulcast twin's field as a channel on that platform", () => {
-  assert.deepEqual(
-    [twinInput("kick", " xqc "), twinInput("youtube", "LofiGirl"), twinInput("twitch", "vexa"), twinInput("kick", "kick.com/xqc")],
-    ["kick:xqc", "@LofiGirl", "vexa", "kick.com/xqc"],
-  );
 });
 
 test("formats lengths, clock times and sizes", () => {

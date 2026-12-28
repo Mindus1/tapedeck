@@ -1,9 +1,9 @@
 import { type ReactNode, useCallback, useRef, useState } from "react";
 import { api, type ChannelResult, type Policy, type Retention, type Rules, type RulesWithDefaults, type StorageSettings, type Transcoding } from "../_lib/api";
-import { serverText, twinInput } from "../_lib/format";
+import { serverText } from "../_lib/format";
 import { type T, useT } from "../_lib/i18n";
 import { useKept, useLive } from "../_lib/use-live";
-import { can, channelUrlText, type Platform, platformOf, serviceName } from "../_lib/services";
+import { can, type Platform, platformOf, serviceName, twinInput, twinText } from "../_lib/services";
 import { useActions } from "./actions";
 import { ChevronIcon, SearchIcon } from "./icons";
 import { ChannelOption } from "./record-dialog";
@@ -196,14 +196,6 @@ function RuleField({
   );
 }
 
-// The services a channel can have a simulcast twin on (one each), and what to type.
-// English source strings; show them with t()
-const TWIN_HINT: Record<Platform, string> = {
-  twitch: "Channel name or link, for its chat",
-  youtube: "@handle or link, for its chat",
-  kick: "Channel name or link, for its chat",
-};
-
 // What a channel is called, to search other platforms for: without a key's prefix or a handle's @, and never a
 // YouTube channel id, which is all a YouTube channel without a handle has as its name here.
 const searchable = (name: string) => {
@@ -233,8 +225,8 @@ function TwinField({
   const term = value.trim() || searchable(name);
   const search = async () => {
     const mine = ++latest.current;
-    // YouTube has no search by name: a name is looked up as a handle
-    const q = platform === "youtube" ? twinInput(platform, term) : term;
+    // without a search by name, a name is looked up as the channel's: on YouTube as a handle
+    const q = can(platform, "search") ? term : twinInput(platform, term);
     const answer = await api<ChannelResult[]>(`/search/channels?q=${encodeURIComponent(q)}&platform=${platform}`).then(
       // a pasted link can point at another platform's channel
       (list) => ({ list: list.filter((c) => platformOf(c.broadcaster_login) === platform) }),
@@ -250,7 +242,7 @@ function TwinField({
           <Label text={t("Same streams on {service} (simulcast)", { service })}>
             <input
               className={field}
-              placeholder={t(TWIN_HINT[platform])}
+              placeholder={platform === "youtube" ? t("@handle or link, for its chat") : t("Channel name or link, for its chat")}
               value={value}
               onChange={(e) => {
                 latest.current++;
@@ -285,7 +277,7 @@ function TwinField({
                     c={c}
                     onClick={() => {
                       // as a saved twin shows, and the server reads it back without a lookup
-                      onChange(channelUrlText(c.broadcaster_login, ""));
+                      onChange(twinText(c.broadcaster_login));
                       setFound(null);
                     }}
                   />
@@ -356,7 +348,9 @@ function RulesForm({
 }) {
   const { act } = useActions();
   const { t } = useT();
-  const { settings } = useShell();
+  const { settings, services } = useShell();
+  // a channel can have a simulcast twin on each of them
+  const chats = services.filter((s) => s.chat).map((s) => s.id);
   // where recordings can go: the download path, then the root folders added to it
   const roots = settings ? [settings.download_path, ...settings.root_folders.map((r) => r.path)] : [];
   // as last saved, to tell what isn't
@@ -386,10 +380,10 @@ function RulesForm({
     titles: onOff(initial.track_titles),
     // "": unset. A service's Normal is unset; a channel's is 0, which overrides a service's High or Low.
     priority: initial.priority == null || (!defaults && initial.priority === 0) ? "" : String(initial.priority),
-    // by platform, as typed; "": none
+    // by platform, as typed; "": none. One whose service isn't installed has no field, and stays under its key
     twins: Object.fromEntries([
-      ...Object.keys(TWIN_HINT).map((p) => [p, ""]),
-      ...initial.twins.map((key) => [platformOf(key), channelUrlText(key, "")]),
+      ...chats.map((p) => [p, ""]),
+      ...initial.twins.map((key) => [platformOf(key) === "missing" ? key : platformOf(key), twinText(key)]),
     ]) as Record<Platform, string>,
   });
   const [form, setForm] = useState(saved);
@@ -626,10 +620,10 @@ function RulesForm({
           )}
         </Group>
         {chat && (
-          <Group title="Chat" set={[form.chat, ...(channel ? Object.values(form.twins) : [])]} open={open} onOpen={onOpen}>
+          <Group title="Chat" set={[form.chat, ...(channel ? chats.map((p) => form.twins[p] ?? "") : [])]} open={open} onOpen={onOpen}>
             <OnOff label={t("Save the chat")} value={form.chat} fallback={fallback(defaults?.chat, true)} onChange={(chat) => update({ chat })} />
             {channel &&
-              Object.keys(TWIN_HINT).filter((p) => p !== platform).map((p) => (
+              chats.filter((p) => p !== platform).map((p) => (
                 <TwinField
                   key={p}
                   platform={p}

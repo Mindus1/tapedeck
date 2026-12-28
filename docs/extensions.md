@@ -4,12 +4,13 @@
 
 Twitch, YouTube, Kick and any site that Streamlink or yt-dlp supports are built into Tapedeck. An **extension** adds another service: Tapedeck then lists its channels, checks them, records them and shows them like the built-in ones.
 
-An extension is two things: a **manifest**, which describes the service, and a **program**, which Tapedeck runs in two ways:
+An extension is two things: a **manifest**, which describes the service, and a **program**, which Tapedeck runs in up to three ways:
 
 - `program serve` answers the question "which of these channels are live?"
 - `program capture` sends the video of one stream.
+- `program chat` sends what is written in its chat, if your extension offers that.
 
-Everything else stays Tapedeck's work: schedules, rules, parts and gaps, joining, chapters, the library, notifications, disk space, the interface. You can write the program in any language. The example is about 150 lines of Python without a single dependency.
+Everything else stays Tapedeck's work: schedules, rules, parts and gaps, joining, chapters, the library, notifications, disk space, the interface. You can write the program in any language. The example is about 165 lines of Python without a single dependency.
 
 - [Try the example](#try-the-example)
 - [Make it your own](#make-it-your-own)
@@ -17,6 +18,7 @@ Everything else stays Tapedeck's work: schedules, rules, parts and gaps, joining
 - [The manifest](#the-manifest)
 - [`program serve`](#program-serve)
 - [`program capture`](#program-capture)
+- [`program chat`](#program-chat)
 - [Good manners](#good-manners)
 - [Testing and finding mistakes](#testing-and-finding-mistakes)
 - [Publish it](#publish-it)
@@ -37,12 +39,14 @@ ffmpeg -nostdin -loglevel error -re -f lavfi -i testsrc2=s=1280x720:r=30 -f lavf
 python3 -m http.server 9000
 ```
 
-**2. Install the extension.** Copy the folder into Tapedeck's config folder and restart Tapedeck:
+**2. Install the extension.** Copy the folder into Tapedeck's config folder:
 
 ```bash
 mkdir -p config/extensions
 cp -r docs/examples/demo config/extensions/
 ```
+
+Then press **Reload** under *Settings › Extensions*. Tapedeck reads the folder again, without a restart (0.2.0 needs one).
 
 **3. Set it up.** *Settings › Services* now has **Demo**. Enter `http://127.0.0.1:9000` as the server and save.
 
@@ -55,6 +59,12 @@ cp -r docs/examples/demo config/extensions/
 | `false` | the stream is over: the recording is saved |
 | `"break"` | the stream can't be recorded right now: the recording waits, and goes on in the same file once it is `true` again |
 
+And write something into its chat, which the recording's page shows beside the video a few seconds later:
+
+```bash
+echo '{"user": "Mia", "text": "Good morning!"}' >> anna.chat
+```
+
 > [!TIP]
 > If Tapedeck runs in Docker, `127.0.0.1` is the container itself. Use your computer's address in the network instead, in `anna.json` and in the settings.
 
@@ -65,7 +75,10 @@ cp -r docs/examples/demo config/extensions/
 3. In `1.0.0/program`, change `check()`: ask your service about one channel and return its state.
 4. Change `resolve()`, so a pasted link finds the channel.
 5. If ffmpeg can open your service's streams, `capture()` can stay as it is.
-6. Restart Tapedeck. *Settings › Backup and system* shows the log, with every line your program writes to stderr.
+6. Change `chat()` so it reads your service's chat, or remove it and the `"chat": true` in `installed.json`.
+7. Press **Reload** under *Settings › Extensions*, now and after every change. *Settings › Backup and system* shows the log, with every line your program writes to stderr.
+
+**Reload** starts every program anew. What is being recorded meanwhile goes on with the old one. If a changed `installed.json` can't be used, what ran before stays in service, and the page says what is wrong.
 
 ## The folder
 
@@ -102,6 +115,7 @@ The program is **one file** that the system can run: a script with a first line 
   "channel_url": "https://demo.example/{channel}",
   "qualities": ["best", "720p", "worst"],
   "categories": true,
+  "chat": true,
   "placeholder_title": "{channel}'s stream",
   "about": { "en": "Records …", "de": "Nimmt … auf" },
   "settings": [
@@ -122,6 +136,7 @@ The program is **one file** that the system can run: a script with a first line 
 | `hosts` | | The service's domains. A link to one of them, or to a subdomain, belongs to your extension. |
 | `channel_url` | | A channel's page, with `{channel}`; `https` only. Leave it out if no single pattern fits all channels, and send each one's [`page`](#check) instead. |
 | `categories` | | Whether streams have a category (a game, a topic). It turns on the rule "Only these categories". |
+| `chat` | | Whether your program can read the chat, see [`program chat`](#program-chat). It is then saved with every recording unless a channel's rules say otherwise, and channels can be [simulcast twins](features.md#what-gets-recorded). Tapedeck 0.2.0 and older ignore it. |
 | `placeholder_title` | | The title you send while the service doesn't tell the real one, with `{channel}`. Tapedeck replaces it as soon as there is a real title. |
 | `about` | | What *Settings* says about the service: what it needs, what it can't do |
 | `settings` | | What the user can set, see below |
@@ -229,6 +244,7 @@ A line that makes no sense, like a `live` one without a stream id, costs only th
 | `viewers` | how many are watching |
 | `started_at` | when it began, in Unix seconds; leave it out if you only know when you first saw it |
 | `capture` | up to 8 KB of whatever you need to start the capture, such as the stream's address. It comes back to `program capture`, and is never logged or shown. |
+| `chat` | the same for the chat, such as the number of its room. It comes back to `program chat`. |
 
 > [!NOTE]
 > **No stream id?** Use the start time. If the service doesn't tell that either, use the time you first saw the stream. `recording` helps you keep it: it is the recording Tapedeck still has open for the channel, with the stream id you gave (`stream`) and when it began (`since`). After a restart you remember nothing, but Tapedeck does.
@@ -292,6 +308,38 @@ Tapedeck passes the question to `serve` and writes the answer to your stdin:
 
 Ask for one at a time. `null` means that there is none right now: try again a little later, or give up with an exit code other than 0. If the channel isn't live any more, your stdin closes.
 
+## `program chat`
+
+Only with `"chat": true` in the manifest. Tapedeck runs one process for each channel whose chat a recording saves: its own, and those of its simulcast twins, which may be on your service while another one's stream is recorded. Its first line of input says which chat:
+
+```json
+{"channel": "anna", "stream": "42", "chat": "room 7", "since": 1793548800.25, "settings": {"…": "…"}, "data": "…"}
+```
+
+`chat` is what your latest answer about the channel had in its stream, or an empty text. Then write one line to **stdout** for each message, as soon as it is there:
+
+```json
+{"sent_at": 1793548812.5, "user": "Mia", "text": "Good morning :wave:", "color": "#1e90ff", "badges": ["moderator"], "emoji": {":wave:": "https://demo.example/wave.png"}}
+```
+
+| Field | |
+|---|---|
+| `user` | required: who wrote it, up to 100 bytes |
+| `text` | what they wrote, up to 2,000 bytes; it can only be missing with a `kind` or an `amount` |
+| `sent_at` | when, in Unix seconds, with decimals if you have them. Without it, it is the moment the line arrives. |
+| `color` | the color of the name, like `#1e90ff`, if the service has one |
+| `badges` | any of `broadcaster`, `moderator`, `vip`, `subscriber`, `member`, `founder` and `verified` |
+| `emoji` | the pictures in the text: each word that is one, with its `https` address |
+| `amount` | what was paid with the message, as the service writes it (`"5 €"`), up to 40 bytes. It makes the message stand out, and the seek bar marks it. |
+| `kind` | `member` for someone who became one, `gift` for something given to others |
+
+- **Messages from `since` or before** are left out. That is when the recording started or, if the program runs again, when the last message was written that is saved. So you can send the latest messages when you connect, and if your service keeps older ones, all that were written after `since`. Send them in the order they were written.
+- **Each message once.** Within one run, Tapedeck doesn't look for repeated ones.
+- **End when the stream is over.** Tapedeck starts you again with the channel's next one. It may not notice by itself that a twin's stream has changed.
+- **stdin stays open,** as with `capture`: when it closes, end within 5 seconds. That happens when the recording is over, but also when its rules change or your extension is updated.
+- **If the program ends by itself**, Tapedeck starts it again while the channel is live, after 5 seconds at the earliest and up to 5 minutes later if it keeps ending soon after its start. So when the connection breaks, you can just end, with an exit code other than 0 if something went wrong. A chat may be quiet for hours, so only you can tell when a connection is dead.
+- **stderr** is for the log.
+
 ## Good manners
 
 - **Be gentle.** Space out your requests, and send several channels in one if the service allows it.
@@ -303,7 +351,7 @@ Ask for one at a time. `null` means that there is none right now: try again a li
 
 ## Testing and finding mistakes
 
-**Without Tapedeck.** Both commands are ordinary programs, so you can talk to them in a terminal:
+**Without Tapedeck.** All three commands are ordinary programs, so you can talk to them in a terminal:
 
 ```bash
 cd config/extensions/demo/1.0.0
@@ -320,16 +368,24 @@ cd config/extensions/demo/1.0.0
 
 ffprobe should list a video and an audio stream. It hangs up once it knows enough, so errors from ffmpeg after that are fine.
 
+What you append to `anna.chat` meanwhile comes out as messages here:
+
+```bash
+(echo '{"channel": "anna", "stream": "1", "chat": "", "since": 0, "settings": {"server": "http://127.0.0.1:9000", "token": ""}, "data": "."}'
+ sleep 30) | ./program chat
+```
+
 **With Tapedeck.** *Settings › Services › (your service)* shows what is wrong: that the program can't start, why it stopped, or the `problem` you sent. *Settings › Backup and system* has the log; at the level *debug* it also has the `error` of every `unknown`.
 
 | If … | look at |
 |---|---|
-| the service doesn't appear | *Settings › Extensions* after a restart: what is wrong with the manifest stands beside its name, and in the log |
+| the service doesn't appear | *Settings › Extensions* after **Reload**: what is wrong with the manifest stands beside its name, and in the log |
 | "The extension's program can't start: Permission denied" | `chmod +x program`; and whether the config folder is mounted with `noexec` |
 | "it sent a line that isn't an answer" | something else writes to stdout: a stray `print`, or a library that logs there. Only answers belong there. |
 | "no answer for 120 s" | a request that was never answered to the end: an error in a thread, for instance, so that the `done` never came |
 | Tapedeck says "didn't answer", but you did | the output is still in a buffer: flush after every line (`print(…, flush=True)`) |
 | a recording never starts though the channel is `live` | the capture's lines in the log, and the second command above |
+| the chat stays empty | the log, and the third command above. A line that isn't a message is logged once for each run. |
 | the recording splits in two | the stream's `id` changed while it went on |
 
 ## Publish it
@@ -356,7 +412,7 @@ For the next version, change the files and write the next release. Whoever has y
 > [!TIP]
 > Try a catalog before you publish it, in a copy of the repository: put your program into `dist/any`, run `python3 publish.py 1.0.0 http://127.0.0.1:9100/dist dist` and `python3 -m http.server 9100`, and add `http://127.0.0.1:9100/catalog.json` in Tapedeck. Plain `http` works only for the computer Tapedeck runs on. With Docker that is the container, so run Tapedeck for this [from its source](development.md).
 
-**An update while a recording runs** leaves that capture to the old program, but its questions for a [new address](#a-new-address) go to the new one. So what `capture` means has to stay the same, or the capture ends and the next one starts with the new version.
+**An update while a recording runs** leaves that capture to the old program, but its questions for a [new address](#a-new-address) go to the new one. So what `capture` means has to stay the same, or the capture ends and the next one starts with the new version. A chat goes on with the new program as soon as the old one has ended.
 
 **An automatic update** is tried before it replaces anything: Tapedeck starts the new `program serve` beside the one that is running, in the same `data` folder, and sends it a `check` of all the channels, whose list is empty if there are none. Every channel needs an answer, where `unknown` is one. If a line can't be used, a channel is left out, the `done` doesn't come (nothing for 2 minutes, or not within 10), or Tapedeck stops meanwhile, the old version stays, Tapedeck tells the user why, and that version isn't tried again: fix it in a new one. So leave what is in `data` in a form that the version before can still read, and don't lock it. A version with a setting that the one before didn't have is never installed automatically, as someone may have to fill it in.
 
@@ -410,7 +466,8 @@ Whatever your program sends is checked like any other input from outside, and it
 
 | | |
 |---|---|
-| One line | up to 1 MB |
+| One line | up to 1 MB, a chat message up to 64 KB |
+| Chat messages | up to 60,000 in a minute, then the program is ended and started again |
 | No line for a request for 2 minutes | the program is ended and started again |
 | The program ends | the next check starts it again, after 5 seconds at the earliest, then after 10, 20 … up to 5 minutes; a finished check sets that back |
 | `urgent`, `resolve`, `renew` | 20 seconds, then only that request fails |
@@ -419,6 +476,6 @@ Whatever your program sends is checked like any other input from outside, and it
 
 ## What extensions can't do yet
 
-Chat, a search by name, lists of past streams, filling gaps from them, and importing followed channels are for the built-in services only. A service without them works fine: Tapedeck leaves out what it can't do.
+A search by name, lists of past streams, filling gaps from them, and importing followed channels are for the built-in services only. A service without them works fine: Tapedeck leaves out what it can't do.
 
 If your service needs one of them, or something here is unclear, [open an issue](https://github.com/Mindus1/tapedeck/issues/new/choose).

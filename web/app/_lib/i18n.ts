@@ -900,6 +900,7 @@ const de: Record<string, string> = {
     "{twin} nimmt diese Streams schon auf. Der Chat dieses Kanals wird mitgespeichert.",
   "All messages": "Alle Nachrichten",
   "Super Chats": "Super Chats",
+  "Paid messages": "Bezahlte Nachrichten",
   Show: "Anzeigen",
   "Any category, e.g. Gaming, Music": "Jede Kategorie, z. B. Gaming, Music",
   "Days the channel announced": "Angekündigte Tage des Kanals",
@@ -1668,6 +1669,12 @@ const de: Record<string, string> = {
     "Eine Erweiterung ist ein Programm, das mit den Rechten von Tapedeck läuft: Es kann Einstellungen, Konto-Tokens und Aufnahmen lesen. {guide}",
   "How to write one": "So schreibt man eine",
   "No extensions installed.": "Keine Erweiterungen installiert.",
+  "Reload": "Neu laden",
+  "Reads the extensions' folder again, for what you put there or changed by hand":
+    "Liest den Ordner der Erweiterungen neu ein, nach Änderungen von Hand",
+  "Extensions reloaded": "Erweiterungen neu geladen",
+  "What is in its folder now can't be used, so it goes on as it was: {reason}":
+    "Was jetzt in ihrem Ordner liegt, ist nicht nutzbar, daher läuft sie weiter wie zuvor: {reason}",
   "put in its folder by hand": "von Hand in den Ordner gelegt",
   "from {catalog}": "aus {catalog}",
   "from {catalog}, which isn't on the list: no updates": "aus {catalog}, nicht mehr in der Liste: keine Updates",

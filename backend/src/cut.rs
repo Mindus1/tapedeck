@@ -1053,7 +1053,7 @@ mod tests {
     #[test]
     fn a_split_keeps_every_second_once() {
         // a placeholder isn't shown: the title before it goes on
-        crate::services::extension::tests::registered("victor2");
+        crate::services::extension::tests::registered("victor2", serde_json::json!({}));
         for login in ["vexa", "victor2:vexa"] {
             let db = seeded();
             db.execute("UPDATE history SET login = ?1", [login]).unwrap();

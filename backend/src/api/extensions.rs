@@ -172,6 +172,15 @@ pub(super) async fn remove_extension(State(s): State<St>, Path(id): Path<String>
     Ok(list_extensions(State(s)).await)
 }
 
+pub(super) async fn reload_extensions(State(s): State<St>) -> ApiResult<ExtensionsOut> {
+    let task = {
+        let s = s.clone();
+        tokio::spawn(async move { store::reload(&s).await })
+    };
+    task.await?;
+    Ok(list_extensions(State(s)).await)
+}
+
 #[derive(Deserialize)]
 pub(super) struct ExtensionSettings {
     /// By the settings' keys; one that isn't there stays. An empty secret keeps the stored one, too.
@@ -338,6 +347,7 @@ mod tests {
             (Method::GET, "/extensions"),
             (Method::POST, "/extensions/available"),
             (Method::POST, "/extensions"),
+            (Method::POST, "/extensions/reload"),
             (Method::PUT, "/extensions/settings"),
             (Method::DELETE, "/extensions/demo"),
             (Method::POST, "/extensions/catalogs"),
@@ -360,7 +370,7 @@ mod tests {
         let found = services.as_array().unwrap().iter().find(|p| p["id"] == "romeo2").unwrap();
         assert_eq!(
             (&found["prefix"], &found["built_in"], &found["chat"], &found["held"]),
-            (&json!("romeo2:"), &json!(false), &json!(false), &json!({}))
+            (&json!("romeo2:"), &json!(false), &json!(true), &json!({}))
         );
         assert_eq!(call(&s, "PUT", "/services/romeo2/rules", Some(json!({ "min_minutes": 5 })), None).await.status, StatusCode::OK);
         assert_eq!(crate::channels::rules(&s.db.lock().unwrap(), "romeo2:anna").min_minutes, Some(5));

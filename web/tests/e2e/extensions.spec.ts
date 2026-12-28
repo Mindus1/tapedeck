@@ -2,11 +2,11 @@
 // catalog on this computer.
 import type { Page } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { answerWith, confirm, expect, meAs, panelOf, schedule, setSetting, stubChannels, test } from "./fixtures";
+import { answerWith, confirm, dir, expect, meAs, panelOf, saveRules, schedule, seedRecording, setSetting, stubChannels, test } from "./fixtures";
 
 const DEMO = join(process.cwd(), "..", "docs", "examples", "demo");
 const { manifest } = JSON.parse(readFileSync(join(DEMO, "installed.json"), "utf8"));
@@ -110,6 +110,80 @@ test("an extension is installed from a catalog, updated and removed", async ({ p
   shop.close();
 });
 
+test("the extensions' folder is read again without a restart", async ({ page, errors }) => {
+  const folder = join(dir, "config", "extensions", "demo");
+  await page.goto("/settings?section=extensions");
+  const installed = panelOf(page, "Installed");
+  await expect(installed.getByText("No extensions installed.")).toBeVisible();
+  cpSync(DEMO, folder, { recursive: true });
+  const reload = installed.getByRole("button", { name: "Reload" });
+  await reload.click();
+  await expect(page.getByText("Extensions reloaded")).toBeVisible();
+  await expect(installed.getByText("put in its folder by hand")).toBeVisible();
+  // its service is there at once, in a folded part of the menu
+  await expect(page.getByRole("navigation", { name: "Settings" }).locator('a[href$="section=demo"]')).toHaveCount(1);
+
+  writeFileSync(join(folder, "installed.json"), JSON.stringify({ version: "1.0.0", manifest: { ...manifest, qualities: [] } }));
+  await reload.click();
+  await expect(installed.getByText('so it goes on as it was: qualities has to begin with "best"', { exact: false })).toBeVisible();
+  await expect(installed.getByRole("listitem")).toHaveCount(1);
+  rmSync(folder, { recursive: true });
+  await reload.click();
+  await expect(installed.getByText("No extensions installed.")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("an extension's chat is replayed and its channels can be simulcast twins, which outlasts its removal", async ({ page }) => {
+  const shop = await catalog();
+  shop.publish("1.0.0");
+  await page.request.post("/api/extensions/catalogs", { data: { address: shop.address } });
+  await page.request.post("/api/extensions", { data: { catalog: shop.address, id: "demo" } });
+  const id = seedRecording({
+    login: "demo:anna",
+    name: "Anna",
+    title: "Chatted elsewhere",
+    chat: [
+      { at: 0, user: "mia", text: "good morning", src: "demo", badges: "moderator" },
+      { at: 0.1, user: "bo", text: "", src: "demo", kind: "gift", amount: "5 €" },
+    ],
+  });
+  await page.goto(`/watch?id=${id}&t=2`);
+  const chat = panelOf(page, "Chat replay");
+  await expect(chat.getByRole("listitem")).toHaveText([/Moderatormia: good morning$/, /bo5 €$/]);
+  await chat.getByLabel("Show").selectOption({ label: "Paid messages" });
+  await expect(chat.getByRole("listitem")).toHaveCount(1);
+
+  // a twin by its name, which the extension reads
+  await stubChannels(page);
+  await page.goto("/channel?name=twinned");
+  await page.getByText("Chat", { exact: true }).click();
+  const twin = page.getByLabel("Same streams on Demo (simulcast)");
+  await twin.fill("Anna");
+  await saveRules(page);
+  await page.reload();
+  await expect(twin).toHaveValue("demo:anna");
+  // each is linked to its own page, also where the extension names one
+  const user = { display_name: "Anna", profile_image_url: "", url: "https://demo.example/user/anna" };
+  await page.route("**/api/live?*", (route) => route.fulfill({ json: { login: "demo:anna", live: false, stream: null, user } }));
+  await page.goto("/channel?name=demo:anna");
+  const header = page.locator("section").first();
+  await expect(header.getByRole("link", { name: "demo.example/user/anna" })).toHaveAttribute("href", user.url);
+  await expect(header.getByRole("link", { name: "twitch.tv/twinned" })).toHaveAttribute("href", "https://www.twitch.tv/twinned");
+  await page.goto("/channel?name=twinned");
+
+  await page.request.delete("/api/extensions/demo");
+  await page.reload();
+  await page.getByText("Chat", { exact: true }).click();
+  await expect(twin).toHaveCount(0);
+  await page.getByLabel("Same streams on Kick (simulcast)").fill("twinned");
+  await saveRules(page);
+  const rules = await (await page.request.get("/api/channels/twinned/rules")).json();
+  expect(rules.twins.toSorted()).toEqual(["demo:anna", "kick:twinned"]);
+  await page.goto(`/watch?id=${id}&t=2`);
+  await expect(chat.getByRole("listitem")).toHaveCount(2);
+  shop.close();
+});
+
 test("an update that waits is marked until it is installed, and can be left to Tapedeck", async ({ page, errors }) => {
   const shop = await catalog();
   shop.publish("1.0.0");
@@ -151,10 +225,13 @@ test("an update that waits is marked until it is installed, and can be left to T
   setSetting("extension_found_demo", "1.2.0");
   await page.goto("/");
   await expect(mark).toBeVisible();
+  // not the menu of a recording called "Recorded …"
+  const record = page.getByRole("button", { name: /^Record\b/ });
+  await expect(record.first()).toBeVisible();
   await meAs(page, { role: "viewer" });
   await page.reload();
   await expect(main.getByRole("link", { name: "Settings" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Record" })).toHaveCount(0);
+  await expect(record).toHaveCount(0);
   await expect(mark).toHaveCount(0);
   expect(errors).toEqual([]);
   shop.close();

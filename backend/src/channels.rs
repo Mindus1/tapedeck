@@ -133,19 +133,26 @@ impl Rules {
     }
 }
 
-/// Whether `login` and its `twins` can be one simulcast: one channel per platform, no other site or service
-/// without a chat, and schedules on at most one of them (named in `scheduled`), which records it while
-/// the others are sources of chat.
+/// Whether a channel can become part of a simulcast. One that is stays in it, also while its service isn't installed or
+/// has no chat any more.
+pub fn can_twin(login: &str) -> Result<(), String> {
+    match Platform::of(login) {
+        Platform::Other => Err("Other sites can't be twins".into()),
+        Platform::Missing(_) => Err("This service isn't installed".into()),
+        p if !p.has_chat() => Err(format!("{} channels can't be twins", p.name())),
+        _ => Ok(()),
+    }
+}
+
+/// Whether `login` and its `twins` can be one simulcast: one channel per platform, no other site, and schedules on at most
+/// one of them (named in `scheduled`), which records it while the others are sources of chat.
 pub fn group_ok(login: &str, twins: &[String], scheduled: &[String]) -> Result<(), String> {
-    let platforms: Vec<Platform> = std::iter::once(login).chain(twins.iter().map(String::as_str)).map(Platform::of).collect();
+    // by what their keys start with, which tells services apart that aren't installed, too
+    let platforms: Vec<Option<&str>> = std::iter::once(login).chain(twins.iter().map(String::as_str)).map(crate::chat::src_of).collect();
     if twins.is_empty() {
         Ok(())
-    } else if platforms.contains(&Platform::Other) {
+    } else if std::iter::once(login).chain(twins.iter().map(String::as_str)).any(|key| Platform::of(key) == Platform::Other) {
         Err("Other sites can't be twins".into())
-    } else if platforms.iter().any(|p| matches!(p, Platform::Missing(_))) {
-        Err("This service isn't installed".into())
-    } else if let Some(p) = platforms.iter().find(|p| !p.has_chat()) {
-        Err(format!("{} channels can't be twins", p.name()))
     } else if platforms[1..].contains(&platforms[0]) {
         Err("A twin has to be on another platform".into())
     } else if platforms.iter().enumerate().any(|(i, p)| platforms[..i].contains(p)) {
@@ -725,6 +732,15 @@ mod tests {
         assert_eq!(ok("vexaplays", &["web:example.tv-vexa"], &[]), Err("Other sites can't be twins".into()));
         assert_eq!(ok("web:example.tv-vexa", &["vexaplays"], &[]), Err("Other sites can't be twins".into()));
         assert!(ok(yt, &["vexaplays", "kick:vexa"], &["VexaPlays"]).is_ok()); // one of them records
+        // an extension's, if it saves the chat; one that is a twin stays one also without
+        crate::services::extension::tests::registered("hotel3", serde_json::json!({}));
+        crate::services::extension::tests::registered("india3", serde_json::json!({ "chat": false }));
+        assert!(ok("vexaplays", &["hotel3:vexa", "india3:vexa", "zx:vexa", "zv:vexa"], &["VexaPlays"]).is_ok());
+        assert_eq!(ok("vexaplays", &["hotel3:vexa", "hotel3:moss"], &[]), Err("One twin per platform".into()));
+        assert_eq!(ok("vexaplays", &["zx:vexa", "zx:moss"], &[]), Err("One twin per platform".into()));
+        assert_eq!((can_twin("hotel3:vexa"), can_twin("vexaplays")), (Ok(()), Ok(())));
+        assert_eq!(can_twin("india3:vexa"), Err("Demo channels can't be twins".into()));
+        assert_eq!(can_twin("zx:vexa"), Err("This service isn't installed".into()));
         assert!(ok(yt, &["vexaplays"], &["VexaPlays", "Vexa"]).unwrap_err().starts_with("VexaPlays and Vexa both have schedules"));
     }
 

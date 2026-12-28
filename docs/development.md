@@ -40,7 +40,7 @@ Tapedeck is under the [MIT License](../LICENSE), and so is what you contribute. 
 
 ## Adding a service
 
-Most services are best added as an [extension](extensions.md): a program of its own in any language, installed without touching Tapedeck. A service belongs into Tapedeck itself if it needs what extensions can't do, such as chat or past streams.
+Most services are best added as an [extension](extensions.md): a program of its own in any language, installed without touching Tapedeck. A service belongs into Tapedeck itself if it needs what extensions can't do, such as past streams or a search by name.
 
 A built-in service is a module in `backend/src/services/`:
 

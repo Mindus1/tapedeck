@@ -30,8 +30,9 @@ export const test = base.extend<{ errors: string[]; policy: void; restored: void
     await shield(context);
     await provide(context);
   },
-  // The tests of a worker share its backend: the settings, rules, layouts and devices one of them leaves go with it. What
-  // the server keeps for itself among the settings stays.
+  // The tests of a worker share its backend: the settings, rules, layouts and devices one of them leaves go with it, and
+  // the recordings of a service that isn't built in, which would be one more in every list of services. What the server keeps
+  // for itself among the settings stays.
   restored: [
     async ({}, provide) => {
       const db = database();
@@ -41,6 +42,7 @@ export const test = base.extend<{ errors: string[]; policy: void; restored: void
         DELETE FROM settings WHERE key NOT IN ('maintained_on', 'push_key', 'eventsub_conduit');
         INSERT OR IGNORE INTO settings SELECT * FROM kept;
         DELETE FROM channel_rules; DELETE FROM now_layouts; DELETE FROM push_subscriptions;
+        DELETE FROM history WHERE substr(login, 1, instr(login, ':')) NOT IN ('', 'yt:', 'kick:', 'web:');
         COMMIT`);
       db.close();
     },
@@ -214,8 +216,8 @@ type ChatLine = {
   text: string;
   badges?: string;
   badge?: { url: string; title: string };
-  src?: "yt";
-  kind?: "superchat";
+  src?: "yt" | "demo";
+  kind?: "superchat" | "gift";
   amount?: string;
 };
 
