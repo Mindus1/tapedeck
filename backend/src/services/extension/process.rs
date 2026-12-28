@@ -752,19 +752,19 @@ mod tests {
     #[tokio::test]
     async fn a_poll_keeps_the_page_a_channel_has_last() {
         let s = crate::test_state();
-        let program = with_manifest(&s, "kilo3", json!({ "hosts": ["kilo3.example"] }));
+        let program = with_manifest(&s, "mike3", json!({ "hosts": ["mike3.example"] }));
         let say = |page: Value, polled| {
             let line = json!({ "id": 1, "channel": "anna", "state": "offline", "page": page }).to_string();
             program.note(&s, Line::read(line.as_bytes()).unwrap(), polled).unwrap();
-            crate::services::channel_url(&s.db.lock().unwrap(), "kilo3:anna")
+            crate::services::channel_url(&s.db.lock().unwrap(), "mike3:anna")
         };
         let mut events = s.events.subscribe();
         // anyone can look up any channel: that alone keeps nothing, and the manifest's address counts
-        assert_eq!(say(json!("https://kilo3.example/c/anna"), false), "https://demo.example/anna");
-        assert_eq!(say(json!("https://kilo3.example/c/anna"), true), "https://kilo3.example/c/anna");
-        assert_eq!(say(json!("https://kilo3.example/user/anna"), true), "https://kilo3.example/user/anna");
-        for nothing_new in [json!("https://kilo3.example/user/anna"), json!(null), json!("https://elsewhere.example/anna")] {
-            assert_eq!(say(nothing_new, true), "https://kilo3.example/user/anna");
+        assert_eq!(say(json!("https://mike3.example/c/anna"), false), "https://demo.example/anna");
+        assert_eq!(say(json!("https://mike3.example/c/anna"), true), "https://mike3.example/c/anna");
+        assert_eq!(say(json!("https://mike3.example/user/anna"), true), "https://mike3.example/user/anna");
+        for nothing_new in [json!("https://mike3.example/user/anna"), json!(null), json!("https://elsewhere.example/anna")] {
+            assert_eq!(say(nothing_new, true), "https://mike3.example/user/anna");
         }
         let told = std::iter::from_fn(|| events.try_recv().ok()).filter(|what| *what == "schedules").count();
         assert_eq!(told, 2, "open pages load again only for a new address");

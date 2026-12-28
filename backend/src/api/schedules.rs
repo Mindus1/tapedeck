@@ -910,15 +910,7 @@ pub(super) async fn search_channels(State(s): State<St>, Query(q): Query<Channel
             Some(_) => Ok(Json(Vec::new())),
         };
     }
-    // a key typed by hand may be written as people write the name; its program knows how it is kept
-    let typed = services::extension::of_input(&s, query).filter(|_| services::is_added_key(query));
-    let key = match typed {
-        Some(program) => {
-            program.resolve(query).await.map_err(upstream)?.map(|key| (key, None)).ok_or_else(|| bad("Invalid channel name or URL"))
-        }
-        None => channel_key(&s, query).await,
-    };
-    let (login, video) = match key {
+    let (login, video) = match channel_key(&s, query).await {
         // a handle nobody has is nothing found, as a name with no channels is
         Err(e) if e.0 == StatusCode::NOT_FOUND => return Ok(Json(Vec::new())),
         key => key?,
