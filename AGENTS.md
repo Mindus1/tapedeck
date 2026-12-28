@@ -61,8 +61,9 @@ Go through all steps without stopping to ask: merge each pull request only once 
 ## Architecture
 
 **Backend files** (`backend/src/`):
-- `main.rs`: `AppState`, `Recording`, `AppState::changed` (SSE), `AppState::activity` (log + notifications), `now`, startup, static files.
-- `testing.rs`: what the tests of several modules share, re-exported by `main.rs` (`crate::test_state()`, `seed`, `one`, `all`, `until`, `test_dir` …).
+- `main.rs` only calls `lib.rs`, which is the program: `AppState`, `Recording`, `AppState::changed` (SSE), `AppState::activity` (log + notifications), `now`, startup, static files.
+- `testing.rs`: what the tests of several modules share, re-exported by `lib.rs` (`crate::test_state()`, `seed`, `one`, `all`, `until`, `test_dir` …).
+- `fuzzing.rs`: the parsers of what comes from outside, for the fuzz targets in `backend/fuzz/`; a new one is added there.
 - `api/mod.rs`: routes, `ApiError` (`From<rusqlite::Error>`, so handlers use `?`), `parse_channel`, the `picture!` SQL fragment every `profile_image_url` comes from, the API tests' helpers. Handlers by area: `api/settings.rs` (settings, naming preview, YouTube cookies, backup, notifications, AI, storage settings), `api/schedules.rs` (channels, schedules, rules, retention, pictures, search, Twitch/Kick accounts), `api/recordings.rs` (running recordings, history, media, chat, clips, bookmarks, transcripts, trash, share links (`/shares`) and what a play link opens (`/play/{token}/…`)), `api/system.rs` (jobs, metrics, disk usage, system, checking and installing streamlink and yt-dlp updates outside the image, logs, events, activity, folders), `api/vods.rs` (past streams from their VODs: `vod_link`, the list, queueing a download), `api/stats.rs` (the Library in numbers; each saved recording's time per category is read once and kept in `AppState::categories`).
 - `auth.rs`: optional login (password hashes, sessions, `guard`), OIDC single sign-on (PKCE), `cli_session`, play links (`play_link`/`play_target`: one recording without a login, for mpv, extended with each use; `share_link`: a saved recording or one of its clips for someone without an account, with a fixed end; `guard` lets `/play/` through (`allowed`) and its handlers check the token).
 - `db.rs`: schema, `migrate()`, `Schedule` and `schedules()`.
@@ -132,7 +133,7 @@ Go through all steps without stopping to ask: merge each pull request only once 
 - Every UI string goes through `t()` from `useT()`, keyed by its literal English text (no keys built at runtime), with the German in the `de` dictionary; `tests/unit/i18n.test.ts` checks both ways. Server messages stay English; activity texts and the errors users run into are shown translated through `SERVER_TEXTS` in `_lib/format.ts`, so a changed `s.activity(…)` or error text changes there too.
 - `public/sw.js` only shows push messages and opens the app (no `fetch` handler, no cache). It can't use `t()`: its own table has the titles in both languages for every kind `notify::group` maps (`tests/unit/sw.test.ts` checks).
 - Colors are tokens from `globals.css` (`bg-surface`, `text-muted` …); never raw palette colors. The rest of the look follows **Design** below.
-- Query-parameter pages exist because a static export can't have dynamic routes; `useSearchParams` needs the page's `<Suspense>`, and `main.rs` serves each page route explicitly.
+- Query-parameter pages exist because a static export can't have dynamic routes; `useSearchParams` needs the page's `<Suspense>`, and `lib.rs` serves each page route explicitly.
 - The UI fetches relative `/api/...`; `next.config.ts` picks static export or a server build with a rewrite (dev, `API_URL`), never both.
 
 **Installers:** `install.sh`, `proxmox/install-alpine.sh` and `proxmox/tapedeck` are POSIX sh sharing `scripts/ui.sh` (gum on a terminal, plain lines otherwise); every prompt has a default that `--yes` takes. `proxmox/create-lxc.sh` is bash with whiptail. CI shellchecks them.

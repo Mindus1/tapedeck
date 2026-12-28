@@ -151,7 +151,7 @@ pub struct Moment {
 /// "1:02:14", "2:05" or a number of seconds.
 pub fn parse_clock(text: &str) -> Option<i64> {
     let parts: Vec<i64> = text.trim().split(':').map(|p| p.trim().parse().ok()).collect::<Option<_>>()?;
-    Some(parts.iter().fold(0, |acc, p| acc * 60 + p))
+    parts.iter().try_fold(0i64, |acc, p| acc.checked_mul(60)?.checked_add(*p))
 }
 
 /// The summary from the model's JSON: moments with unreadable times are left out, the rest sorted.
@@ -279,6 +279,13 @@ mod tests {
         assert!(all.starts_with("[0:00:00] word\n[0:00:01] word\n"));
         let thin = transcript_digest(&segments, 500);
         assert!(thin.len() <= 500 && thin.lines().count() >= 20);
+    }
+
+    #[test]
+    fn reads_clock_times() {
+        assert_eq!([parse_clock("1:02:14"), parse_clock(" 2:05"), parse_clock("75")], [Some(3734), Some(125), Some(75)]);
+        // the model may write anything
+        assert_eq!([parse_clock(""), parse_clock("2:x"), parse_clock("22222222222222222:2222:20000000000")], [None; 3]);
     }
 }
 

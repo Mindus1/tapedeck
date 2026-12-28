@@ -5,7 +5,7 @@ import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
 // With API_URL set (e.g. on Vercel) or in dev: a Next server that proxies /api to that backend.
 // Static export rejects rewrites, hence the split.
 
-// What the Rust binary puts on everything it serves (`response_headers` in main.rs); here Next serves the pages. The
+// What the Rust binary puts on everything it serves (`response_headers` in lib.rs); here Next serves the pages. The
 // content security policy stays the binary's: it is made of the hashes of the export's inline scripts.
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },

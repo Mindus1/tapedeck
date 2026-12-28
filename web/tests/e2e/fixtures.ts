@@ -70,7 +70,7 @@ export const test = base.extend<{ errors: string[]; policy: void; restored: void
     page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
     await provide(errors);
   },
-  // every page keeps to its Content-Security-Policy: a refusal means main.rs's page_policy misses a source
+  // every page keeps to its Content-Security-Policy: a refusal means lib.rs's page_policy misses a source
   policy: [
     async ({ page }, provide) => {
       const refused: string[] = [];

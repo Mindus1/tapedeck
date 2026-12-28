@@ -1,4 +1,4 @@
-//! What the tests of several modules share: `crate::test_state()`, `crate::seed(…)`, for `main.rs` has it all in its root.
+//! What the tests of several modules share: `crate::test_state()`, `crate::seed(…)`, for `lib.rs` has it all in its root.
 //! The API's own are in `api::tests`, Twitch's mock in `twitch::tests`.
 
 use crate::{AppState, Recording, St, Urls, channels::Rules, chat_index, db, jobs::Job};
