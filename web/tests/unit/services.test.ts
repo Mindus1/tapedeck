@@ -1,8 +1,21 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { beforeEach, test } from "node:test";
-import { chatPlatform } from "../../app/_lib/format.ts";
-import { can, channelUrl, channelUrlText, heldText, isSiteAddress, platformOf, qualitiesOf, serviceName, setServices, textIn } from "../../app/_lib/services.ts";
+import {
+  can,
+  channelUrl,
+  channelUrlText,
+  chatPlatform,
+  heldText,
+  isSiteAddress,
+  platformOf,
+  qualitiesOf,
+  serviceName,
+  setServices,
+  textIn,
+  twinInput,
+  twinText,
+} from "../../app/_lib/services.ts";
 import { BUILT_IN, DEMO } from "./service-list.ts";
 
 beforeEach(() => setServices(BUILT_IN));
@@ -22,7 +35,7 @@ test("tells the services apart and links their channels", () => {
   assert.equal(channelUrlText("yt:UCSJ4gkVC6NrvII8umztf0Ow", "@LofiGirl"), "youtube.com/@LofiGirl");
   assert.equal(channelUrlText("yt:UCSJ4gkVC6NrvII8umztf0Ow", ""), "youtube.com/channel/UCSJ4gkVC6NrvII8umztf0Ow");
   assert.deepEqual([platformOf("kick:xqc"), channelUrl("kick:xqc"), channelUrlText("kick:xqc", "xQc")], ["kick", "https://kick.com/xqc", "kick.com/xqc"]);
-  assert.deepEqual([undefined, "yt", "kick"].map(chatPlatform), ["twitch", "youtube", "kick"]); // a chat line's source
+  assert.deepEqual([undefined, "yt", "kick", "dm"].map(chatPlatform), ["twitch", "youtube", "kick", "missing"]); // a chat line's source
   // another site links to the address the server keeps for it, and nowhere without one
   const address = "https://example.tv/news?ch=2";
   assert.deepEqual([platformOf("web:example.tv-news"), channelUrl("web:example.tv-news", address)], ["other", address]);
@@ -37,6 +50,7 @@ test("a service that is added is known by its keys and addresses, one that isn't
   assert.deepEqual([can("missing", "chat"), can("missing", "vods"), can("missing", "categories"), qualitiesOf("missing")], [false, false, true, ["best"]]);
 
   setServices([...BUILT_IN, DEMO]);
+  assert.equal(chatPlatform("dm"), "demo");
   assert.deepEqual([platformOf("dm:a"), channelUrl("dm:a"), channelUrlText("dm:a", "A")], ["demo", "https://demo.example/a/", "demo.example/a"]);
   // the page the extension names for a channel comes before the manifest's pattern, which it may leave out
   const page = "https://www.demo.example/user/a/";
@@ -45,6 +59,18 @@ test("a service that is added is known by its keys and addresses, one that isn't
   assert.deepEqual([can("demo", "chat"), can("demo", "categories"), qualitiesOf("demo")], [false, false, ["best", "720p", "worst"]]);
   setServices([...BUILT_IN, { ...DEMO, channel_url: null }]);
   assert.deepEqual([channelUrl("dm:a"), channelUrl("dm:a", page)], [null, page]);
+});
+
+test("reads a simulcast twin's field as a channel on that platform, and shows a saved one so that it's read back", () => {
+  setServices([...BUILT_IN, DEMO]);
+  assert.deepEqual(
+    [twinInput("kick", " xqc "), twinInput("youtube", "LofiGirl"), twinInput("twitch", "vexa"), twinInput("kick", "kick.com/xqc"), twinInput("demo", "Anna")],
+    ["kick:xqc", "@LofiGirl", "vexa", "kick.com/xqc", "dm:Anna"],
+  );
+  assert.deepEqual(["vexa", "kick:xqc", "dm:anna"].map(twinText), ["twitch.tv/vexa", "kick.com/xqc", "dm:anna"]);
+  // its service was removed: it stays as it is
+  setServices(BUILT_IN);
+  assert.equal(twinInput("dm:anna", twinText("dm:anna")), "dm:anna");
 });
 
 test("names services in the reader's language where the name isn't a brand", () => {

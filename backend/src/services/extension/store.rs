@@ -614,8 +614,8 @@ pub async fn remove(s: &St, id: &str) -> Result<(), String> {
     }
     // without it nothing is loaded at the next start, whatever else is left
     let _ = tokio::fs::remove_file(dir.join(INSTALLED)).await;
-    // Windows lets go of an ended program's file a moment later
-    for wait in [0, 200, 1000] {
+    // Windows lets go of an ended program's file a moment later, and a twin's chat may take its time to end
+    for wait in [0, 200, 1000, 6000] {
         tokio::time::sleep(Duration::from_millis(wait)).await;
         if tokio::fs::remove_dir_all(&dir).await.is_ok() || !dir.exists() {
             break;
@@ -1459,7 +1459,7 @@ else:\n    import subprocess\n    sys.stdin.readline()\n\
         assert!(folder(&s.config_dir).join("quebec2/1.0.0").exists());
         crate::recorder::tick(&s, None).await.unwrap();
         // the new version answers, and the capture of the old one goes on
-        until(|| s.extensions.of("quebec2").unwrap().capture("quebec2:anna").is_some()).await;
+        until(|| s.extensions.of("quebec2").unwrap().live("quebec2:anna").is_some()).await;
         assert_eq!(s.recordings.lock().unwrap().len(), 1);
         assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM recording_parts WHERE ended_at IS NULL"), 1);
 

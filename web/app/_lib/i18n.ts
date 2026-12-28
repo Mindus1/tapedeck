@@ -900,6 +900,7 @@ const de: Record<string, string> = {
     "{twin} nimmt diese Streams schon auf. Der Chat dieses Kanals wird mitgespeichert.",
   "All messages": "Alle Nachrichten",
   "Super Chats": "Super Chats",
+  "Paid messages": "Bezahlte Nachrichten",
   Show: "Anzeigen",
   "Any category, e.g. Gaming, Music": "Jede Kategorie, z. B. Gaming, Music",
   "Days the channel announced": "Angekündigte Tage des Kanals",

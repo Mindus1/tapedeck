@@ -106,7 +106,7 @@ function Channel({ login }: { login: string }) {
   useTitle(name);
 
   const picture = schedules[0]?.profile_image_url ?? history[0]?.profile_image_url ?? null;
-  // another site's, or the page an extension names; the services of twins have neither
+  // another site's, or the page an extension names; not known here for a twin
   const address = schedules[0]?.url ?? history[0]?.url ?? profile?.user.url;
   const custom = !!picture?.startsWith("/api/");
   // filtered here, not by the server: the channel's numbers above go by all of its recordings
@@ -138,9 +138,10 @@ function Channel({ login }: { login: string }) {
                 {missing && <span className="text-muted">{t("This service isn't installed")}</span>}
                 {missing && admin && <ExtensionsLink />}
                 {[login, ...twins].map((key) => {
-                  const href = channelUrl(key, address);
+                  const own = key === login ? address : undefined;
+                  const href = channelUrl(key, own);
                   if (!href) return null;
-                  const [site, ...path] = channelUrlText(key, key === login ? name : handle?.key === key ? handle.name : "", address).split("/");
+                  const [site, ...path] = channelUrlText(key, key === login ? name : handle?.key === key ? handle.name : "", own).split("/");
                   return (
                     <ExternalLink key={key} href={href}>
                       {/* with twins, the marks tell the links apart; lowered from the baseline onto the text's middle. On a

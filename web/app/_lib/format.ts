@@ -1,6 +1,5 @@
 import type { Announced, ChatMessage, Gap, HistoryEntry, Plan, Transcode, Usual } from "./api";
 import type { Locale, T } from "./i18n";
-import type { Platform } from "./services";
 
 export function duration(secs: number) {
   const h = Math.floor(secs / 3600);
@@ -590,15 +589,6 @@ export function loginTarget(next: string | null, origin: string) {
 }
 
 export const channelHref = (login: string) => `/channel?name=${encodeURIComponent(login)}`;
-
-// Where a saved chat line came from (its `src`, Platform::chat_src on the server): Twitch's lines are unmarked.
-export const chatPlatform = (src?: string): Platform => (src === "yt" ? "youtube" : src === "kick" ? "kick" : "twitch");
-// A simulcast twin's field as the server reads channel inputs, which take a bare name for a Twitch login.
-export function twinInput(platform: Platform, text: string) {
-  const input = text.trim();
-  const named = /^[\w.-]+$/.test(input);
-  return named && platform === "kick" ? `kick:${input}` : named && platform === "youtube" ? `@${input}` : input;
-}
 
 // Google Takeout's subscriptions.csv: channel id, URL and title per line (the header is in the account's
 // language, so lines are recognized by the id).

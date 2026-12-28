@@ -712,10 +712,14 @@ pub(super) async fn put_rules(
     Json(mut r): Json<channels::Rules>,
 ) -> ApiResult<ChannelRules> {
     check_rules(&r, true)?;
-    // the twins come as typed (names, links) and are saved as keys
+    // the twins come as typed (names, links) and are saved as keys; one that is a twin already needs no service to answer
+    let before = channels::own_rules(&s.db.lock().unwrap(), &login).twins;
     let mut wanted = Vec::new();
     for input in std::mem::take(&mut r.twins).iter().filter(|t| !t.trim().is_empty()) {
-        let (twin, _) = channel_key(&s, input).await?;
+        let twin = if before.contains(input) { input.clone() } else { channel_key(&s, input).await?.0 };
+        if twin != login && !before.contains(&twin) {
+            channels::can_twin(&twin).and_then(|()| channels::can_twin(&login)).map_err(bad)?;
+        }
         if twin != login && !wanted.contains(&twin) {
             wanted.push(twin);
         }
@@ -1240,6 +1244,13 @@ mod tests {
         assert_eq!(put(youtube, json!({ "pause": true, "pause_minutes": -1 })).await.status, StatusCode::BAD_REQUEST);
         let same_platform = put("/channels/vexaplays/rules", json!({ "twins": ["mossbeard"] })).await;
         assert_eq!((same_platform.status, same_platform.body.as_str()), (StatusCode::BAD_REQUEST, "A twin has to be on another platform"));
+        // one whose service isn't installed can't become a twin, but stays the one it is
+        let gone = json!({ "twins": ["zx:vexa"] });
+        assert_eq!(put("/channels/vexaplays/rules", gone.clone()).await.body, "This service isn't installed");
+        crate::set_rules(&s, "vexaplays", &crate::channels::Rules { twins: vec!["zx:vexa".into()], ..Default::default() });
+        assert_eq!(put("/channels/vexaplays/rules", gone).await.json()["twins"], json!(["zx:vexa"]));
+        assert_eq!(put("/channels/zx:vexa/rules", json!({ "twins": ["vexaplays"], "min_minutes": 5 })).await.status, StatusCode::OK);
+        assert_eq!(put("/channels/vexaplays/rules", json!({})).await.json()["twins"], json!([]));
         assert_eq!(put("/channels/web:example.tv-anna/rules", json!({ "min_minutes": 10 })).await.status, StatusCode::OK);
         seed(
             &s,

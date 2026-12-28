@@ -11,8 +11,8 @@ use tokio::{
     sync::{mpsc, watch},
 };
 
-/// How long a capture may take to end once it is told to.
-const GOODBYE: Duration = Duration::from_secs(5);
+/// How long a capture or a chat may take to end once it is told to.
+pub(super) const GOODBYE: Duration = Duration::from_secs(5);
 
 /// What a running capture is told.
 pub enum Control {
@@ -45,7 +45,7 @@ pub fn spawn(
         "channel": key.strip_prefix(&program.manifest.key_prefix).unwrap_or(key),
         "quality": quality,
         "stream": stream_id,
-        "capture": program.capture(key).unwrap_or_default(),
+        "capture": program.live(key).map(|(_, back)| back.capture).unwrap_or_default(),
         "settings": super::settings(s, program.manifest),
         "data": program.data.to_string_lossy(),
     });
@@ -131,7 +131,7 @@ fn renewed(s: &St, key: &str, asked: &mpsc::UnboundedSender<Control>, seen: Opti
             drop(captures);
             return close(s, key);
         }
-        Some(Seen::Live(_, capture)) => Some(capture),
+        Some(Seen::Live(_, back)) => Some(back.capture),
         _ => None,
     };
     let _ = running.tell.send(Control::Renewed(address));
@@ -140,13 +140,17 @@ fn renewed(s: &St, key: &str, asked: &mpsc::UnboundedSender<Control>, seen: Opti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{one, seed, services::extension::tests::scripted, until};
+    use crate::{
+        one, seed,
+        services::extension::{process::Back, tests::scripted},
+        until,
+    };
     use std::time::Instant;
 
     #[tokio::test]
     async fn an_address_reaches_only_the_capture_that_asked_for_it() {
         let s = crate::test_state();
-        let live = |capture: &str| Some(Seen::Live(Default::default(), capture.into()));
+        let live = |capture: &str| Some(Seen::Live(Default::default(), Back { capture: capture.into(), ..Default::default() }));
         let begin = || {
             let (tell, told) = mpsc::unbounded_channel();
             let running = Running { tell: tell.clone(), told: watch::Sender::new(false), renewing: true };

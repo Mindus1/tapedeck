@@ -10,6 +10,7 @@
     "channel_url": "https://demo.example/{channel}",
     "qualities": ["best", "720p", "worst"],
     "categories": true,
+    "chat": true,
     "placeholder_title": "{channel}'s stream",
     "about": {
       "en": "Records the channels of a web server that has one small file per channel. An example to write other extensions from.",

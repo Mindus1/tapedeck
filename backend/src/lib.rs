@@ -698,6 +698,7 @@ pub async fn run() {
     tokio::spawn(chat::chat_loop(state.clone()));
     tokio::spawn(youtube::chat::chat_loop(state.clone()));
     tokio::spawn(kick::chat_loop(state.clone()));
+    tokio::spawn(services::extension::chat_loop(state.clone()));
     tokio::spawn(twitch::eventsub::eventsub_loop(state.clone()));
     jobs::recover(&state);
     tokio::spawn(storage::maintenance_loop(state.clone()));
@@ -1144,7 +1145,9 @@ mod tests {
         assert_eq!(Platform::of("yt:UCSJ4gkVC6NrvII8umztf0Ow").name(), "YouTube");
         assert_eq!(Platform::of("kick:xqc").name(), "Kick");
         assert_eq!(Platform::of("web:example.tv-somebody"), Platform::Other);
-        assert_eq!((Platform::Other.prefix(), Platform::Other.name(), Platform::Other.chat_src()), ("web:", "Other", None));
+        assert_eq!((Platform::Other.prefix(), Platform::Other.name()), ("web:", "Other"));
+        // what their chat lines are marked with, also for a service that was removed
+        assert_eq!(["vexa", "yt:UCx", "kick:xqc", "zx:anna"].map(crate::chat::src_of), [None, Some("yt"), Some("kick"), Some("zx")]);
         assert!(Platform::BUILT_IN.contains(&Platform::Other));
         assert_eq!(Platform::of("webby"), Platform::Twitch); // a login, not the prefix
     }
