@@ -473,8 +473,8 @@ pub fn heard(s: &St, answered: bool) {
 }
 
 /// Notes what the other platforms showed of Tapedeck's connection in the poll of all channels that `began` then, before
-/// that poll looks at the sites. An extension's answers come `later`, after the poll that asked for them, and are counted then:
-/// if only extensions were asked, what was found last still holds until they are in.
+/// that poll looks at the sites. An extension's answers come `later`, after the poll that asked for them, as Kick's may
+/// (`recorder::Part`), and are counted then: if nobody else was asked, what was found last still holds until they are in.
 pub fn polled(s: &St, began: Instant, later: bool) {
     let mut reach = s.sites.reach.lock().unwrap();
     let heard = |at: Option<Instant>| at.is_some_and(|at| at >= began);
@@ -1260,6 +1260,30 @@ pub mod tests {
         seed(&s, "INSERT INTO schedules(login, kind, quality) VALUES ('kick:there', 'always', 'best')");
         crate::recorder::tick(&s, None).await.unwrap();
         assert!(!cut_off());
+        // Kick polled beside the others: what was found last holds until its answers are in, and they count with the others'
+        use crate::recorder::{Part, tick_part};
+        let alone = |offline: bool| {
+            let slug = if offline { "kick:a" } else { "kick:there" };
+            seed(
+                &s,
+                &format!(
+                    "DELETE FROM schedules; INSERT INTO schedules(login, kind, quality) VALUES ('{slug}', 'always', 'best'), ('web:nothing', 'always', 'best')"
+                ),
+            );
+        };
+        for offline in [true, false] {
+            alone(offline);
+            let began = Instant::now();
+            tick_part(&s, None, Part::AllButKick).await.unwrap();
+            assert_eq!(cut_off(), !offline, "Kick hasn't answered yet");
+            tick_part(&s, None, Part::Kick(began)).await.unwrap();
+            assert_eq!(cut_off(), offline);
+        }
+        alone(true);
+        let began = Instant::now();
+        heard(&s, true);
+        tick_part(&s, None, Part::Kick(began)).await.unwrap();
+        assert!(!cut_off(), "another platform answered");
         // without a channel on another platform nobody is asked
         s.sites.reach.lock().unwrap().cut_off = true;
         seed(&s, "DELETE FROM schedules; INSERT INTO schedules(login, kind, quality) VALUES ('web:nothing', 'always', 'best')");

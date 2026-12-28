@@ -34,7 +34,7 @@ const KINDS: [string, string][] = [
   ["cleanup", "Cleanup"],
   ["archived", "Archived"],
   ["moved", "Moved to the current folders"],
-  ["disk", "Disk space"],
+  ["disk", "Disks"],
   ["service_missing", "Service not installed"],
   ["extension_update", "Extension update available"],
   ["extension_failed", "Extension update failed"],

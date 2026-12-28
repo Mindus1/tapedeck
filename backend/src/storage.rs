@@ -189,11 +189,8 @@ impl Folders {
         self.roots.iter().chain(&self.archive).cloned().collect()
     }
 
-    /// Whether one of these folders is there to move recordings into. The mount point of a disk that isn't mounted is a
-    /// folder too, and what went into it would be on the disk below, out of sight once the right one is back: so one that
-    /// has recordings by the tables counts only while any of them is there. Reads the disk.
-    // ponytail: a disk that is away before anything went onto it isn't noticed; a marker file in each folder would tell
-    pub fn there(&self, s: &St, folder: &Path) -> bool {
+    /// The saved recordings the tables have in one of these folders, the newest first.
+    fn inside(&self, s: &St, folder: &Path) -> Vec<PathBuf> {
         let files: Vec<String> =
             s.db.lock()
                 .unwrap()
@@ -204,8 +201,31 @@ impl Folders {
                 .and_then(|mut st| st.query_map([], |r| r.get(0))?.collect())
                 .unwrap_or_default();
         let all = self.all();
-        let mut inside = files.iter().map(Path::new).filter(|f| root_of(f, &all).is_some_and(|i| all[i] == folder)).peekable();
-        folder.is_dir() && (inside.peek().is_none() || inside.any(Path::exists))
+        files.into_iter().map(PathBuf::from).filter(|f| root_of(f, &all).is_some_and(|i| all[i] == folder)).collect()
+    }
+
+    /// Whether one of these folders is there to move recordings into. The mount point of a disk that isn't mounted is a
+    /// folder too, and what went into it would be on the disk below, out of sight once the right one is back. So its
+    /// recordings tell: one that is there is enough in the archive folder, while a root goes on being recorded into, onto the
+    /// disk below then, and needs half of a few from all over it. Reads the disk.
+    // ponytail: a disk that is away before anything went onto it isn't noticed; a marker file in each folder would tell
+    pub fn there(&self, s: &St, folder: &Path) -> bool {
+        const ASKED: usize = 20;
+        if !folder.is_dir() {
+            return false;
+        }
+        if self.archive.as_deref() == Some(folder) {
+            return !self.away(s, folder);
+        }
+        let inside = self.inside(s, folder);
+        let asked: Vec<&PathBuf> = inside.iter().step_by(inside.len().div_ceil(ASKED).max(1)).collect();
+        asked.iter().filter(|file| file.exists()).count() * 2 >= asked.len()
+    }
+
+    /// Whether none of the recordings in one of these folders is there, as when its disk is away. Reads the disk.
+    pub fn away(&self, s: &St, folder: &Path) -> bool {
+        let inside = self.inside(s, folder);
+        !inside.is_empty() && !inside.iter().any(|file| file.exists())
     }
 
     /// Whether `file` is in the archive folder, and not in a root inside it; None while none is set.
@@ -1684,6 +1704,18 @@ mod tests {
             crate::seed(&s, &format!("UPDATE history SET {nothing} WHERE id = 1"));
             assert_eq!(there(), [true; 3], "{nothing}");
         }
+        // a disk that is away, and what was recorded onto the one below since
+        for id in 3..60 {
+            crate::saved(&s, id, "chan", 0, &nested.join(format!("{id}.mp4")));
+        }
+        assert!(super::Folders::read(&s).away(&s, &nested));
+        recording(&s, &nested, 60, "below", 1);
+        assert_eq!(there(), [true, true, false]);
+        assert!(!super::Folders::read(&s).away(&s, &nested), "it was said once");
+        // none goes into the archive folder by itself, so one there is its disk's: the others were deleted by hand
+        s.set_setting("archive_path", &nested.to_string_lossy()).unwrap();
+        s.set_setting("root_folders", &serde_json::json!([&second]).to_string()).unwrap();
+        assert_eq!(there(), [true; 3]);
     }
 
     #[test]
