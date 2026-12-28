@@ -36,6 +36,8 @@ const KINDS: [string, string][] = [
   ["moved", "Moved to the current folders"],
   ["disk", "Disks"],
   ["service_missing", "Service not installed"],
+  ["extension_update", "Extension update available"],
+  ["extension_failed", "Extension update failed"],
   ["login_locked", "Login locked"],
   ["tools", "Tool updated"],
 ];

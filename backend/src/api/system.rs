@@ -313,6 +313,8 @@ pub(super) struct ServiceOut {
     held: Option<&'static std::collections::BTreeMap<String, Text>>,
     /// Why an added service's checks fail, or what of it is only partly working.
     problem: Option<Text>,
+    /// The version of an added service's update that waits to be installed.
+    update: Option<String>,
 }
 
 /// The services, in the order they are listed in: other sites stand for all that have no service of their own, so they come
@@ -346,6 +348,7 @@ pub(super) async fn services_list(State(s): State<St>) -> ApiResult<Vec<ServiceO
                 icon: p.icon(),
                 held: p.held_texts(),
                 problem: s.extensions.of(p.id()).and_then(|program| program.problem()),
+                update: s.extensions.of(p.id()).and_then(|program| services::extension::store::waiting(&s, &program)),
             })
             .collect(),
     ))

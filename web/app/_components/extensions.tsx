@@ -8,7 +8,7 @@ import { useActions } from "./actions";
 import { PlatformIcon } from "./icons";
 import { useShell } from "./shell";
 import { useSettingsDraft } from "./settings-draft";
-import { ActionButton, button, Card, ConfirmButton, ExternalLink, field, inset, link, Notice, Row, rows, Skeleton, SubmitButton, useSubmit } from "./ui";
+import { ActionButton, button, Card, ConfirmButton, ExternalLink, field, inset, link, Notice, Row, rows, Skeleton, SubmitButton, Toggle, useSubmit } from "./ui";
 
 const GUIDE = "https://github.com/Mindus1/tapedeck/blob/main/docs/extensions.md";
 
@@ -25,8 +25,8 @@ function removing(n: number, t: T) {
   return n === 1 ? t("1 channel won't be recorded any more. Its recordings and settings stay.") : t("{n} channels won't be recorded any more. Their recordings and settings stay.", { n });
 }
 
-// The services that aren't built in: what is installed, what the catalogs have, and the catalogs. They are asked when
-// the section opens and after a change, never in the background.
+// The services that aren't built in: what is installed, what the catalogs have, and the catalogs. The page asks them when
+// the section opens and after a change; once a day the server does, for updates.
 export function ExtensionsSection({ extensions: { installed, broken, catalogs } }: { extensions: Extensions }) {
   const { channels } = useShell();
   const { act } = useActions();
@@ -57,6 +57,8 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
       await api("/extensions", "POST", { catalog, id });
       return done;
     });
+  const updateItself = (id: Platform, auto_update: boolean) =>
+    act(async () => void (await api("/extensions/settings", "PUT", { [id]: { auto_update } })));
   const remove = (id: Platform, name: string) =>
     act(async () => {
       await api(`/extensions/${id}`, "DELETE");
@@ -80,7 +82,7 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
       <Card title={t("Installed")}>
         {installed.length + broken.length === 0 && <p className="text-sm text-muted">{t("No extensions installed.")}</p>}
         <ul className={rows}>
-          {installed.map(({ id, name, version, catalog, problem }) => {
+          {installed.map(({ id, name, version, catalog, auto_update, problem }) => {
             const offer = offers.find((offer) => offer.address === catalog && offer.id === id);
             const update = offer?.newer && offer.installed === version ? offer : null;
             return (
@@ -101,6 +103,18 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
                   problem
                     ? serverText(textIn(problem, lang), t)
                     : offer?.refused && t("No updates: {reason}", { reason: serverText(offer.refused, t) })
+                }
+                below={
+                  catalog != null &&
+                  catalogs.includes(catalog) && (
+                    <Row
+                      id={autoUpdateRow(id)}
+                      label={t("Update automatically")}
+                      hint={t("An extension runs with Tapedeck's rights: this trusts whoever runs the catalog {catalog} with every future version of {name}, not only the one you looked at. A version with new settings still waits for you.", { catalog: short(catalog), name })}
+                    >
+                      <Toggle checked={auto_update} onChange={(on) => updateItself(id, on)} />
+                    </Row>
+                  )
                 }
               >
                 {update?.version && (
@@ -183,6 +197,9 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
   );
 }
 
+// The row of an extension's switch, for the settings search.
+export const autoUpdateRow = (id: Platform) => `auto_update.${id}`;
+
 // An extension: its service's mark, what it is called and where it comes from, and what can be done with it.
 function Item({
   id,
@@ -193,6 +210,7 @@ function Item({
   text,
   trouble,
   more,
+  below,
   children,
 }: {
   id: Platform;
@@ -203,6 +221,7 @@ function Item({
   text?: ReactNode;
   trouble?: string | null;
   more?: ReactNode;
+  below?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -222,6 +241,8 @@ function Item({
         </div>
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2">{children}</div>
+      {/* lined up with the name, past the mark and its gap */}
+      {below && <div className="basis-full pl-7 wrap-anywhere">{below}</div>}
     </li>
   );
 }

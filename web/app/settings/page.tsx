@@ -20,7 +20,7 @@ import {
   ServerIcon,
   VideoIcon,
 } from "../_components/icons";
-import { ExtensionsSection } from "../_components/extensions";
+import { autoUpdateRow, ExtensionsSection } from "../_components/extensions";
 import { DeviceCard, NotificationsSection } from "../_components/notifications";
 import { AccessSection } from "../_components/security";
 import { ExtensionSection, KickSection, OtherSitesSection, TwitchSection, YouTubeSection } from "../_components/services";
@@ -317,7 +317,10 @@ function Layout({
   }, [picked]);
 
   const words = query.trim().toLowerCase();
-  const added = server.extensions.installed.flatMap(({ id, settings }) => settings.map((s): Found => [id, textIn(s.label, lang), settingName(id, s.key)]));
+  const added = server.extensions.installed.flatMap(({ id, name, settings, catalog }) => [
+    ...settings.map((s): Found => [id, textIn(s.label, lang), settingName(id, s.key)]),
+    ...(catalog ? [["extensions", `${t("Update automatically")}: ${name}`, autoUpdateRow(id)] satisfies Found] : []),
+  ]);
   const index = words ? [...searchIndex(t), ...services.flatMap((id) => defaultsIndex(id, t)), ...added] : [];
   const hits = index.filter(([id, label, , more]) => `${label} ${labels[id]} ${more ?? ""}`.toLowerCase().includes(words));
   const pick = ([id, , row]: Found) => {

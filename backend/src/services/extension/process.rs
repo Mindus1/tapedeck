@@ -1,7 +1,7 @@
 //! An extension's program while it runs as `program serve`: it stays, answers in lines of JSON, and starts again when it
 //! ends. The poll goes by its last answers, so a slow one holds up nothing.
 
-use super::{API, Kind, Manifest, Text, capture::close};
+use super::{API, Kind, Manifest, Text, capture::close, store::Stopped};
 use crate::{
     St, channels,
     logs::next_line,
@@ -12,7 +12,7 @@ use crate::{
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
@@ -35,6 +35,8 @@ const CAPTURE: usize = 8 * 1024;
 const PATIENCE: Duration = Duration::from_secs(20);
 /// It counts as stuck once it was asked something and has said nothing at all for this long.
 const STUCK: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 120 });
+/// How long a new version may take for its first round before it is put into service.
+const TRIAL: Duration = Duration::from_secs(600);
 /// How long it stays down after it ended, doubled each time up to the longest, until a round went well.
 const RESTART: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 5000 });
 const LONGEST: Duration = Duration::from_secs(300);
@@ -97,9 +99,15 @@ fn whole(value: &Value) -> Option<i64> {
     value.as_i64().or_else(|| value.as_f64().map(|number| number as i64))
 }
 
+/// What nobody sees in a text: characters without a width, and those that turn around what follows. Two without a width
+/// stay: emoji are joined with one (U+200D), and Persian, for one, is written with the other (U+200C).
+fn unseen(c: char) -> bool {
+    matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
 /// A text from outside for one line of ours, at most `longest` bytes.
-fn clean(text: &str, longest: usize) -> String {
-    let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+pub(super) fn clean(text: &str, longest: usize) -> String {
+    let text: String = text.chars().filter(|c| !unseen(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
     let text = text.trim();
     let end = (0..=longest.min(text.len())).rev().find(|end| text.is_char_boundary(*end)).unwrap_or(0);
     text[..end].trim_end().to_string()
@@ -238,6 +246,38 @@ impl Program {
     /// Ends the program for good. A capture that is still running keeps this alive, but asks its successor.
     pub(super) fn stop(&self) {
         let _ = self.asks.send(Ask::Stop);
+    }
+
+    /// Whether the program of a version that isn't in service yet works: it answers a check of the extension's channels to the
+    /// end, with an answer that can be used about each, unless `off` comes first. Whichever it is, the program is over then.
+    pub(super) async fn works(&self, s: &St, off: impl Future<Output = ()>) -> Result<(), Stopped> {
+        let schedules = crate::db::schedules(&s.db.lock().unwrap(), None).map_err(|e| Stopped::NotNow(e.to_string()))?;
+        let keys: BTreeSet<String> =
+            schedules.into_iter().map(|sch| sch.login).filter(|key| key.starts_with(&self.manifest.key_prefix)).collect();
+        let checks: Vec<Value> = keys.iter().map(|key| self.check(s, key)).collect();
+        let mut open: BTreeSet<&str> = keys.iter().map(|key| self.channel(key)).collect();
+        let mut lines = self.ask(json!({ "check": checks }));
+        let round = async {
+            while let Some(line) = lines.recv().await {
+                if line.done {
+                    return Some(open.first().map_or(Ok(()), |channel| Err(format!("It gave no answer about {channel}"))));
+                }
+                match line.answer(self.manifest) {
+                    Ok((channel, _)) => open.remove(channel.as_str()),
+                    Err(why) => return Some(Err(why)),
+                };
+            }
+            None
+        };
+        let answered = tokio::select! {
+            () = off => None,
+            answered = tokio::time::timeout(TRIAL, round) => Some(answered.ok().flatten()),
+        };
+        self.stop();
+        // only once it is over is it known why it stopped, and does Windows let go of its file
+        self.asks.closed().await;
+        let silent = || Err(self.problem().map_or(format!("{} didn't answer", self.manifest.name), |why| why.english().to_string()));
+        answered.ok_or(Stopped::CalledOff)?.unwrap_or_else(silent).map_err(Stopped::Broken)
     }
 
     /// What `key` is after the prefix.
@@ -782,6 +822,12 @@ mod tests {
             assert_eq!(read(line).unwrap_err(), why);
         }
         assert_eq!(clean(&"ä".repeat(300), 11), "ä".repeat(5)); // cut between letters
+        // what can't be seen, or turns what follows around, goes; what joins an emoji and what Persian is written with stays
+        let hidden = "a\u{200b}\u{200e}\u{200f}\u{202a}\u{202e}b\u{2060}\u{2066}\u{2069}\u{feff}c";
+        assert_eq!(clean(hidden, 100), "abc");
+        for text in ["\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}", "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}"] {
+            assert_eq!(clean(text, 100), text);
+        }
     }
 
     /// Asks about all of `keys` and waits until the round is over.

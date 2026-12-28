@@ -1818,7 +1818,10 @@ mod tests {
         let s = with_channels();
         s.set_setting("download_path", &crate::test_dir("moved").to_string_lossy()).unwrap();
         let file = call(&s, "POST", "/settings/export", Some(json!({ "password": "secret" })), None).await;
-        assert!(!file.body.contains("vexa") && !file.body.contains("S3cret"));
+        let (whole, words) = (file.json(), ["example.tv", "S3cret", "schedules"]);
+        let data =
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, whole["encrypted"]["data"].as_str().unwrap()).unwrap();
+        assert!(whole["settings"].is_null() && !words.iter().any(|word| String::from_utf8_lossy(&data).contains(word)));
         let to = crate::test_state();
         let restore = async |password: &str| {
             call(&to, "POST", "/settings/import", Some(json!({ "file": file.json(), "password": password })), None).await
