@@ -22,7 +22,7 @@ Every color is a token, set once for both themes with `light-dark()`. The always
 | `accent`, `accent-hover`, `accent-soft`, `accent-text` | The one accent: primary buttons, selection, focus, links. Violet unless picked under Settings › Appearance: `_lib/accent.ts` derives all four from the pick, moving its lightness until the contrast rules hold, and they're set on `<html>` |
 | `live` | A running recording |
 | `ok`, `warn`, `danger` (+ `-soft`) | Outcomes, in text and in the soft boxes behind it |
-| `twitch`, `youtube`, `kick` | Platform marks only; a service without a mark of its own has the plug in `muted` |
+| `twitch`, `youtube`, `kick` | Platform marks only. An extension's mark has the color it brings, moved in lightness until it is readable (`inBothThemes`), or `muted`; a service without a mark has the plug in `muted` |
 
 Text keeps 4.5:1 on the surfaces it's used on, and shapes that carry a state keep 3:1, in both themes. [`web/tests/unit/contrast.test.ts`](../web/tests/unit/contrast.test.ts) checks the token pairs, so a changed color can't slip below.
 
@@ -70,7 +70,7 @@ An arrow that shows something is open turns in 150 ms, both ways, on every dropd
 
 ## Icons
 
-Drawn by hand in `icons.tsx` through `Icon`: a 24-unit grid, 1.75 stroke, round caps and joins, `currentColor`. A solid icon is the same outline filled, so play, pause and the outlined icons sit together in one row. The logo and the four platform marks are the only other shapes. Other sites have no brand: their mark is a globe drawn through `Icon`, in `text-muted`.
+Drawn by hand in `icons.tsx` through `Icon`: a 24-unit grid, 1.75 stroke, round caps and joins, `currentColor`. A solid icon is the same outline filled, so play, pause and the outlined icons sit together in one row. The logo, the four platform marks and those that extensions bring are the only other shapes. Other sites have no brand: their mark is a globe drawn through `Icon`, in `text-muted`.
 
 | Size | Where |
 |---|---|

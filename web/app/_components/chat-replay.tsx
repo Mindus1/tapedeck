@@ -186,7 +186,7 @@ function Message({
       {/* lowered from the baseline onto the middle of the name beside it */}
       {merged && <PlatformIcon platform={chatPlatform(m.src)} className="mr-1 inline size-3.5 align-[-2px]" />}
       <Badges m={m} pictures={badges} t={t} />
-      <span className="chat-name font-medium" style={{ "--name-light": color.light, "--name-dark": color.dark } as CSSProperties}>
+      <span className="own-color font-medium" style={{ "--own-light": color.light, "--own-dark": color.dark } as CSSProperties}>
         {m.user}
       </span>
       {m.amount && <span className="ml-1.5 font-medium text-warn">{m.amount}</span>}

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api, type Extensions, type Shelf } from "../_lib/api";
+import { api, type Extensions, type ServiceIcon, type Shelf } from "../_lib/api";
 import { serverText } from "../_lib/format";
 import { rich, type T, useT } from "../_lib/i18n";
 import { type Platform, textIn } from "../_lib/services";
@@ -123,10 +123,11 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
       <Card title={t("Available")}>
         {!waiting && available.length === 0 && <p className="text-sm text-muted">{t("Nothing to install.")}</p>}
         <ul className={rows}>
-          {available.map(({ address, id, name, version, description, homepage, refused }) => (
+          {available.map(({ address, id, name, icon, version, description, homepage, refused }) => (
             <Item
               key={`${address} ${id}`}
               id={id}
+              icon={icon}
               name={name}
               version={version}
               from={t("from {catalog}", { catalog: from(address) })}
@@ -184,6 +185,7 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
 // An extension: its service's mark, what it is called and where it comes from, and what can be done with it.
 function Item({
   id,
+  icon,
   name,
   version,
   from,
@@ -193,6 +195,7 @@ function Item({
   children,
 }: {
   id: Platform;
+  icon?: ServiceIcon | null;
   name: ReactNode;
   version?: string | null;
   from?: string;
@@ -205,7 +208,7 @@ function Item({
     <li className="flex flex-wrap items-start gap-x-4 gap-y-3 py-4 first:pt-0 last:pb-0">
       <div className="flex min-w-0 flex-1 basis-40 gap-3 text-sm">
         {/* centered on the name's 20 px line */}
-        <PlatformIcon platform={id} className="mt-0.5" />
+        <PlatformIcon platform={id} icon={icon} className="mt-0.5" />
         <div className="min-w-0 space-y-0.5 wrap-anywhere">
           <p className="font-medium">
             {name} {version && <span className="font-normal text-muted">{version}</span>}

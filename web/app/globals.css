@@ -185,10 +185,10 @@ body:has([data-theater]) [data-nav] {
   position-area: bottom span-all;
 }
 
-/* A name in the chat, in its color for each theme (_lib/name-color.ts). Resolved on the element, so it follows
-   theater mode's scheme-dark. */
-.chat-name {
-  color: light-dark(var(--name-light), var(--name-dark));
+/* A name in the chat or an extension's mark, in its color for each theme (_lib/name-color.ts). Resolved on the element,
+   so it follows theater mode's scheme-dark. */
+.own-color {
+  color: light-dark(var(--own-light), var(--own-dark));
 }
 
 @media (prefers-reduced-motion: reduce) {

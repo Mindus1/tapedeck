@@ -97,6 +97,7 @@ The program is **one file** that the system can run: a script with a first line 
   "id": "demo",
   "prefix": "demo",
   "name": "Demo",
+  "icon": { "path": "M12 2a10 …", "color": "#f97316" },
   "hosts": ["demo.example"],
   "channel_url": "https://demo.example/{channel}",
   "qualities": ["best", "720p", "worst"],
@@ -116,6 +117,7 @@ The program is **one file** that the system can run: a script with a first line 
 | `id` | required | The service's name for machines: 2 to 32 small letters and digits, beginning with a letter. It names the folder and the settings, so it never changes. |
 | `prefix` | required | What its channels are kept under: `demo` makes `demo:anna`. Up to 16 small letters and digits. It never changes either. |
 | `name` | required | The service's name for people |
+| `icon` | | The service's mark, see below. Without one it has a plug. |
 | `qualities` | required | What the quality picker offers. The first one is `best`. |
 | `hosts` | | The service's domains. A link to one of them, or to a subdomain, belongs to your extension. |
 | `channel_url` | | A channel's page, with `{channel}`; `https` only. Leave it out if no single pattern fits all channels, and send each one's [`page`](#check) instead. |
@@ -126,6 +128,8 @@ The program is **one file** that the system can run: a script with a first line 
 | `held` | | What to call the reasons a stream is on but can't be recorded, by the `reason` you send |
 
 **Texts** for people are either one string or one for each language: `{ "en": "…", "de": "…" }`. English is shown where the reader's language is missing.
+
+**The icon** is one filled shape in one color, like the marks of Twitch and Kick. `path` is what an SVG `<path>` has in its `d`, drawn on a grid of 24 by 24 and up to 8000 characters long. `color` is written like `#f97316`; Tapedeck makes it darker or lighter where it couldn't be seen, and without it the icon is gray. [Simple Icons](https://simpleicons.org) has the marks of many services in this form. Tapedeck 0.2.0 and older show the plug.
 
 **Settings** are shown under *Settings › Services*, in your order. Each has a `key` (small letters, digits, `_`), a `label`, maybe a `hint`, and a `type`:
 

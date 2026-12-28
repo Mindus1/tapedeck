@@ -1,7 +1,7 @@
 //! Catalogs: files anyone can publish that list extensions, and getting an extension from one. Nothing here runs unless an
 //! admin asks for it.
 
-use super::{API, INSTALLED, Installed, Manifest, Text, folder, start, valid_version};
+use super::{API, INSTALLED, Icon, Installed, Manifest, Text, folder, start, valid_version};
 use crate::{St, api::system::newer, services};
 use aws_lc_rs::digest;
 use reqwest::Url;
@@ -66,6 +66,7 @@ struct Download {
 pub struct Available {
     pub id: String,
     pub name: String,
+    icon: Option<Icon>,
     description: Option<Text>,
     homepage: Option<String>,
     /// The newest version this Tapedeck can run.
@@ -268,6 +269,7 @@ pub async fn look(s: &St, address: &str) -> Shelf {
             || offer.releases().iter().find_map(|release| release.manifest["name"].as_str().map(|name| name.chars().take(60).collect()));
         let version = release.as_ref().map(|release| release.version.clone());
         Available {
+            icon: manifest.as_ref().and_then(|m| m.icon.clone()),
             name: manifest.map(|m| m.name).or_else(called).unwrap_or_else(|| offer.id.clone()),
             newer: version.as_ref().zip(installed.as_ref()).is_some_and(|(version, installed)| newer(installed, version)),
             version,
@@ -603,7 +605,8 @@ mod tests {
     #[tokio::test]
     async fn installs_updates_and_removes_without_losing_a_setting() {
         let (s, server) = (crate::test_state(), Server::start().await);
-        let first = server.release("golf", "1.0.0", "#!/bin/sh\n# one\n");
+        let mut first = server.release("golf", "1.0.0", "#!/bin/sh\n# one\n");
+        first["manifest"]["icon"] = json!({ "path": "M4 4h16v16H4z" });
         let address = server.list(&s, json!([{ "id": "golf", "versions": [first] }]));
         let dir = folder(&s.config_dir).join("golf");
         install(&s, &address, "golf").await.unwrap();
@@ -611,6 +614,8 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("1.0.0/program")).unwrap(), b"#!/bin/sh\n# one\n");
         let shelf = look(&s, &address).await;
         assert_eq!((shelf.extensions[0].installed.as_deref(), shelf.extensions[0].newer), (Some("1.0.0"), false));
+        assert_eq!(shelf.extensions[0].icon.as_ref().unwrap().path, "M4 4h16v16H4z");
+        assert_eq!(Platform::of("golf:anna").icon().unwrap().path, "M4 4h16v16H4z");
         s.set_setting("rules_golf", r#"{"min_minutes": 7}"#).unwrap();
         seed(&s, "INSERT INTO schedules(login, kind, quality) VALUES ('golf:anna', 'current', 'best')");
 

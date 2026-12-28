@@ -69,6 +69,27 @@ pub struct Field {
     pub hint: Option<Text>,
 }
 
+/// A service's mark, drawn as the built-in ones are: one shape in one color.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Icon {
+    /// The `d` of an SVG path, on a grid of 24 by 24.
+    pub path: String,
+    /// `#rrggbb`
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+impl Icon {
+    fn valid(&self) -> bool {
+        let drawn = |c: char| c.is_ascii_digit() || "MLHVCSQTAZmlhvcsqtaze+-., ".contains(c);
+        let hex = |color: &str| color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|c| c.is_ascii_hexdigit());
+        self.path.starts_with(['M', 'm'])
+            && self.path.len() <= 8000
+            && self.path.chars().all(drawn)
+            && self.color.as_deref().is_none_or(hex)
+    }
+}
+
 /// What an extension says about its service.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Manifest {
@@ -78,6 +99,8 @@ pub struct Manifest {
     /// What its channels' keys start with, before the colon.
     pub prefix: String,
     pub name: String,
+    #[serde(default)]
+    pub icon: Option<Icon>,
     #[serde(default)]
     pub hosts: Vec<String>,
     /// A channel's page, with `{channel}`.
@@ -186,6 +209,9 @@ impl Manifest {
         }
         if !plain(&self.name, 60) {
             return Err("Its name is empty or too long".into());
+        }
+        if self.icon.as_ref().is_some_and(|icon| !icon.valid()) {
+            return Err("icon has to be an SVG path of up to 8000 characters, and its color like #1a2b3c".into());
         }
         if let Some(host) = self.hosts.iter().find(|h| !valid_host(h) || built_in.iter().any(|p| p.hosts().iter().any(|own| on(h, own)))) {
             return Err(format!("\"{host}\" can't be an extension's domain"));
@@ -592,6 +618,16 @@ pub(crate) mod tests {
             refused(json!({ "hosts": [host] }), &format!("\"{host}\" can't be an extension's domain"));
         }
         refused(json!({ "name": " " }), "Its name is empty or too long");
+        for icon in [
+            json!({ "path": "" }),
+            json!({ "path": "<svg onload=x>" }),
+            json!({ "path": "M0 0\"/><script>" }),
+            json!({ "path": format!("M{}", "0 ".repeat(4000)) }),
+            json!({ "path": "M0 0h24", "color": "red" }),
+            json!({ "path": "M0 0h24", "color": "#1234é" }),
+        ] {
+            refused(json!({ "icon": icon }), "icon has to be an SVG path of up to 8000 characters, and its color like #1a2b3c");
+        }
         for url in ["http://demo.example/{channel}", "https://demo.example/", "javascript:{channel}"] {
             refused(json!({ "channel_url": url }), "channel_url has to be an https:// address with {channel}");
         }

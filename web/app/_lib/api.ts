@@ -48,9 +48,13 @@ export type Service = {
   announced: boolean; // its channels announce streams
   from_start: boolean; // recorded from the stream's start unless the rules say otherwise
   categories: boolean;
+  icon?: ServiceIcon; // an added service's own mark
   held?: Record<string, Text>; // what to call the reasons a stream is on but can't be recorded; added services' only
   problem: Text | null; // why an added service's checks fail
 };
+
+// An SVG path on a 24 by 24 grid, and its color as #rrggbb.
+export type ServiceIcon = { path: string; color: string | null };
 
 // A text that comes from an extension: one for every language, or one for each ("en", "de").
 export type Text = string | Record<string, string>;
@@ -75,6 +79,7 @@ export type Shelf = {
   extensions: {
     id: Platform;
     name: string;
+    icon: ServiceIcon | null;
     description: Text | null;
     homepage: string | null;
     version: string | null; // the newest this Tapedeck can run

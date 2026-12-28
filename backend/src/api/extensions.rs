@@ -333,6 +333,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_added_service_brings_its_mark() {
+        let s = crate::test_state();
+        let icon = json!({ "path": "M4 4h16v16H4z", "color": "#85c742" });
+        with_manifest(&s, "india4", json!({ "icon": icon }));
+        let services = call(&s, "GET", "/services", None, None).await.json();
+        let of = |id: &str| services.as_array().unwrap().iter().find(|p| p["id"] == id).unwrap()["icon"].clone();
+        assert_eq!((of("india4"), of("kick")), (icon, json!(null)));
+    }
+
+    #[tokio::test]
     #[ignore = "runs python"]
     async fn a_pasted_link_finds_the_channel_and_adds_it() {
         let (server, _) = channels(json!({ "anna": { "live": false }, "bob": 500 })).await;

@@ -35,16 +35,19 @@ function hash(text: string) {
 // a chat has few colors and many lines: each sent one is worked out once
 const sent = new Map<string, NameColor>();
 
-export function nameColor(color: string, user: string, recording: number, slot?: number): NameColor {
-  if (/^#[0-9a-f]{6}$/i.test(color)) {
-    const hex = color.toLowerCase();
-    let both = sent.get(hex);
-    if (!both) {
-      both = { light: readable(hex, CHAT_BACKGROUNDS.light, 4.5), dark: readable(hex, CHAT_BACKGROUNDS.dark, 4.5) };
-      sent.set(hex, both);
-    }
-    return both;
+// a color from outside (#rrggbb) as it can be seen in each theme; an extension's mark has its color through here, too
+export function inBothThemes(color: string): NameColor {
+  const hex = color.toLowerCase();
+  let both = sent.get(hex);
+  if (!both) {
+    both = { light: readable(hex, CHAT_BACKGROUNDS.light, 4.5), dark: readable(hex, CHAT_BACKGROUNDS.dark, 4.5) };
+    sent.set(hex, both);
   }
+  return both;
+}
+
+export function nameColor(color: string, user: string, recording: number, slot?: number): NameColor {
+  if (/^#[0-9a-f]{6}$/i.test(color)) return inBothThemes(color);
   const i = paletteIndex(slot ?? hash(`${recording}:${user.toLowerCase()}`));
   return { light: PALETTE.light[i], dark: PALETTE.dark[i] };
 }
