@@ -429,6 +429,8 @@ const STEPS: &[&str] = &[
     "ALTER TABLE device_codes ADD COLUMN address TEXT NOT NULL DEFAULT '';",
     // 43: how a viewer (as in `watch_progress`) arranged the Now page: its sections' order and the hidden ones, as JSON
     "CREATE TABLE now_layouts(viewer TEXT PRIMARY KEY, layout TEXT NOT NULL);",
+    // 44: the page an extension last named for a channel, where the manifest's one pattern doesn't fit them all
+    "CREATE TABLE channel_pages(login TEXT PRIMARY KEY, url TEXT NOT NULL);",
 ];
 
 #[cfg(test)]

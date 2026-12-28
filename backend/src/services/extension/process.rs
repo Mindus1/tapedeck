@@ -3,7 +3,7 @@
 
 use super::{API, Kind, Manifest, Text, capture::close};
 use crate::{
-    St,
+    St, channels,
     logs::next_line,
     recorder::{Missing, Status},
     services::sites,
@@ -63,6 +63,7 @@ struct Answer {
     seen: Seen,
     name: String,
     picture: String,
+    page: Option<String>,
 }
 
 /// A line it sent: an answer to the request `id`. The rest is read as far as it makes sense (`answer`), so that a service's odd
@@ -111,8 +112,11 @@ impl Line {
         let channel = Some(text(&said["channel"])).filter(|c| super::valid_channel(c));
         let channel = channel.ok_or("a channel is missing or has characters it can't have")?;
         let name = Some(clean(&text(&said["name"]), 100)).filter(|name| !name.is_empty()).unwrap_or_else(|| channel.clone());
-        let picture =
-            Some(text(&said["picture"])).filter(|url| url.starts_with("https://") && url.len() <= 2000 && !url.contains(char::is_control));
+        let address = |value: &Value| {
+            Some(text(value)).filter(|url| url.starts_with("https://") && url.len() <= 2000 && !url.contains(char::is_control))
+        };
+        // the interface links to it and files carry it: only the service's own domains, and without what may be a token
+        let page = address(&said["page"]).filter(|url| manifest.owns(url)).map(|url| sites::without_secrets(&url));
         let seen = match said["state"].as_str() {
             Some("offline") => Seen::Offline,
             Some("missing") => Seen::Missing,
@@ -143,7 +147,7 @@ impl Line {
             }
             _ => return Err(format!("{channel}: \"state\" has to be live, offline, held, missing or unknown")),
         };
-        Ok((channel, Answer { seen, name, picture: picture.unwrap_or_default() }))
+        Ok((channel, Answer { seen, name, picture: address(&said["picture"]).unwrap_or_default(), page }))
     }
 }
 
@@ -264,7 +268,7 @@ impl Program {
     }
 
     /// Keeps what a line says about a channel, and has the poll look at it when that is news. Only a poll's answers (`polled`)
-    /// tell how long a channel hasn't been found: anyone can look up one that never was.
+    /// tell how long a channel hasn't been found, and have its page stored: anyone can look up any channel.
     fn note(&self, s: &St, line: Line, polled: bool) -> Result<Answer, String> {
         let reached = line.said["reached"].as_bool();
         let (channel, mut answer) = line.answer(self.manifest)?;
@@ -280,6 +284,12 @@ impl Program {
         }
         if polled && self.missing.note(s, &key, answer.seen == Seen::Missing) {
             answer.seen = Seen::Offline;
+        }
+        if polled {
+            let new_page = channels::save_page(&s.db.lock().unwrap(), &key, answer.page.as_deref());
+            if new_page.unwrap_or(false) {
+                s.changed("schedules");
+            }
         }
         if let Seen::Unknown(why) = &answer.seen {
             debug!("{key}: {why}");
@@ -349,7 +359,13 @@ impl Program {
             Seen::Unknown(why) if why.is_empty() => return Err(format!("{} can't check this channel", self.manifest.name)),
             Seen::Unknown(why) => return Err(why),
         };
-        let user = User { id: String::new(), login: key.to_string(), display_name: answer.name, profile_image_url: answer.picture };
+        let user = User {
+            id: String::new(),
+            login: key.to_string(),
+            display_name: answer.name,
+            profile_image_url: answer.picture,
+            url: answer.page,
+        };
         Ok(Some((user, stream)))
     }
 
@@ -396,7 +412,7 @@ impl Program {
     /// Makes the last check have found `channel` on but not recordable, because of `why`.
     #[cfg(test)]
     pub(crate) fn hold(&self, channel: &str, why: &str) {
-        let answer = Answer { seen: Seen::Held(why.into()), name: String::new(), picture: String::new() };
+        let answer = Answer { seen: Seen::Held(why.into()), name: String::new(), picture: String::new(), page: None };
         self.answers.lock().unwrap().insert(channel.into(), (Instant::now(), answer));
     }
 
@@ -661,13 +677,14 @@ mod tests {
     use super::*;
     use crate::{
         one, seed,
-        services::extension::tests::{channels, demo, scripted},
+        services::extension::tests::{channels, demo, scripted, with_manifest},
         until,
     };
 
     fn read(line: Value) -> Result<(String, Answer), String> {
         let manifest =
-            serde_json::from_value(json!({ "api": 1, "id": "demo", "prefix": "demo", "name": "Demo", "qualities": ["best"] })).unwrap();
+            json!({ "api": 1, "id": "demo", "prefix": "demo", "name": "Demo", "hosts": ["demo.example"], "qualities": ["best"] });
+        let manifest = serde_json::from_value(manifest).unwrap();
         Line::read(line.to_string().as_bytes())?.answer(&manifest)
     }
 
@@ -706,6 +723,51 @@ mod tests {
         assert_eq!((stream.language.as_str(), capture.as_str()), ("", ""));
         // a picture that isn't an https address is none
         assert_eq!(read(json!({ "id": 1, "channel": "a", "state": "offline", "picture": "javascript:x" })).unwrap().1.picture, "");
+    }
+
+    #[test]
+    fn a_page_is_an_https_address_on_the_services_own_domains() {
+        let page = |page: Value| read(json!({ "id": 1, "channel": "a", "state": "offline", "page": page })).unwrap().1.page;
+        for good in ["https://demo.example/c/Anna", "https://www.demo.example/user/anna?tab=live"] {
+            assert_eq!(page(json!(good)).as_deref(), Some(good));
+        }
+        // it goes into the tags of files, which may be shared
+        assert_eq!(page(json!("https://demo.example/c/anna?token=abc")).as_deref(), Some("https://demo.example/c/anna"));
+        for bad in [
+            json!(null),
+            json!(7),
+            json!("/c/anna"),
+            json!("http://demo.example/c/anna"),
+            json!("https://elsewhere.example/c/anna"),
+            json!("https://notdemo.example/c/anna"),
+            json!("https://demo.example@elsewhere.example/"),
+            json!("https://elsewhere.example\\@demo.example/"),
+            json!("https://demo.example/c/an\nna"),
+            json!(format!("https://demo.example/{}", "x".repeat(2000))),
+        ] {
+            assert_eq!(page(bad.clone()), None, "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_poll_keeps_the_page_a_channel_has_last() {
+        let s = crate::test_state();
+        let program = with_manifest(&s, "mike3", json!({ "hosts": ["mike3.example"] }));
+        let say = |page: Value, polled| {
+            let line = json!({ "id": 1, "channel": "anna", "state": "offline", "page": page }).to_string();
+            program.note(&s, Line::read(line.as_bytes()).unwrap(), polled).unwrap();
+            crate::services::channel_url(&s.db.lock().unwrap(), "mike3:anna")
+        };
+        let mut events = s.events.subscribe();
+        // anyone can look up any channel: that alone keeps nothing, and the manifest's address counts
+        assert_eq!(say(json!("https://mike3.example/c/anna"), false), "https://demo.example/anna");
+        assert_eq!(say(json!("https://mike3.example/c/anna"), true), "https://mike3.example/c/anna");
+        assert_eq!(say(json!("https://mike3.example/user/anna"), true), "https://mike3.example/user/anna");
+        for nothing_new in [json!("https://mike3.example/user/anna"), json!(null), json!("https://elsewhere.example/anna")] {
+            assert_eq!(say(nothing_new, true), "https://mike3.example/user/anna");
+        }
+        let told = std::iter::from_fn(|| events.try_recv().ok()).filter(|what| *what == "schedules").count();
+        assert_eq!(told, 2, "open pages load again only for a new address");
     }
 
     #[test]

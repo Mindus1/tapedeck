@@ -129,7 +129,7 @@ pub(super) struct ScheduleOut {
     video_seconds: i64,
     /// Its simulcast twins (`Rules.twins`), whose chat is saved with its recordings.
     twins: Vec<String>,
-    /// Another site's address; only `web:` keys have one.
+    /// Its own address: another site's, or the page its extension names.
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
 }
@@ -157,8 +157,10 @@ pub(super) async fn list_schedules(State(s): State<St>) -> ApiResult<Vec<Schedul
     let (schedules, totals, pictures, unfinished, twins, urls) = {
         let db = s.db.lock().unwrap();
         let totals = channel_totals(&db)?;
-        let urls: std::collections::HashMap<String, String> =
-            db.prepare("SELECT login, url FROM sites")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        let urls: std::collections::HashMap<String, String> = db
+            .prepare("SELECT login, url FROM sites UNION ALL SELECT login, url FROM channel_pages")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
         let pictures: std::collections::HashMap<String, Option<String>> = db
             .prepare(concat!("SELECT DISTINCT login, ", picture!("schedules.login"), " FROM schedules"))?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -271,7 +273,7 @@ pub(super) async fn remove_channel(State(s): State<St>, Path(login): Path<String
             let twins = rules.twins.iter().filter(|t| **t != login).cloned().collect();
             channels::save_rules(&tx, &twin, &channels::Rules { twins, ..rules })?;
         }
-        for table in ["channel_rules", "retention", "announced", "avatars", "channel_pictures", "sites"] {
+        for table in ["channel_rules", "retention", "announced", "avatars", "channel_pictures", "channel_pages", "sites"] {
             tx.execute(&format!("DELETE FROM {table} WHERE login = ?1"), [&login])?;
         }
         tx.commit()?;
@@ -504,6 +506,7 @@ async fn add_schedule(
             params![login, mode, quality, last, skip, name, plan, raid_of],
         )?;
         channels::save_picture(&db, login, &user.profile_image_url)?;
+        channels::save_page(&db, login, user.url.as_deref())?;
     }
     // a wrong verdict that the stream is over has no other way out
     if Platform::of(login) == Platform::Other {

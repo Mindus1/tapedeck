@@ -118,7 +118,7 @@ The program is **one file** that the system can run: a script with a first line 
 | `name` | required | The service's name for people |
 | `qualities` | required | What the quality picker offers. The first one is `best`. |
 | `hosts` | | The service's domains. A link to one of them, or to a subdomain, belongs to your extension. |
-| `channel_url` | | A channel's page, with `{channel}`; `https` only |
+| `channel_url` | | A channel's page, with `{channel}`; `https` only. Leave it out if no single pattern fits all channels, and send each one's [`page`](#check) instead. |
 | `categories` | | Whether streams have a category (a game, a topic). It turns on the rule "Only these categories". |
 | `placeholder_title` | | The title you send while the service doesn't tell the real one, with `{channel}`. Tapedeck replaces it as soon as there is a real title. |
 | `about` | | What *Settings* says about the service: what it needs, what it can't do |
@@ -213,6 +213,7 @@ A line that makes no sense, like a `live` one without a stream id, costs only th
 |---|---|
 | `name` | the channel's name for people; without it, the channel itself |
 | `picture` | the address of its picture, `https` only |
+| `page` | the address of its page, for a service whose channels don't all fit `channel_url`: `https` only, and on one of your `hosts`. Tapedeck links to it, writes it into the recordings' tags and keeps the last one you sent, so a line may leave it out. Parameters that look like a secret (`token`, `key` …) are removed. |
 | `reached` | with `unknown`: `false` if the service gave no answer at all, not even an error. It helps Tapedeck tell that its own connection is down. Leave it out if a proxy may be the cause. |
 
 **A stream has:**

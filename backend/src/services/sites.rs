@@ -777,6 +777,7 @@ pub fn user(s: &St, key: &str) -> User {
         login: key.to_string(),
         display_name: name.unwrap_or_else(|| slug_of(key).into()),
         profile_image_url: String::new(),
+        url: None,
     }
 }
 

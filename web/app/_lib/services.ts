@@ -46,10 +46,10 @@ export function heldText(reason: string, login: string, lang: Locale) {
   return text && textIn(text, lang);
 }
 
-// The channel on its service, and how it's written there. Another site's is the address it was added with, which the
-// server sends (`url`) while it keeps the site: without one there is no link.
+// The channel on its service, and how it's written there. The channel's own address, which the server sends (`url`), comes
+// first: the one another site was added with, or the page an extension names. Without it and a pattern there is no link.
 export const channelUrl = (login: string, url?: string | null) =>
-  serviceOf(platformOf(login))?.channel_url?.replace("{channel}", login.slice(login.indexOf(":") + 1)) ?? url ?? null;
+  url ?? serviceOf(platformOf(login))?.channel_url?.replace("{channel}", login.slice(login.indexOf(":") + 1)) ?? null;
 export function channelUrlText(login: string, name: string, url?: string | null) {
   if (platformOf(login) === "youtube" && name.startsWith("@")) return `youtube.com/${name}`;
   const text = (channelUrl(login, url) ?? "").replace(/^https?:\/\//, "");

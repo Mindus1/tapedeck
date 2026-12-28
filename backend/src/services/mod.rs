@@ -449,14 +449,13 @@ pub fn display_name(login: &str, name: &str) -> String {
     }
 }
 
-/// The channel's page; none for a site that was removed and a service that isn't installed.
+/// The channel's page: its own address (another site's, or the page its extension named last), else its service's pattern.
+/// None for a site that was removed.
 pub fn channel_url(db: &Connection, login: &str) -> String {
-    let platform = Platform::of(login);
-    if platform == Platform::Other {
-        let url = db.query_row("SELECT url FROM sites WHERE login = ?1", [login], |r| r.get::<_, String>(0));
-        return url.map(|url| sites::without_secrets(&url)).unwrap_or_default();
-    }
-    platform.channel_page().map(|page| page.replace("{channel}", channel_of(login))).unwrap_or_default()
+    let own = "SELECT url FROM sites WHERE login = ?1 UNION ALL SELECT url FROM channel_pages WHERE login = ?1";
+    let own = db.query_row(own, [login], |r| r.get::<_, String>(0)).map(|url| sites::without_secrets(&url));
+    let pattern = || Platform::of(login).channel_page().map(|page| page.replace("{channel}", channel_of(login)));
+    own.ok().or_else(pattern).unwrap_or_default()
 }
 
 /// Why a channel's profile and stream aren't known.
@@ -489,6 +488,7 @@ pub async fn lookup(s: &St, login: &str) -> Result<(twitch::User, Option<twitch:
                 profile_image_url: channel.avatar.unwrap_or_default(),
                 id: channel.id,
                 login: login.to_string(),
+                url: None,
             };
             Ok((user, stream))
         }
@@ -518,6 +518,7 @@ pub fn known(s: &St, login: &str) -> Option<twitch::User> {
             login: login.to_string(),
             display_name: channel_of(login).to_string(),
             profile_image_url: String::new(),
+            url: None,
         }),
         Platform::Twitch | Platform::YouTube | Platform::Missing(_) => None,
     }

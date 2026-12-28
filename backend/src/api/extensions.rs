@@ -360,6 +360,36 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "runs python"]
+    async fn a_channel_links_to_the_page_its_extension_names() {
+        let s = crate::test_state();
+        demo(&s, "http://nas:9000");
+        let code = "#!/usr/bin/env python3\nimport json, sys\nfor line in map(json.loads, sys.stdin):\n\
+                    \x20   if 'resolve' in line: print(json.dumps(dict(id=line['id'], channel=line['resolve'].split(':')[1])), flush=True)\n\
+                    \x20   for asked in line.get('check', []):\n        channel = asked['channel']\n\
+                    \x20       page = f'https://demo.example/c/{channel}' if channel == 'anna' else None\n\
+                    \x20       print(json.dumps(dict(id=line['id'], channel=channel, state='offline', page=page)), flush=True)\n";
+        std::fs::write(s.config_dir.join("extensions/demo/1.0.0/program"), code).unwrap();
+        let get = async |path: &str| call(&s, "GET", path, None, None).await.json();
+        assert_eq!(get("/live?channel=demo:anna").await["user"]["url"], "https://demo.example/c/anna");
+        assert_eq!(get("/live?channel=demo:bob").await["user"].get("url"), None);
+        for channel in ["demo:anna", "demo:bob"] {
+            let add = json!({ "channel": channel, "quality": "best", "mode": "always" });
+            assert_eq!(call(&s, "POST", "/channels", Some(add), None).await.status, StatusCode::OK);
+        }
+        crate::seed(
+            &s,
+            "INSERT INTO history(id, login, started_at, status) VALUES (1, 'demo:anna', 0, 'done'), (2, 'demo:bob', 0, 'done')",
+        );
+        let schedules = get("/channels").await;
+        assert_eq!((&schedules[0]["url"], schedules[1].get("url")), (&json!("https://demo.example/c/anna"), None));
+        assert_eq!(get("/history/1").await["url"], "https://demo.example/c/anna");
+        assert_eq!(get("/history/2").await.get("url"), None);
+        assert_eq!(call(&s, "DELETE", "/channels/demo:anna", None, None).await.status, StatusCode::ACCEPTED);
+        assert_eq!(crate::one::<i64>(&s, "SELECT COUNT(*) FROM channel_pages"), 0);
+    }
+
+    #[tokio::test]
+    #[ignore = "runs python"]
     async fn a_typed_key_and_a_link_add_the_same_channel() {
         let (server, _) = channels(json!({ "anna": { "live": false }, "Anna": { "live": false } })).await;
         let s = crate::test_state();
