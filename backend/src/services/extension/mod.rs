@@ -656,8 +656,9 @@ pub(crate) mod tests {
         let reload = async || {
             let answer = crate::api::tests::call(&s, "POST", "/extensions/reload", None, None).await;
             assert!(answer.status.is_success(), "{}", answer.body);
+            let now: Value = serde_json::from_str(&answer.body).unwrap();
             let names = |list: &str, name: &str| -> Vec<String> {
-                answer.json()[list].as_array().unwrap().iter().map(|e| e[name].as_str().unwrap().to_string()).collect()
+                now[list].as_array().unwrap().iter().map(|e| e[name].as_str().unwrap().to_string()).collect()
             };
             (names("installed", "name"), names("broken", "id"))
         };
