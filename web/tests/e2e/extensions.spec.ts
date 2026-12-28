@@ -120,7 +120,8 @@ test("the extensions' folder is read again without a restart", async ({ page, er
   await reload.click();
   await expect(page.getByText("Extensions reloaded")).toBeVisible();
   await expect(installed.getByText("put in its folder by hand")).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Demo" })).toBeVisible();
+  // its service is there at once, in a folded part of the menu
+  await expect(page.getByRole("navigation", { name: "Settings" }).locator('a[href$="section=demo"]')).toHaveCount(1);
 
   writeFileSync(join(folder, "installed.json"), JSON.stringify({ version: "1.0.0", manifest: { ...manifest, qualities: [] } }));
   await reload.click();
