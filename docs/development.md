@@ -108,3 +108,5 @@ The workflows and the rules rely on these settings of the repository:
 - **Actions → General:** workflows get a read-only token, may create pull requests, and only actions pinned to a commit run.
 - **Advanced Security:** private vulnerability reporting, Dependabot alerts and security updates, CodeQL's default setup, secret scanning with push protection.
 - **Labels:** the ones the issue forms name (`gh label list`).
+
+[CodeRabbit](https://docs.coderabbit.ai) is installed as a GitHub App and reviews pull requests, set up in `.coderabbit.yaml`. When it doesn't start by itself, comment `@coderabbitai review`. Its comments are review threads like any other, so they have to be resolved before a merge. Don't commit its suggestions with GitHub's button: that makes it a co-author, which **No AI credits** refuses.

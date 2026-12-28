@@ -607,7 +607,7 @@ export async function api<T = void>(path: string, method = "GET", body?: unknown
   // a password is set and this browser isn't logged in (or the session ran out); a share link's page asks only /play/,
   // which Tapedeck never answers so, and a proxy's own login there means the link isn't let through: dead to its holder
   if (res.status === 401 && location.pathname !== "/login" && location.pathname !== "/share") {
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a full load drops every page's state and the event stream
+    // a full load drops every page's state and the event stream
     location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
   }
   if (!res.ok) {
