@@ -71,7 +71,7 @@ Actions are pinned to commits, jobs get only the permissions they need, and [ziz
 `main` can be released at any time. There are no release branches and no release candidates: whoever wants to test what is coming runs the `edge` image, which every change to `main` publishes.
 
 1. [Release Please](https://github.com/googleapis/release-please) keeps a pull request open, **chore(main): release 1.2.3**, with the next version number and its changelog, both made from the titles of the merged pull requests. It changes with every merge.
-2. To release, check the changelog and merge it. GitHub holds back the checks of a pull request that a workflow opened: **Approve workflows to run** starts them.
+2. To release, check the changelog, press **Update branch** and merge it once the checks have passed. GitHub holds back the checks of a pull request that a workflow opened; the update starts them, as does **Approve workflows to run** when the branch is up to date already.
 3. `release.yml` tags the commit, publishes the image as `1.2.3`, `1.2` and `latest`, and then publishes the GitHub release.
 4. Write a summary on top of the release's notes when it has more than a few fixes.
 
