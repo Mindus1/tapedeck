@@ -34,6 +34,7 @@ export const test = base.extend<{ errors: string[]; policy: void; restored: void
   // the recordings of a service that isn't built in, which would be one more in every list of services. What the server keeps
   // for itself among the settings stays.
   restored: [
+    // oxlint-disable-next-line no-empty-pattern -- Playwright wants a pattern there
     async ({}, provide) => {
       const db = database();
       db.exec("CREATE TEMP TABLE kept AS SELECT * FROM settings");

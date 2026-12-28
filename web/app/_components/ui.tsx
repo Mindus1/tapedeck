@@ -622,7 +622,6 @@ export function Thumbnail({
       {/* behind the image: shows when there is none or it fails to load */}
       <VideoIcon className="absolute inset-0 m-auto size-6 text-border-strong" />
       {src && src !== failed && (
-        // eslint-disable-next-line @next/next/no-img-element -- static export, no image optimizer
         <img src={src} alt="" loading="lazy" className="relative size-full object-cover" onError={() => setFailed(src)} />
       )}
       {children}
@@ -653,7 +652,6 @@ export function Avatar({
     >
       {name.replace(/^@/, "").charAt(0).toUpperCase()}
       {src && (
-        // eslint-disable-next-line @next/next/no-img-element -- static export, no image optimizer
         <img
           key={src}
           src={src}
