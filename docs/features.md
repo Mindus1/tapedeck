@@ -35,6 +35,7 @@ Everything Tapedeck does, by topic. The [README](../README.md) has the short ver
 - A stream noticed late, and gaps when a capture restarts, are filled in from Kick's **VOD** once the stream is over.
 - Followed channels import with your account's session token (Settings › Services › Kick explains where to find it); recording never needs it.
 - Kick's site turns away some HTTP clients, so its requests go through `curl` (part of the Docker image).
+- Channels are checked one after the other, so that Kick doesn't turn Tapedeck away. With many of them that takes a while; recordings from other services don't wait for it, unless you set a recording limit.
 
 **Other sites**
 - Paste the address of any page with a live stream into **Record**. Tapedeck asks Streamlink and yt-dlp about it (this can take up to 20 seconds), and you pick which of the two records it; Streamlink comes first when both can. Schedules, rules, planned days and cleanup work as for the other services, with defaults under Settings › Services › Other sites, and recordings go to `Other/<channel>/`.
