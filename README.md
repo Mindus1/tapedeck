@@ -13,6 +13,7 @@ Recordings are saved as MP4 with chapters and chat, and play right in the browse
 ![Streamlink](https://img.shields.io/badge/powered%20by-Streamlink%208.6-6441a5?logo=twitch&logoColor=white)
 ![Docker](https://img.shields.io/badge/deploy-Docker-2496ed?logo=docker&logoColor=white)
 [![CI](https://img.shields.io/github/actions/workflow/status/Mindus1/tapedeck/release.yml?branch=main&label=CI)](https://github.com/Mindus1/tapedeck/actions/workflows/release.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Mindus1/tapedeck/badge)](https://scorecard.dev/viewer/?uri=github.com/Mindus1/tapedeck)
 [![Latest release](https://img.shields.io/github/v/release/Mindus1/tapedeck?label=release)](https://github.com/Mindus1/tapedeck/releases/latest)
 
 <picture>

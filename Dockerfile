@@ -1,6 +1,9 @@
 FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS web
-# Node ships without corepack since 25; it installs the pnpm version package.json names
-RUN npm install -g corepack@0.36.0 && corepack enable
+# Node ships without corepack since 25; it installs the pnpm version package.json names, by its checksum there
+ADD --checksum=sha256:9128cfe26aee0c99f4fc68c15c6b8b12309a68be0de2c012cdfea2a463cb722f \
+    https://registry.npmjs.org/corepack/-/corepack-0.36.0.tgz /tmp/corepack.tgz
+RUN mkdir /opt/corepack && tar -xzf /tmp/corepack.tgz -C /opt/corepack --strip-components 1 \
+ && node /opt/corepack/dist/corepack.js enable --install-directory /usr/local/bin
 WORKDIR /web
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
@@ -20,7 +23,7 @@ COPY backend/Cargo.toml backend/Cargo.lock ./
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo build --release --locked && rm -r src
 COPY backend .
 # cargo goes by file times, and the stand-in above is newer than the checkout
-RUN touch src/main.rs && cargo build --release --locked
+RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 COPY scripts/third-party.py /
 RUN python3 /third-party.py crates > /licenses.txt
 

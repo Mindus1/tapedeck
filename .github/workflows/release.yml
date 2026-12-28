@@ -112,13 +112,19 @@ jobs:
             type=gha,scope=image-arm64
           provenance: mode=max
           sbom: true
-      - name: Sign the provenance
+      - id: attest
+        name: Sign the provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
           create-storage-record: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.TAG != ''
+        with:
+          name: provenance
+          path: ${{ steps.attest.outputs.bundle-path }}
 
   publish:
     name: Publish release
@@ -129,8 +135,16 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: provenance
+      # the image's signed provenance goes with the release, for whoever checks it without GitHub or the registry
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.release-please.outputs.tag }}
-        run: gh release edit "$TAG" --draft=false --latest
+        run: |
+          file=tapedeck-${TAG#v}.intoto.jsonl
+          mv attestation.json* "$file"
+          gh release upload "$TAG" "$file"
+          gh release edit "$TAG" --draft=false --latest
