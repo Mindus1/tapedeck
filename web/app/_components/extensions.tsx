@@ -110,7 +110,7 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
                     <Row
                       id={autoUpdateRow(id)}
                       label={t("Update automatically")}
-                      hint={t("An extension runs with Tapedeck's rights: this trusts the author of {name} with every future version, not only the one you looked at. A version with new settings still waits for you.", { name })}
+                      hint={t("An extension runs with Tapedeck's rights: this trusts whoever runs the catalog {catalog} with every future version of {name}, not only the one you looked at. A version with new settings still waits for you.", { catalog: short(catalog), name })}
                     >
                       <Toggle checked={auto_update} onChange={(on) => updateItself(id, on)} />
                     </Row>
@@ -242,7 +242,7 @@ function Item({
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2">{children}</div>
       {/* lined up with the name, past the mark and its gap */}
-      {below && <div className="basis-full pl-7">{below}</div>}
+      {below && <div className="basis-full pl-7 wrap-anywhere">{below}</div>}
     </li>
   );
 }

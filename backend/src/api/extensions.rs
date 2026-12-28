@@ -218,7 +218,7 @@ pub(super) async fn put_extension_settings(
     for (id, settings) in &changed {
         let program = s.extensions.of(id).ok_or_else(|| not_found("No such extension"))?;
         all.extend(rows(&s, program.manifest, settings)?);
-        all.extend(settings.auto_update.map(|on| store::update_itself(&program, on)));
+        all.extend(settings.auto_update.map(|on| store::update_itself(&s, &program, on)));
         programs.push(program);
     }
     s.set_settings(&all)?;
@@ -293,9 +293,18 @@ mod tests {
         std::fs::write(&installed, from.to_string()).unwrap();
         crate::services::extension::load(&s);
         assert_eq!(put(json!({})).await, false);
+        // nor has one whose catalog isn't on the list
+        assert_eq!(put(json!({ "auto_update": true })).await, false);
+        crate::services::extension::store::save_catalogs(&s, &["https://github.com/anna/extensions".into()]).unwrap();
         assert_eq!(put(json!({ "auto_update": true })).await, true);
         assert_eq!(put(json!({ "values": { "server": "http://nas:9001" } })).await, true);
         assert_eq!(put(json!({ "auto_update": false })).await, false);
+        // off with its catalog, it stays off when that comes back
+        assert_eq!(put(json!({ "auto_update": true })).await, true);
+        let catalog = json!({ "address": "https://github.com/anna/extensions" });
+        assert_eq!(call(&s, "DELETE", "/extensions/catalogs", Some(catalog), None).await.status, StatusCode::OK);
+        crate::services::extension::store::save_catalogs(&s, &["https://github.com/anna/extensions".into()]).unwrap();
+        assert_eq!(put(json!({})).await, false);
     }
 
     #[tokio::test]

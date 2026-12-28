@@ -83,7 +83,10 @@ fn store_links(db: &Connection, links: &BTreeMap<String, String>) -> rusqlite::R
 /// Keeps whose the channels with `manifest`'s prefix are, for when it isn't installed any more.
 pub fn keep_link(db: &Connection, manifest: &Manifest) -> rusqlite::Result<()> {
     let mut links = stored_links(db)?;
-    links.insert(manifest.prefix.clone(), manifest.id.clone());
+    // a full disk keeps nothing from starting that was there before
+    if links.insert(manifest.prefix.clone(), manifest.id.clone()).as_ref() == Some(&manifest.id) {
+        return Ok(());
+    }
     store_links(db, &links)
 }
 

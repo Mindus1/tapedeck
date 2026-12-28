@@ -131,7 +131,7 @@ test("an update that waits is marked until it is installed, and can be left to T
 
   const own = panelOf(page, "Installed").getByRole("switch", { name: "Update automatically" });
   await expect(own).not.toBeChecked();
-  await expect(own).toHaveAccessibleDescription(/this trusts the author of Demo with every future version/);
+  await expect(own).toHaveAccessibleDescription(/this trusts whoever runs the catalog 127\.0\.0\.1:\d+\/catalog\.json with every future version of Demo/);
   await own.click();
   await expect(own).toBeChecked();
   await page.reload();

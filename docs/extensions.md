@@ -299,6 +299,7 @@ Ask for one at a time. `null` means that there is none right now: try again a li
 - **Don't use an account** if you can do without. If you need one, ask for a token, never for a password.
 - **Respect the service's terms and the people in the stream.** Don't get around payment, age checks or privacy settings.
 - **Take only what you need.** Your program runs with Tapedeck's rights. Write to `data` and nowhere else.
+- **Clean up after yourself.** A program that ends has to end what it started itself, such as an ffmpeg: on Windows nothing else does.
 
 ## Testing and finding mistakes
 
@@ -350,14 +351,14 @@ your-repository/
 2. Write a release on GitHub with a tag such as `v1.0.0`. The workflow adds the program to the release, and the version with its checksum to `catalog.json`. The release's text is shown to people as what is new. Pre-releases aren't published.
 3. In Tapedeck, open *Settings › Extensions* and add `https://github.com/<you>/<repository>` under **Catalogs**. Your extension is listed there and can be installed.
 
-For the next version, change the files and write the next release. Whoever has your extension is told of it within a day, with what is new, and finds **Update to 1.1.0** beside it. Those who switched on **Update automatically** get it then without doing anything.
+For the next version, change the files and write the next release. Whoever has your extension is told of it within a day, with what is new, and finds **Update to 1.1.0** beside it. Those who switched on **Update automatically** get it then without doing anything: they trust whoever runs the catalog with every version to come, so look after who can write to its repository.
 
 > [!TIP]
 > Try a catalog before you publish it, in a copy of the repository: put your program into `dist/any`, run `python3 publish.py 1.0.0 http://127.0.0.1:9100/dist dist` and `python3 -m http.server 9100`, and add `http://127.0.0.1:9100/catalog.json` in Tapedeck. Plain `http` works only for the computer Tapedeck runs on. With Docker that is the container, so run Tapedeck for this [from its source](development.md).
 
 **An update while a recording runs** leaves that capture to the old program, but its questions for a [new address](#a-new-address) go to the new one. So what `capture` means has to stay the same, or the capture ends and the next one starts with the new version.
 
-**An automatic update** is tried before it replaces anything: Tapedeck starts the new `program serve` beside the one that is running, in the same `data` folder, and sends it a `check` of all the channels, whose list is empty if there are none. If a line can't be used, or the `done` doesn't come (nothing for 2 minutes, or not within 10), the old version stays, Tapedeck tells the user why, and that version isn't tried again: fix it in a new one. So leave what is in `data` in a form that the version before can still read, and don't lock it. A version with a setting that the one before didn't have is never installed automatically, as someone may have to fill it in.
+**An automatic update** is tried before it replaces anything: Tapedeck starts the new `program serve` beside the one that is running, in the same `data` folder, and sends it a `check` of all the channels, whose list is empty if there are none. Every channel needs an answer, where `unknown` is one. If a line can't be used, a channel is left out, the `done` doesn't come (nothing for 2 minutes, or not within 10), or Tapedeck stops meanwhile, the old version stays, Tapedeck tells the user why, and that version isn't tried again: fix it in a new one. So leave what is in `data` in a form that the version before can still read, and don't lock it. A version with a setting that the one before didn't have is never installed automatically, as someone may have to fill it in.
 
 **Compiled programs:** build one file per system in the workflow and put them into `dist/` as `linux-x86_64` and `linux-aarch64` in place of `any`. Link them statically (for Rust, the `…-unknown-linux-musl` targets), so they run in the Docker image and on any Linux.
 
@@ -396,7 +397,7 @@ For the next version, change the files and write the next release. Whoever has y
 | `homepage` | Optional: an `https` address with more about it. |
 | `version` | Numbers with dots. Tapedeck offers the highest one whose manifest has an `api` it knows, so keep the old versions in the file for people with an older Tapedeck. |
 | `manifest` | The [manifest](#the-manifest) of that version. |
-| `files` | The program for each system, as `<os>-<architecture>` (`linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `macos-aarch64`), or `any`. `url` has to be `https`, and `sha256` is the file's checksum: a download with another one isn't installed. |
+| `files` | The program for each system, as `<os>-<architecture>` (`linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `macos-aarch64`), or `any`. `url` has to be `https` (or on the computer Tapedeck runs on, to try it out), and `sha256` is the file's checksum: a download with another one isn't installed. |
 
 - A repository's catalog is read from its default branch. An address with `/tree/<branch>` takes that branch instead.
 - A catalog can be 1 MB, a program 100 MB.

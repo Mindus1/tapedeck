@@ -1673,8 +1673,8 @@ const de: Record<string, string> = {
   "Update to {version}": "Auf {version} aktualisieren",
   "{name} updated to {version}": "{name} auf {version} aktualisiert",
   "Update automatically": "Automatisch aktualisieren",
-  "An extension runs with Tapedeck's rights: this trusts the author of {name} with every future version, not only the one you looked at. A version with new settings still waits for you.":
-    "Eine Erweiterung läuft mit den Rechten von Tapedeck: Damit vertraust du dem Autor von {name} auch bei jeder künftigen Version, nicht nur bei der, die du dir angesehen hast. Eine Version mit neuen Einstellungen wartet trotzdem auf dich.",
+  "An extension runs with Tapedeck's rights: this trusts whoever runs the catalog {catalog} with every future version of {name}, not only the one you looked at. A version with new settings still waits for you.":
+    "Eine Erweiterung läuft mit den Rechten von Tapedeck: Damit vertraust du dem Betreiber des Katalogs {catalog} auch bei jeder künftigen Version von {name}, nicht nur bei der, die du dir angesehen hast. Eine Version mit neuen Einstellungen wartet trotzdem auf dich.",
   "Extension update available": "Update für eine Erweiterung",
   "Extension update failed": "Update einer Erweiterung fehlgeschlagen",
   "Update available: {names}": "Update verfügbar: {names}",
@@ -1682,6 +1682,8 @@ const de: Record<string, string> = {
   "{name} has an update to {version}": "{name} hat ein Update auf {version}",
   "{name} stays at {before}, as the update to {version} doesn't work: {reason}":
     "{name} bleibt bei {before}, weil das Update auf {version} nicht funktioniert: {reason}",
+  "It gave no answer about {channel}": "Keine Antwort zu {channel}",
+  "Tapedeck stopped while it was being tried": "Tapedeck wurde beendet, während es ausprobiert wurde",
   "{name} installed": "{name} installiert",
   "{name} removed": "{name} entfernt",
   "{name} added": "{name} hinzugefügt",

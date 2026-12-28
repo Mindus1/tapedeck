@@ -310,6 +310,8 @@ const SERVER_TEXTS = [
   "{name} has an update to {version}. New: {changes}",
   "{name} has an update to {version}",
   "{name} stays at {before}, as the update to {version} doesn't work: {reason}",
+  "It gave no answer about {channel}",
+  "Tapedeck stopped while it was being tried",
   // errors
   "Can't reach the server. Try again in a moment.",
   "Cannot use the root folder {path}: {error}",

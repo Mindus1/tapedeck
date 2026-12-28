@@ -62,13 +62,31 @@ pub fn payload(t: &Target, kind: &str, login: &str, text: &str) -> Result<(Strin
                 .ok_or("The ntfy URL needs a topic, like https://ntfy.sh/my-topic")?;
             (base.to_string(), json!({ "topic": topic, "title": "Tapedeck", "message": text, "tags": [kind] }))
         }
-        // `@everyone` in a stream's title is only text
-        "discord" => (web_url(url)?, json!({ "content": text, "username": "Tapedeck", "allowed_mentions": { "parse": [] } })),
+        // `@everyone` in a stream's title is only text, and more than 2000 characters are refused
+        "discord" => (
+            web_url(url)?,
+            json!({ "content": unformatted(text).chars().take(2000).collect::<String>(), "username": "Tapedeck", "allowed_mentions": { "parse": [] } }),
+        ),
         "telegram" if t.chat_id.trim().is_empty() => return Err("A Telegram target needs a chat ID".into()),
         "telegram" => (format!("https://api.telegram.org/bot{url}/sendMessage"), json!({ "chat_id": t.chat_id.trim(), "text": text })),
         "webhook" => (web_url(url)?, json!({ "event": kind, "login": login, "text": text, "at": crate::now() })),
         other => return Err(format!("Unknown notification kind {other}")),
     })
+}
+
+/// `text` for Discord, which takes Markdown: escaped, or a stream's title or what is new in an extension could show a link under
+/// other words. An address stays as it is, since Discord makes a link of all of it, backslashes too.
+fn unformatted(text: &str) -> String {
+    let (mut out, mut address) = (String::with_capacity(text.len()), false);
+    for (at, c) in text.char_indices() {
+        address |= ["https://", "http://"].iter().any(|scheme| text[at..].starts_with(scheme));
+        address &= c.is_ascii_alphanumeric() || "-._:/?#@!$&'()+,;=%".contains(c);
+        if !address && r"\*_~`|[]<>#-".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// The URL, if reqwest can send to it; it refuses anything else with nothing more than "builder error".
@@ -200,6 +218,26 @@ mod tests {
         assert!(payload(&target("pager", "x"), "x", "", "hi").is_err());
         let nowhere = Target { chat_id: " ".into(), ..target("telegram", "123:abc") };
         assert_eq!(payload(&nowhere, "x", "", "hi").unwrap_err(), "A Telegram target needs a chat ID");
+    }
+
+    #[test]
+    fn discord_gets_text_and_no_markdown() {
+        let sent = |text: &str| {
+            let (_, body) = payload(&target("discord", "https://discord.com/api/webhooks/1/x"), "x", "", text).unwrap();
+            body["content"].as_str().unwrap().to_string()
+        };
+        assert_eq!(
+            sent("New: [Get it](https://evil.example/a_b) **now** ||x||"),
+            r"New: \[Get it\](https://evil.example/a_b) \*\*now\*\* \|\|x\|\|"
+        );
+        assert_eq!(sent(r"# _anna_ \ `x` ~~y~~ <@1> > - z"), r"\# \_anna\_ \\ \`x\` \~\~y\~\~ \<@1\> \> \- z");
+        // an address is shown as one, whatever is in it, and ends where one does
+        assert_eq!(sent("see http://nas/a-b_c#d now_"), r"see http://nas/a-b_c#d now\_");
+        assert_eq!(sent("https://x.test/[y](https://evil.example)"), r"https://x.test/\[y\](https://evil.example)");
+        // longer than Discord takes, it would not come at all
+        assert_eq!(sent(&"_".repeat(1500)).chars().count(), 2000);
+        // the others show text as it is
+        assert_eq!(payload(&target("telegram", "123:abc"), "x", "", "a_b").unwrap().1["text"], "a_b");
     }
 
     #[test]
