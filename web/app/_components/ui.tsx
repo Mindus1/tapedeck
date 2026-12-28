@@ -402,7 +402,10 @@ export function SecretField({
 
 export type Tone = "ok" | "warn" | "danger" | "off";
 const DOT: Record<Tone, string> = { ok: "bg-ok", warn: "bg-warn", danger: "bg-danger", off: "bg-control" };
-export const StatusDot = ({ tone }: { tone: Tone }) => <span className={`size-2 shrink-0 rounded-full ${DOT[tone]}`} aria-hidden />;
+// `label` where no text beside it says what it is about.
+export const StatusDot = ({ tone, label }: { tone: Tone; label?: string }) => (
+  <span role={label && "img"} aria-label={label} title={label} aria-hidden={!label} className={`size-2 shrink-0 rounded-full ${DOT[tone]}`} />
+);
 // A running recording; `pulse` only where it stands for what is being recorded right now.
 export const LiveDot = ({ pulse }: { pulse?: boolean }) => (
   <span className={`size-2 shrink-0 rounded-full bg-live ${pulse ? "motion-safe:animate-pulse" : ""}`} aria-hidden />

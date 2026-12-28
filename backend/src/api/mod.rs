@@ -351,7 +351,7 @@ struct SearchQuery {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::parse_channel;
     use crate::youtube_fixture as fixture;
 
@@ -391,12 +391,12 @@ mod tests {
     use std::collections::HashMap;
     use tower::ServiceExt;
 
-    pub(super) struct Answer {
-        pub(super) status: StatusCode,
-        pub(super) headers: HeaderMap,
-        pub(super) body: String,
+    pub(crate) struct Answer {
+        pub(crate) status: StatusCode,
+        pub(crate) headers: HeaderMap,
+        pub(crate) body: String,
         /// The session cookie a login sets, as the browser sends it back.
-        pub(super) cookie: Option<String>,
+        pub(crate) cookie: Option<String>,
     }
 
     impl Answer {
@@ -410,7 +410,7 @@ mod tests {
     }
 
     /// One request through the router and login guard the server runs, as `cookie`'s session if any.
-    pub(super) async fn call(s: &crate::St, method: &str, path: &str, body: Option<Value>, cookie: Option<&str>) -> Answer {
+    pub(crate) async fn call(s: &crate::St, method: &str, path: &str, body: Option<Value>, cookie: Option<&str>) -> Answer {
         let mut req = Request::builder().method(method).uri(format!("/api{path}"));
         if let Some(cookie) = cookie {
             req = req.header(header::COOKIE, cookie);

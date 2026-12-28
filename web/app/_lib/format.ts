@@ -308,6 +308,11 @@ const SERVER_TEXTS = [
   "{name}: the stream is over but its site still shows it, so nothing more is recorded until it goes offline",
   "1 channel isn't recorded any more: its service isn't installed",
   "{n} channels aren't recorded any more: their service isn't installed",
+  "{name} has an update to {version}. New: {changes}",
+  "{name} has an update to {version}",
+  "{name} stays at {before}, as the update to {version} doesn't work: {reason}",
+  "It gave no answer about {channel}",
+  "Tapedeck stopped while it was being tried",
   // errors
   "Can't reach the server. Try again in a moment.",
   "Cannot use the root folder {path}: {error}",

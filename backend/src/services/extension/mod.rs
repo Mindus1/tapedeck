@@ -46,6 +46,14 @@ impl Text {
             Text::ByLanguage(texts) => texts.values().map(String::as_str).collect(),
         }
     }
+
+    /// For what the server itself writes: the English one, else any.
+    fn english(&self) -> &str {
+        match self {
+            Text::Any(text) => text,
+            Text::ByLanguage(texts) => texts.get("en").or(texts.values().next()).map_or("", String::as_str),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -306,7 +314,7 @@ pub fn valid_version(version: &str) -> bool {
 
 fn read(dir: &Path, others: &[&Manifest]) -> Result<Installed, String> {
     let json = std::fs::read_to_string(dir.join(INSTALLED)).map_err(|e| format!("{INSTALLED}: {e}"))?;
-    let mut installed: Installed = serde_json::from_str(&json).map_err(|e| format!("{INSTALLED}: {e}"))?;
+    let installed: Installed = serde_json::from_str(&json).map_err(|e| format!("{INSTALLED}: {e}"))?;
     installed.manifest.check(others)?;
     if dir.file_name().is_none_or(|name| name != installed.manifest.id.as_str()) {
         return Err(format!("Its folder has to be called \"{}\"", installed.manifest.id));
@@ -314,7 +322,6 @@ fn read(dir: &Path, others: &[&Manifest]) -> Result<Installed, String> {
     if !valid_version(&installed.version) || !program(dir, &installed.version).is_file() {
         return Err(format!("There is no program in \"{}\"", installed.version));
     }
-    installed.manifest.key_prefix = format!("{}:", installed.manifest.prefix);
     Ok(installed)
 }
 
@@ -328,6 +335,8 @@ pub struct Extensions {
     captures: Mutex<std::collections::HashMap<String, Running>>,
     /// Held while one is installed, updated or removed.
     changing: tokio::sync::Mutex<()>,
+    /// How many changes by hand wait for that.
+    by_hand: std::sync::atomic::AtomicUsize,
 }
 
 impl Extensions {
@@ -360,6 +369,7 @@ pub fn load(s: &St) {
             && program.catalog.is_some()
         {
             store::clear(&dir, &program.version);
+            store::went_down(s, program);
         }
         if let Err(why) = started {
             let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -369,23 +379,34 @@ pub fn load(s: &St) {
     }
 }
 
-/// Takes the extension in `dir` into service: from here on its channels are polled.
+/// Takes the extension in `dir` into service, as its folder says.
 fn start(s: &St, dir: &Path) -> Result<Arc<Program>, String> {
-    // its program runs in a folder of its own, where a relative path would lead elsewhere
-    let dir = &std::path::absolute(dir).map_err(|e| e.to_string())?;
     let others = s.extensions.all();
     let others: Vec<&Manifest> = others.iter().map(|program| program.manifest).collect();
     let installed = read(dir, &others)?;
-    let manifest: &'static Manifest = Box::leak(Box::new(installed.manifest));
-    super::register(manifest);
-    super::keep_link(&s.db.lock().unwrap(), manifest).map_err(|e| e.to_string())?;
-    let (version, catalog) = (installed.version, installed.catalog);
-    let program = Arc::new(Program::new(s, manifest, version.clone(), catalog, program(dir, &version), dir.join("data")));
-    if let Some(before) = s.extensions.running.lock().unwrap().insert(manifest.id.clone(), program.clone()) {
+    super::keep_link(&s.db.lock().unwrap(), &installed.manifest).map_err(|e| e.to_string())?;
+    Ok(put_into_service(s, dir, installed))
+}
+
+/// From here on the channels of the extension in `dir` are polled with this version of it.
+fn put_into_service(s: &St, dir: &Path, installed: Installed) -> Arc<Program> {
+    let program = Arc::new(program_of(s, dir, installed));
+    super::register(program.manifest);
+    if let Some(before) = s.extensions.running.lock().unwrap().insert(program.manifest.id.clone(), program.clone()) {
         before.stop();
     }
-    info!("extension {} {version} is ready", manifest.name);
-    Ok(program)
+    info!("extension {} {} is ready", program.manifest.name, program.version);
+    program
+}
+
+/// The program of a version in the extension's folder `dir`, which runs once it is asked something.
+fn program_of(s: &St, dir: &Path, installed: Installed) -> Program {
+    // it runs in a folder of its own, where a relative path would lead elsewhere
+    let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let Installed { version, catalog, mut manifest } = installed;
+    manifest.key_prefix = format!("{}:", manifest.prefix);
+    let path = program(&dir, &version);
+    Program::new(s, Box::leak(Box::new(manifest)), version, catalog, path, dir.join("data"))
 }
 
 /// The setting with the prefixes whose channels were said to be without their service, as a JSON list.
@@ -474,6 +495,7 @@ pub fn restored(s: &St, saved: &BTreeMap<String, String>) -> Vec<(String, String
 /// Has what `restored` gave count, now that it is stored.
 pub fn use_restored(s: &St) -> rusqlite::Result<()> {
     super::use_links(&s.db.lock().unwrap())?;
+    store::distrust_unlisted(s)?;
     settings_changed(s);
     Ok(())
 }

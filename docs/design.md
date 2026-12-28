@@ -120,7 +120,7 @@ From `ui.tsx`:
 | `Kbd` | A key to press (`onAccent` inside a primary button) |
 | `Progress`, `ProgressText` | How far something is; it glides between values. `ProgressText` puts it after a line of small text saying what runs ("Deleting 12 of 48") |
 | `Share` | A magnitude beside its name and number (a channel's share of the Library's size), as a neutral bar |
-| `StatusDot`, `LiveDot`, `UnsavedDot` | A state as a dot; `LiveDot pulse` only for what is recording right now. `UnsavedDot` marks edits that aren't saved: at their settings section, at Settings in the navigation while any wait, and in `UnsavedNote` |
+| `StatusDot`, `LiveDot`, `UnsavedDot` | A state as a dot, with a `label` where no text says what it is (an extension's update, at Settings in the navigation); `LiveDot pulse` only for what is recording right now. `UnsavedDot` marks edits that aren't saved: at their settings section, at Settings in the navigation while any wait, and in `UnsavedNote` |
 | `Notice`, `Dismiss` | Inline messages (ok, warn, danger) and their close button. A server's text in it shows translated (`serverText`) |
 | `cardGrid` (entry.tsx) | Every grid of cards, video or channel: as many columns as fit, so a card is as wide on one page as on the next |
 | `RecordingCard`, `EntryThumbnail`, `videoCard` (entry.tsx) | The video card, the same wherever a recording shows as one (see below) |

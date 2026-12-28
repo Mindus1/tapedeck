@@ -882,6 +882,7 @@ async fn daily(s: &St) {
     let index = s.clone();
     let _ = tokio::task::spawn_blocking(move || crate::chat_index::sweep(&index)).await;
     s.changed("history");
+    crate::services::extension::store::check_updates(s).await;
 }
 
 /// Notes that a recording's original (its YouTube video, its Twitch or Kick VOD) was looked for, and whether it is
