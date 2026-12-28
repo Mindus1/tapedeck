@@ -59,7 +59,11 @@ while [ $# -gt 0 ]; do
   esac
   shift 2
 done
-case $POLL_INTERVAL in *[!0-9]*) echo "--poll-interval takes whole seconds" >&2; exit 1 ;; esac
+case $POLL_INTERVAL in
+  '') ;;
+  *[!0-9]* | ??????*) false ;;
+  *) [ "$POLL_INTERVAL" -ge 10 ] && [ "$POLL_INTERVAL" -le 86400 ] ;;
+esac || { echo "--poll-interval takes whole seconds, 10 to 86400" >&2; exit 1; }
 
 cd "$(dirname "$0")"
 dir=$(pwd)
@@ -78,12 +82,15 @@ header Tapedeck "$mode on $(hostname)"
 # The first install asks what the options didn't say; updates keep what is set.
 if [ ! -f "$unit" ]; then
   if [ -z "$BIND" ]; then
-    port=$(ask "Port of the web UI" 8080)
-    case $port in '' | *[!0-9]*) fail "$port is not a port" ;; esac
-    BIND=0.0.0.0:$port
+    BIND=0.0.0.0:$(ask "Port of the web UI" 8080)
   fi
   [ -n "$RECORDINGS_DIR" ] || RECORDINGS_DIR=$(ask "Folder for recordings" "$dir/recordings")
 fi
+case $BIND in
+  '') ;;
+  *:*) is_port "${BIND##*:}" ;;
+  *) false ;;
+esac || fail "$BIND is not an address with a port, such as 0.0.0.0:8080"
 # the service runs in /, so a relative path would end up there
 case $RECORDINGS_DIR in /* | "") ;; *) RECORDINGS_DIR=$dir/$RECORDINGS_DIR ;; esac
 settings=$TWITCH_CLIENT_ID$TWITCH_CLIENT_SECRET$TWITCH_OAUTH_TOKEN$POLL_INTERVAL$RECORDINGS_DIR
@@ -92,15 +99,9 @@ missing=''
 # rustup's bin directory is only on PATH after a new login
 # shellcheck disable=SC1091
 [ ! -f "$HOME/.cargo/env" ] || . "$HOME/.cargo/env"
-need=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' backend/Cargo.toml)
 if ! command -v rustc >/dev/null || ! command -v cargo >/dev/null; then
   printf '  %s✗ Rust not found, install it with rustup: https://rustup.rs%s\n' "$red" "$reset"
   missing="$missing rust"
-elif rust=$(rustc --version | cut -d' ' -f2); [ "$(echo "$rust" | cut -d. -f2)" -lt "${need#1.}" ]; then
-  printf '  %s✗ Rust %s is older than %s, update it with rustup: rustup update%s\n' "$red" "$rust" "$need" "$reset"
-  missing="$missing rust"
-else
-  ok "Rust $rust"
 fi
 for cmd in git pnpm python3 ffmpeg curl sudo systemctl; do
   command -v "$cmd" >/dev/null || { printf '  %s✗ %s not found%s\n' "$red" "$cmd" "$reset"; missing="$missing $cmd"; }
@@ -110,29 +111,40 @@ if command -v pnpm >/dev/null && pnpm=$(pnpm --version) && [ "${pnpm%%.*}" -lt 1
   printf '  %s✗ pnpm %s is older than 10, update it: npm install --global pnpm%s\n' "$red" "$pnpm" "$reset"
   missing="$missing pnpm"
 fi
+if command -v python3 >/dev/null && ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+  printf '  %s✗ %s is older than 3.11, which yt-dlp needs%s\n' "$red" "$(python3 --version)" "$reset"
+  missing="$missing python3.11"
+fi
 [ -z "$missing" ] || fail "install first:$missing"
 ok "git, pnpm, Python, ffmpeg, curl and systemd"
 
 switch_version "$mode" "$to"
 
-# the Streamlink and yt-dlp versions the Docker image is tested with
-streamlink=$(sed -n 's/.*\(streamlink==[0-9.]*\).*/\1/p' docker/requirements.in)
-ytdlp=$(sed -n 's/.*\(yt-dlp\[default\]==[0-9.]*\).*/\1/p' docker/requirements.in)
-[ -d venv ] || run "Creating a Python environment" python3 -m venv venv
-run "Installing $streamlink and $ytdlp" venv/bin/pip install --upgrade "$streamlink" "$ytdlp"
+# after the switch: a new version may need a newer Rust
+need=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' backend/Cargo.toml)
+rust=$(rustc --version | cut -d' ' -f2)
+[ "$(echo "$rust" | cut -d. -f2)" -ge "${need#1.}" ] || fail "Rust $rust is older than $need, update it with rustup: rustup update"
+ok "Rust $rust"
+
+# an environment whose creation was interrupted, or whose Python is gone since, has no working pip
+venv/bin/pip --version >/dev/null 2>&1 || run "Creating a Python environment" python3 -m venv --clear venv
+# the versions the Docker image is tested with
+run "Installing Streamlink and yt-dlp" venv/bin/pip install --require-hashes -r docker/requirements.txt
 ok "$(venv/bin/streamlink --version), yt-dlp $(venv/bin/yt-dlp --version)"
 
-run "Building the web UI" sh -c 'cd web && pnpm install --frozen-lockfile && pnpm build'
-ok "web UI"
-[ -x backend/target/release/$service ] || note "The first build of the backend takes a few minutes."
-run "Building the backend" sh -c 'cd backend && cargo build --release'
-ok "backend"
 # only for transcripts on this server, so it doesn't stop the install
 if command -v cmake >/dev/null && command -v c++ >/dev/null; then
   build_whisper
 else
   note "Transcripts on this server need cmake and a C++ compiler (cmake g++); install them and run ./install.sh again."
 fi
+# A build that fails leaves the installed version as it was: the library is nearly all of the backend, the web UI
+# replaces web/out once it is built, and only then is the server linked.
+[ -x backend/target/release/$service ] || note "The first build of the backend takes a few minutes."
+run "Building the backend" sh -c 'cd backend && cargo build --release --lib'
+run "Building the web UI" sh -c 'cd web && pnpm install --frozen-lockfile && pnpm build'
+run "Linking the server" sh -c 'cd backend && cargo build --release'
+ok "backend and web UI"
 
 # Written only on install, so later edits to the unit survive updates.
 if [ ! -f "$unit" ]; then

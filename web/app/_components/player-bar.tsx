@@ -5,7 +5,7 @@ import { fieldKeeps, maxVolume, nextSpeed, pictureBehind, type Shortcut, shortcu
 import { useActions } from "./actions";
 import { storedText, useBoostAllowed, useLetterKeys } from "./appearance";
 import { CaptionsIcon, FullscreenIcon, GearIcon, JumpIcon, PauseIcon, PlayIcon, VolumeIcon } from "./icons";
-import { caption, checkbox, floating, overlay, Segmented, Spinner } from "./ui";
+import { caption, checkbox, closeOnLeave, floating, overlay, Segmented, Spinner } from "./ui";
 
 // What both players have: the picture's clicks and taps, the bar's controls, their keys and the wheel, and what this
 // browser keeps of them.
@@ -394,9 +394,10 @@ export function usePlayerKeys(root: RefObject<HTMLDivElement | null>, bar: Bar, 
     const target = e.target as HTMLElement;
     const field = target.closest("input, textarea, select, [contenteditable]");
     if (e.defaultPrevented || (field && fieldKeeps(field instanceof HTMLInputElement && field.type === "range", e.key))) return;
-    // a list that has the focus (the chat's) keeps the keys that scroll it up and down
-    const scrolls = target.scrollHeight > target.clientHeight && /auto|scroll/.test(getComputedStyle(target).overflowY);
-    if (scrolls && /^(ArrowUp|ArrowDown|Page|Home|End)/.test(e.key)) return;
+    // with the focus on something outside the player (the chat's list, a button under the video) these keys scroll that
+    // list or the page, as nothing else does without a mouse
+    const elsewhere = target !== document.body && !root.current?.contains(target);
+    if (elsewhere && /^(ArrowUp|ArrowDown|Page|Home|End)/.test(e.key)) return;
     if ([...document.querySelectorAll("dialog[open], :popover-open")].some((open) => !open.contains(root.current))) return;
     if (e.metaKey || ((e.ctrlKey || e.altKey) && !"[]{}".includes(e.key))) return;
     // Space and Enter on a button, link or summary press it
@@ -507,14 +508,15 @@ export function PlayState({ paused, waiting, onPlay }: { paused: boolean; waitin
   );
 }
 
-// The bar at the bottom: the seek bar over a row of controls. Its shade only darkens the picture: a tap on it goes to the
-// picture and the play button, which on a phone's small player reach into it.
+// The bar at the bottom: the seek bar over a row of controls. Its shade is dark enough behind the row for its text over a
+// white picture, and only darkens: a tap on it goes to the picture and the play button, which on a phone's small player
+// reach into it.
 export function Controls({ bar, seek, children }: { bar: Bar; seek: ReactNode; children: ReactNode }) {
   return (
     <div
       data-controls
       onFocus={bar.wake}
-      className={`pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/85 via-black/40 to-transparent px-3 pt-12 pb-1.5 transition-opacity duration-200 ${
+      className={`pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/85 via-black/70 via-45% to-transparent px-3 pt-12 pb-1.5 transition-opacity duration-200 ${
         bar.shown ? "opacity-100 *:pointer-events-auto" : "opacity-0"
       }`}
     >
@@ -574,7 +576,7 @@ export function Volume({ bar }: { bar: Bar }) {
         max={Math.round(bar.max * 100)}
         value={prefs.muted ? 0 : Math.round(bar.volume * 100)}
         aria-label={t("Volume")}
-        aria-valuetext={percent(bar.volume)}
+        aria-valuetext={percent(prefs.muted ? 0 : bar.volume)}
         onChange={(e) => bar.setVolume(Number(e.target.value) / 100)}
         className="w-0 cursor-pointer accent-accent opacity-0 transition-opacity group-hover/volume:mx-1 group-hover/volume:w-24 group-hover/volume:opacity-100 focus-visible:mx-1 focus-visible:w-24 focus-visible:opacity-100 pointer-coarse:hidden"
       />
@@ -625,11 +627,11 @@ export function Gear({ id, onToggle, children }: { id: string; onToggle?: (e: Re
   const { t } = useT();
   return (
     <>
-      <button type="button" className={barButton} aria-label={t("Settings")} title={t("Settings")} popoverTarget={id}>
+      <button type="button" className={barButton} aria-label={t("Settings")} title={t("Settings")} popoverTarget={id} onBlur={closeOnLeave(id)}>
         <GearIcon className="size-5" />
       </button>
       {/* in a small player it may cover the page around it: cut to the picture's height it would seem to end early */}
-      <div id={id} popover="auto" onToggle={onToggle} className={`menu menu-up max-h-[max(80cqh,min(26rem,100dvh-6rem))] w-72 overflow-y-auto ${floating} p-1`}>
+      <div id={id} popover="auto" onToggle={onToggle} onBlur={closeOnLeave(id)} className={`menu menu-up max-h-[max(80cqh,min(26rem,100dvh-6rem))] w-72 overflow-y-auto ${floating} p-1`}>
         {children}
       </div>
     </>

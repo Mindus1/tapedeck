@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type HistoryEntry, type Live, type Retention, type Rules, type Schedule } from "../_lib/api";
 import { count, dateTime, duration, lengthSecs, relativeDate, size } from "../_lib/format";
 import { useT } from "../_lib/i18n";
-import { useLive, useNow } from "../_lib/use-live";
+import { useKept, useLive, useNow } from "../_lib/use-live";
 import { useQuery } from "../_lib/use-query";
 import { useActions } from "./actions";
 import { useRecordedLength } from "./appearance";
@@ -15,13 +15,21 @@ import { cardGrid, CardsSkeleton, entryMenu, RecordingCard, recordingActions, St
 import { SelectionBar, useSelection } from "./selection";
 import { PlatformIcon } from "./icons";
 import { ExtensionsLink } from "./extensions";
-import { ScheduleChip, useScheduleMenu } from "./schedules";
+import { PAUSED, ScheduleChip, useScheduleMenu } from "./schedules";
 import { ChannelRules, CleanupForm } from "./channel-rules";
 import { useShell } from "./shell";
 import { Avatar, Card, Empty, ExternalLink, LiveBadge, LoadMore, Menu, type MenuItem, Notice, panel, ResetFilters, Section, Skeleton, Stat, useTitle } from "./ui";
 import { RelayoutDialog } from "./relayout-dialog";
 import { useUnsavedSettings } from "./settings-draft";
 import { VodsDialog } from "./vods";
+
+// Why a stream that is on isn't recorded; English source strings, shown with t()
+const LEFT_OUT: Record<NonNullable<Live["left_out"]>, string> = {
+  category: "Not recorded: the rules leave out this category.",
+  title: "Not recorded: the title has a word the rules skip.",
+  hours: "Not recorded: it started outside the hours in the rules.",
+  day: "Not recorded: today isn't a planned day.",
+};
 
 // how many cards more are shown at a time
 const STEP = 60;
@@ -41,18 +49,18 @@ export function ChannelOverview() {
 function Channel({ login }: { login: string }) {
   const { act } = useActions();
   const { t, lang } = useT();
-  const [history, setHistory] = useState<HistoryEntry[]>([]);
-  const [schedules, setSchedules] = useState<Schedule[]>([]);
-  const [profile, setProfile] = useState<Live | null>(null);
+  const kept = (what: string) => `channel.${login}.${what}`;
+  const [history, setHistory] = useKept<HistoryEntry[]>(kept("history"), []);
+  const [schedules, setSchedules] = useKept<Schedule[]>(kept("schedules"), []);
+  const [profile, setProfile] = useKept<Live | null>(kept("profile"), null);
   // in the address like the Library's, so that coming back from a recording keeps them
   const [params, setQuery] = useQuery();
   const { status, watched } = libraryFilter(params);
-  const [cards, setCards] = useState(STEP);
-  const [retention, setRetention] = useState<Retention | null>(null);
-  const [twins, setTwins] = useState<string[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const { me, settings } = useShell();
-  const admin = me?.role === "admin";
+  const [cards, setCards] = useKept(kept("cards"), STEP);
+  const [retention, setRetention] = useKept<Retention | null>(kept("retention"), null);
+  const [twins, setTwins] = useKept<string[]>(kept("twins"), []);
+  const [loaded, setLoaded] = useKept(kept("loaded"), false);
+  const { admin, settings } = useShell();
 
   const load = useCallback(async () => {
     const [h, c, r, rules] = await Promise.all([
@@ -66,7 +74,7 @@ function Channel({ login }: { login: string }) {
     setRetention(r);
     setTwins(rules.twins);
     setLoaded(true);
-  }, [login]);
+  }, [login, setHistory, setSchedules, setRetention, setTwins, setLoaded]);
   const error = useLive(load, ["history", "schedules", "recordings"]);
 
   // a YouTube twin is linked by its @handle, which only YouTube knows; once per page, not on every reload
@@ -91,7 +99,7 @@ function Channel({ login }: { login: string }) {
     await api<Live>(`/live?channel=${encodeURIComponent(login)}`)
       .then(setProfile)
       .catch(() => setProfile(null));
-  }, [login, missing]);
+  }, [login, missing, setProfile]);
   useLive(loadProfile, ["recordings", "schedules"], Math.max(10, settings?.poll_interval_secs ?? 60) * 1000);
 
   const name = history[0]?.display_name ?? schedules[0]?.display_name ?? profile?.user.display_name ?? login;
@@ -128,7 +136,7 @@ function Channel({ login }: { login: string }) {
               {profile?.live && <LiveBadge />}
               <span className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
                 {missing && <span className="text-muted">{t("This service isn't installed")}</span>}
-                {missing && me?.role === "admin" && <ExtensionsLink />}
+                {missing && admin && <ExtensionsLink />}
                 {[login, ...twins].map((key) => {
                   const href = channelUrl(key, address);
                   if (!href) return null;
@@ -155,6 +163,7 @@ function Channel({ login }: { login: string }) {
                 {profile.stream.game_name && <span className="text-muted"> · {profile.stream.game_name}</span>}
               </p>
             )}
+            {profile?.left_out && <p className="text-sm text-warn">{t(LEFT_OUT[profile.left_out])}</p>}
             {loaded && (
               <div className="flex flex-wrap gap-1.5">
                 {schedules.length === 0 ? (
@@ -164,6 +173,8 @@ function Channel({ login }: { login: string }) {
                 )}
               </div>
             )}
+            {/* the chip's own explanation is a tooltip, which a phone doesn't show */}
+            {schedules.some((s) => s.paused) && <p className="text-xs text-muted">{t(PAUSED)}</p>}
           </div>
           {admin && <ChannelMenu login={login} name={name} schedules={schedules} custom={custom} />}
         </div>
@@ -205,7 +216,7 @@ function Channel({ login }: { login: string }) {
           ) : shown.length === 0 ? (
             <Empty text={t("No recordings match the filter.")} />
           ) : (
-            <div className={`${cardGrid} animate-fade`}>
+            <ul className={`${cardGrid} animate-fade`}>
               {shown.slice(0, cards).map((h) => (
                 <RecordingCard
                   key={h.id}
@@ -215,7 +226,7 @@ function Channel({ login }: { login: string }) {
                   select={admin ? selection.box(h.id) : undefined}
                 />
               ))}
-            </div>
+            </ul>
           )}
           {cards < shown.length && <LoadMore onMore={async () => setCards((n) => n + STEP)} />}
           <SelectionBar

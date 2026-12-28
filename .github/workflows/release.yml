@@ -144,7 +144,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.release-please.outputs.tag }}
         run: |
+          # Scorecard takes a release's provenance only under this ending
           file=tapedeck-${TAG#v}.intoto.jsonl
           mv attestation.json* "$file"
-          gh release upload "$TAG" "$file"
+          # clobber: the file is there already when this job runs again
+          gh release upload "$TAG" "$file" --clobber
           gh release edit "$TAG" --draft=false --latest

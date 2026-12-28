@@ -73,7 +73,7 @@ test("a clip gets a name, plays in a dialog and is renamed", async ({ page }) =>
   const list = panelOf(page, "Clips");
   const unnamed = list.getByRole("button", { name: /^0:30 – 0:45/ });
   await expect(unnamed).toContainText("15s");
-  const gone = list.getByRole("button", { name: /Gone one/ });
+  const gone = list.getByRole("button", { name: /^Gone one/ });
   await expect(gone).toContainText("1:00 – 1:10 · 10s · File missing");
   await expect(gone).toBeDisabled();
 
@@ -162,7 +162,7 @@ test("a clip's row keeps its buttons in on a phone, in German too", async ({ pag
   seedClip(id, { start: 30, end: 45, name: "Kleiner Clip" });
   await page.goto(`/watch?id=${id}`);
   const row = page.getByRole("listitem").filter({ hasText: "Kleiner Clip" });
-  const buttons = row.getByRole("button", { name: /^(Umbenennen|Teilen|Löschen)$/ }).or(row.getByRole("link", { name: "Herunterladen" }));
+  const buttons = row.getByRole("button", { name: /^(Umbenennen|Teilen|Löschen)/ }).or(row.getByRole("link", { name: "Herunterladen" }));
   await expect(buttons).toHaveCount(4);
   // all at once: the page may still move between two readings
   const boxes = await row.or(buttons).evaluateAll((all) => all.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
@@ -315,7 +315,7 @@ test("a moment gets a bookmark with a note, shows on the seek bar and survives a
   expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
   await expect(page.locator("[data-theater]")).toHaveCount(0);
   await page.keyboard.press("Enter");
-  const row = list.getByRole("button", { name: /boss fight/ });
+  const row = list.getByRole("button", { name: /^0:42.*boss fight/ });
   await expect(row).toHaveText("0:42boss fight");
   await expect(note).toHaveCount(0);
   await expect(page.locator("[data-bookmark]")).toHaveCount(1);
@@ -336,7 +336,7 @@ test("a moment gets a bookmark with a note, shows on the seek bar and survives a
   await expect(note).toHaveValue("boss fight");
   await note.fill("boss");
   await note.press("Enter");
-  await expect(list.getByRole("button", { name: /boss/ })).toHaveText("0:42boss");
+  await expect(list.getByRole("button", { name: /^0:42.*boss/ })).toHaveText("0:42boss");
   await expect(edit).toBeFocused();
 
   await list.getByRole("button", { name: "Delete bookmark" }).click();
@@ -349,7 +349,7 @@ test("a moment gets a bookmark with a note, shows on the seek bar and survives a
   await page.keyboard.type("one");
   await note.blur();
   await page.keyboard.press("b");
-  await expect(list.getByRole("button", { name: /one/ })).toBeVisible();
+  await expect(list.getByRole("button", { name: /^\d.*one/ })).toBeVisible();
   await expect(note).toHaveValue("");
   await expect(note).toBeFocused();
 });
@@ -504,6 +504,25 @@ test("after a jump the chat replay shows what was said before, however long ago"
   await expect(chat.getByText("later one")).toBeVisible();
   await page.keyboard.press("Home");
   await expect(chat.getByText("No chat at this point")).toBeVisible();
+});
+
+test("a running recording's chat is read again only where it still grows", async ({ page }) => {
+  await page.clock.install();
+  const id = seedRecording({ title: "Chat still running", chat: [{ at: 2, user: "moss_beard", text: "hello there" }] });
+  await page.route("**/live.m3u8*", () => {});
+  let read = 0;
+  page.on("request", (request) => new URL(request.url()).pathname === `/api/history/${id}/chat` && read++);
+  await recordingAs(page, id, { status: "recording", ended_at: null });
+  await page.goto(`/watch?id=${id}`);
+  await expect(panelOf(page, "Chat").getByText("No chat at this point")).toBeVisible();
+  for (const [length, again] of [[3600, false], [60, true]] as const) {
+    await page.locator("video").evaluate((v, length) => void Object.defineProperty(v, "duration", { value: length, configurable: true }), length);
+    read = 0;
+    await page.clock.runFor(11_000);
+    // give what was asked for the time to arrive here
+    await nextFrame(page);
+    expect(read > 0, `${length} s of video so far`).toBe(again);
+  }
 });
 
 test("the chat shows each platform's own badges, and names those without a picture", async ({ page }) => {
@@ -704,6 +723,64 @@ test("what couldn't be read says so instead of looking empty, in the reader's la
   await expect(page.getByText("/mnt/nas lässt sich nicht öffnen: Permission denied")).toBeVisible();
 });
 
+test("a chat that couldn't be read says so and is asked for again, also while the video is paused", async ({ page }) => {
+  const id = seedRecording({ title: "Chat after a while", chat: [{ at: 0, user: "moss_beard", text: "hello there" }] });
+  let broken = true;
+  await page.route(`**/api/history/${id}/chat?*`, (route) => (broken ? route.fulfill({ status: 500, body: "database is locked" }) : route.continue()));
+  await page.goto(`/watch?id=${id}`);
+  const chat = panelOf(page, "Chat replay");
+  await expect(chat.getByText("database is locked")).toBeVisible();
+  broken = false;
+  await expect(chat.getByText("hello there")).toBeVisible({ timeout: 10_000 });
+  await expect(chat.getByText("database is locked")).toHaveCount(0);
+});
+
+test("the chat activity of the file before doesn't replace the new one's when it comes late", async ({ page }) => {
+  const id = seedRecording({ title: "Late activity" });
+  let gaps: object[] = [];
+  await recordingAs(page, id, () => ({ gaps }));
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  let asked = 0;
+  await page.route(`**/api/history/${id}/heatmap`, async (route) => {
+    const at = ++asked === 1 ? 20 : 80;
+    if (at === 20) await held;
+    await route.fulfill({ json: { bucket: 30, counts: [1, 9], paid: [], highlights: [{ at, from: at + 5, to: at + 10, strength: 4 }] } });
+  });
+  await page.goto(`/watch?id=${id}`);
+  await expect.poll(() => asked).toBe(1);
+  await expect(page.getByRole("heading", { name: "Late activity" })).toBeVisible();
+  // a gap filled in makes it another file than the one the page has seen
+  gaps = [{ from: 0, to: 30, cause: "head", held: null, filled: true, at: 0 }];
+  // told again if the page wasn't listening yet
+  await expect(async () => {
+    await page.request.put(`/api/history/${id}/star`, { data: { starred: true } });
+    await expect.poll(() => asked, { timeout: 2000 }).toBe(2);
+  }).toPass();
+  const highlights = panelOf(page, "Highlights");
+  await expect(highlights.getByText("1:20")).toBeVisible();
+  const late = page.waitForResponse(/\/heatmap$/);
+  release();
+  await (await late).finished();
+  await nextFrame(page);
+  await expect(highlights.getByText("1:20")).toBeVisible();
+});
+
+test("BTTV's emotes show where BTTV runs: on Twitch and YouTube, not on Kick", async ({ page }) => {
+  await page.route("https://api.betterttv.net/3/cached/emotes/global", (route) =>
+    route.fulfill({ json: [{ id: "1", code: "D:" }], headers: { "access-control-allow-origin": "*" } }),
+  );
+  await page.route("https://7tv.io/v3/emote-sets/global", (route) =>
+    route.fulfill({ json: { emotes: [{ name: "peepoHappy", data: { host: { url: "//cdn.7tv.app/emote/2" } } }] }, headers: { "access-control-allow-origin": "*" } }),
+  );
+  for (const [login, shown] of [["vexaplays", 1], ["kick:oslo", 0]] as const) {
+    const id = seedRecording({ login, title: `Emotes of ${login}`, chat: [{ at: 0, user: "moss_beard", text: "D: peepoHappy" }] });
+    await page.goto(`/watch?id=${id}`);
+    const line = panelOf(page, "Chat replay").getByRole("listitem");
+    await expect(line.locator('img[alt="peepoHappy"]')).toHaveCount(1);
+    await expect(line.locator('img[alt="D:"]')).toHaveCount(shown);
+  }
+});
+
 test("a transcript being made fills up on the open page, subtitles included, which stay on", async ({ page }) => {
   const id = seedRecording({ title: "Transcript in parts" });
   // what the server has after each ten minutes of sound; here a part is a minute of the video
@@ -760,4 +837,61 @@ test("a recording of a channel without a schedule shows its picture from the pla
   );
   await page.goto(`/watch?id=${id}`);
   await expect(page.locator("main img[src='/vexa.png']")).toHaveCount(1);
+});
+
+test("removing a recording from its page goes back to the list it was opened from", async ({ page }) => {
+  for (let n = 1; n <= 30; n++) seedRecording({ title: `Leaving source ${n}.` });
+  await page.goto("/library?q=leaving+source&watched=no");
+  const card = page.getByRole("link", { name: /Leaving source 5\./ });
+  await card.scrollIntoViewIfNeeded();
+  await card.click();
+  await expect(page.getByRole("heading", { name: "Leaving source 5." })).toBeVisible();
+  await (await menuOf(page)).getByText("Move to trash", { exact: true }).click();
+  await expect(page).toHaveURL(/\/library\?q=leaving\+source&watched=no$/);
+  await expect(page.getByText("Moved to the trash")).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /Leaving source 6\./ })).toBeInViewport();
+
+  // opened by its address there is no list to go back to
+  const id = seedRecording({ title: "Leaving alone" });
+  await page.goto("about:blank");
+  await page.goto(`/watch?id=${id}`);
+  await (await menuOf(page)).getByText("Move to trash", { exact: true }).click();
+  await expect(page).toHaveURL(/\/library$/);
+});
+
+test("a running recording is stopped from its own page, which says in words why it is paused", async ({ page }) => {
+  const id = seedRecording({ title: "Stopped here" });
+  const live = { capturing: false, held: null, idle_since: null, saved_at: null, limited: false, disk_full: false, pause_word: "rerun", pause_at: null };
+  await recordingAs(page, id, { status: "recording", ended_at: null, file: null, live });
+  const asked: string[] = [];
+  await page.route("**/api/channels/*/stop*", (route) => (asked.push(new URL(route.request().url()).search), route.fulfill({ status: 204 })));
+  await page.goto(`/watch?id=${id}`);
+  await expect(page.getByText("The title contains “rerun”: the recording goes on once the word is gone.")).toBeVisible();
+  const menu = await menuOf(page);
+  await menu.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(page.getByText(/^Recording stopped\. “Every stream”/)).toBeVisible();
+  await menuOf(page);
+  await menu.getByRole("button", { name: "Stop and remove schedule" }).click();
+  await menu.getByRole("button", { name: /click to confirm/ }).click();
+  await expect(page.getByText("Recording stopped, schedule removed")).toBeVisible();
+  expect(asked).toEqual(["", "?remove=true"]);
+});
+
+test("a deleted bookmark comes back with its note", async ({ page }) => {
+  const id = seedRecording({ title: "Bookmark undone" });
+  await page.request.post(`/api/history/${id}/bookmarks`, { data: { at: 42, note: "boss fight" } });
+  await page.goto(`/watch?id=${id}`);
+  const list = panelOf(page, "Bookmarks");
+  await list.getByRole("button", { name: "Delete bookmark" }).click();
+  await expect(list).toHaveCount(0);
+  await expect(page.getByText("Bookmark deleted")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(list.getByRole("button", { name: "0:42 boss fight", exact: true })).toBeVisible();
+});
+
+test("the only copy of a recording says so in words on its page", async ({ page }) => {
+  const id = seedRecording({ title: "Only copy", onlyCopy: true });
+  await page.goto(`/watch?id=${id}`);
+  await expect(page.getByText("The VOD is gone from Twitch. This recording is the only copy.")).toBeVisible();
 });

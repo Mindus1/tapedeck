@@ -6,7 +6,7 @@ import { useActions } from "../_components/actions";
 import { libraryHidden } from "../_components/appearance";
 import { cardGrid, CardsSkeleton, entryMenu, RecordingCard, recordingActions, StatusFilter, WatchedFilter } from "../_components/entry";
 import { SelectionBar, useSelection } from "../_components/selection";
-import { ChartIcon, PlusIcon, StarIcon, TrashIcon } from "../_components/icons";
+import { CalendarIcon, ChartIcon, PlusIcon, StarIcon, TrashIcon } from "../_components/icons";
 import { useShell } from "../_components/shell";
 import {
   button,
@@ -92,7 +92,7 @@ export default function LibraryPage() {
 
 function Library() {
   const { act, toast } = useActions();
-  const { me, openRecord } = useShell();
+  const { admin, openRecord } = useShell();
   const { t, lang } = useT();
   // the view is what the address says (libraryFilter), so it can be bookmarked; a change replaces the address
   const [params, setQuery] = useQuery();
@@ -199,7 +199,6 @@ function Library() {
   const filtered = trash || narrowed;
 
   const loaded = listed != null;
-  const admin = me?.role !== "viewer";
   const selection = useSelection(entries.map((h) => h.id));
   // a failed load isn't on its way: the list it leaves is shown as it is, under the error
   const stale = loaded && listed !== asked && !error;
@@ -257,6 +256,11 @@ function Library() {
               <ChartIcon />
               <span className="max-sm:sr-only">{t("Statistics")}</span>
             </Link>
+            {/* where the sidebar, which has it, gives way to the tabs */}
+            <Link href="/calendar" className={`${button.secondary} md:hidden`}>
+              <CalendarIcon />
+              <span className="max-sm:sr-only">{t("Calendar")}</span>
+            </Link>
           </>
         }
       >
@@ -301,7 +305,7 @@ function Library() {
 
           {grouped(entries, t, lang).map(([period, { day, list }], i) => (
             <Section key={period} title={period} extra={i === 0 && reset}>
-              <div className={cardGrid}>
+              <ul className={cardGrid}>
                 {list.map((h) => (
                   <RecordingCard
                     key={h.id}
@@ -311,7 +315,7 @@ function Library() {
                     select={admin ? selection.box(h.id) : undefined}
                   />
                 ))}
-              </div>
+              </ul>
             </Section>
           ))}
         </div>

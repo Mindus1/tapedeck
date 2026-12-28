@@ -153,6 +153,8 @@ export function NotificationsSection() {
   // one a target names stays in view while it isn't installed: the target is still only about it, and it can be taken out
   const listed = (target: NotifyTarget) => [...services, ...target.services.filter((id) => !services.includes(id))];
   const [editing, setEditing] = useState<number | null>(null);
+  // the channel to add to the target being edited: picking alone adds none, as the arrow keys go through them all
+  const [picked, setPicked] = useState("");
   const [channels, setChannels] = useState<Schedule[]>([]);
   // a channel has a schedule per kind; one entry each
   const load = useCallback(async () => setChannels([...new Map((await api<Schedule[]>("/channels")).map((c) => [c.login, c])).values()]), []);
@@ -160,6 +162,8 @@ export function NotificationsSection() {
   const name = (login: string) => channels.find((c) => c.login === login)?.display_name ?? login;
   const scope = (target: NotifyTarget) =>
     [...listed(target).filter((id) => target.services.includes(id)).map((id) => serviceName(id, t)), ...target.channels.map(name)].join(", ");
+  const kindOf = (target: NotifyTarget) => t(KINDS.find(([k]) => k === target.kind)![1]);
+  const called = (target: NotifyTarget) => `${kindOf(target)} ${destination(target) || t("Not set")}`;
   const set = (next: NotifyTarget[]) => patch("notify", { targets: next });
   const change = (i: number, p: Partial<NotifyTarget>) => set(targets.map((target, j) => (j === i ? { ...target, ...p } : target)));
   const add = () => {
@@ -227,13 +231,9 @@ export function NotificationsSection() {
                         </button>
                       </span>
                     ))}
-                    <span className="w-52">
-                      <Select
-                        value=""
-                        aria-label={t("Add a channel")}
-                        onChange={(e) => change(i, { channels: toggle(target.channels, e.target.value, true) })}
-                      >
-                        <option value="">{t("Add a channel")}</option>
+                    <span className="flex flex-wrap items-center gap-2">
+                      <Select className="w-52" value={picked} aria-label={t("Channel")} onChange={(e) => setPicked(e.target.value)}>
+                        <option value="">{t("Pick a channel")}</option>
                         {channels
                           .filter((c) => !target.channels.includes(c.login))
                           .map((c) => (
@@ -242,6 +242,17 @@ export function NotificationsSection() {
                             </option>
                           ))}
                       </Select>
+                      <button
+                        type="button"
+                        className={button.secondary}
+                        disabled={!picked}
+                        onClick={() => {
+                          change(i, { channels: toggle(target.channels, picked, true) });
+                          setPicked("");
+                        }}
+                      >
+                        {t("Add")}
+                      </button>
                     </span>
                   </div>
                 </div>
@@ -261,7 +272,14 @@ export function NotificationsSection() {
                     <ActionButton className={button.small} disabled={!target.url.trim()} onClick={() => test(target)}>
                       {t("Send test")}
                     </ActionButton>
-                    <button type="button" className={button.small} onClick={() => setEditing(null)}>
+                    <button
+                      type="button"
+                      className={button.small}
+                      onClick={() => {
+                        setEditing(null);
+                        setPicked("");
+                      }}
+                    >
                       {t("Done")}
                     </button>
                   </span>
@@ -270,7 +288,7 @@ export function NotificationsSection() {
             </li>
           ) : (
             <li key={i} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 first:pt-0 last:pb-0">
-              <span className="w-20 text-sm font-medium">{t(KINDS.find(([k]) => k === target.kind)![1])}</span>
+              <span className="w-20 text-sm font-medium">{kindOf(target)}</span>
               <span className="min-w-0 flex-1 truncate font-mono text-sm text-fg-2">{destination(target) || t("Not set")}</span>
               <span className="flex flex-wrap gap-1">
                 {EVENTS.filter(([event]) => target.events.includes(event)).map(([event, , short]) => (
@@ -284,11 +302,11 @@ export function NotificationsSection() {
                   </span>
                 )}
               </span>
-              <ActionButton className={button.small} disabled={!target.url.trim()} onClick={() => test(target)}>
+              <ActionButton className={button.small} disabled={!target.url.trim()} aria-label={`${t("Send test")}: ${called(target)}`} onClick={() => test(target)}>
                 {t("Send test")}
               </ActionButton>
               <Menu
-                label={t("More")}
+                label={t("Actions for {name}", { name: called(target) })}
                 items={[
                   { label: t("Edit"), onClick: () => setEditing(i) },
                   { label: t("Remove"), danger: true, onClick: () => remove(i) },

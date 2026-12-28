@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useActions } from "../_components/actions";
 import { useRecordedLength } from "../_components/appearance";
-import { ArchivedLabel, canSaveAgain, downloadUrl, EntryError, entryLength, entryMenu, entryThumbnail, filesBusy, fileVersion, hasStatus, hasVideo, isFinished, OnlyCopyBadge, restore, saveAgain, savedMp4, skipFetch, StatusBadge, stopConverting, trimming } from "../_components/entry";
+import { ArchivedLabel, canSaveAgain, downloadUrl, EntryError, EntryNotes, entryLength, entryMenu, entryThumbnail, filesBusy, fileVersion, hasStatus, hasVideo, isFinished, OnlyCopyBadge, restore, saveAgain, savedMp4, skipFetch, StatusBadge, stopConverting, trimming } from "../_components/entry";
 import { type Cut, CutDialog, cutItems, CUTS } from "../_components/cut-dialog";
 import { KIND } from "../_components/jobs";
 import { ShareDialog } from "../_components/share-dialog";
@@ -38,15 +38,26 @@ export default function WatchPage() {
 // large as it fits, beside the chat if the recording has any.
 function Opened() {
   const id = Number(useSearchParams().get("id"));
-  const [theater, onTheater] = useTheater();
+  const [theater, onTheater] = useTheater(id);
   return <Watch key={id} id={id} theater={theater} onTheater={onTheater} />;
+}
+
+// Whether the page before this one lists recordings: going back to it keeps its search, its filters and the place it was
+// scrolled to. A browser without the Navigation API can't tell.
+function cameFromList() {
+  const { navigation } = window;
+  const before = navigation?.currentEntry && navigation.entries()[navigation.currentEntry.index - 1]?.url;
+  return !!before && ["/", "/library", "/channel"].includes(new URL(before).pathname);
 }
 
 // Theater mode takes an entry in the history, so that going back leaves it: on a phone, without a keyboard and with the
 // app's navigation hidden, the back gesture may be the only way out. Leaving it otherwise goes back over that entry too,
 // unless another recording was opened from it, which has an entry of its own.
-function useTheater() {
+function useTheater(id: number) {
   const [theater, setTheater] = useState(false);
+  // whether that entry is the one shown: a jump within the recording replaces what the entry holds, so it can't say
+  const own = useRef(false);
+  useEffect(() => () => void (own.current = false), [id]);
   useEffect(() => {
     if (!theater) return;
     const leave = () => setTheater(false);
@@ -60,9 +71,10 @@ function useTheater() {
   const onTheater = (on: boolean) => {
     if (on === theater) return;
     if (on) {
-      history.pushState({ theater: true }, "");
+      history.pushState(null, "");
+      own.current = true;
       setTheater(true);
-    } else if (history.state?.theater) history.back();
+    } else if (own.current) history.back();
     else setTheater(false);
   };
   return [theater, onTheater] as const;
@@ -128,8 +140,7 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
   const playing = clips.find((c) => c.id === Number(query.get("clip")) && c.bytes != null);
   const playClip = (clip: number | null) => setQuery({ clip: clip == null ? null : String(clip) });
   const savedAt = useRef(-1);
-  const { me } = useShell();
-  const admin = me?.role !== "viewer";
+  const { admin } = useShell();
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   // the Share dialog, for the recording or one of its clips
   const [sharing, setSharing] = useState<{ clip?: Clip } | null>(null);
@@ -285,7 +296,7 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
   const videoLength = Math.min(lengthSecs(h, h.ended_at ?? now, true), inFile);
   const busy = h.progress != null || cutting || h.cut_pending || ownJobs.some((j) => j.state === "queued" || j.state === "running");
   const menu = entryMenu(h, act, t, admin, {
-    leave: () => router.push("/library"),
+    leave: () => (cameFromList() ? router.back() : router.push("/library")),
     summarized: h.summary != null,
     share: () => setSharing({}),
     cuts: cutItems(position, videoLength, busy, t, setCut),
@@ -315,15 +326,11 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
   // the server reports how far the cut is; until its first report, it has just begun
   const clipPercent = h.progress?.step === "clipping" ? h.progress.percent : cutting ? 0 : null;
 
-  // whether it was saved; `act` shows why not
-  const addBookmark = ({ at, note }: { at: number; note: string }) => {
-    let saved = false;
-    return act(async () => {
+  const addBookmark = ({ at, note }: { at: number; note: string }) =>
+    act(async () => {
       await api(`/history/${id}/bookmarks`, "POST", { at: moved(at), note });
-      saved = true;
       await loadBookmarks();
-    }).then(() => saved);
-  };
+    });
   // B: the moment waits for its note in the panel. Where the panel isn't beside the video (below xl it's far under it,
   // and its field would scroll the video away) it's saved at once and the player says how it went (in fullscreen the
   // error's toast is out of sight); a moment marked while another waits keeps that one as it stands.
@@ -458,6 +465,7 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
                   </span>
                 )}
               </div>
+              <EntryNotes h={h} />
               {h.transcode && <p className="text-sm text-muted">{transcodeText(h.transcode, h, t, lang)}</p>}
               <EntryError h={h} />
               {admin && canSaveAgain(h) && (
@@ -532,6 +540,7 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
               userId={h.user_id}
               position={position}
               live={live}
+              videoRef={video}
               fill={inTheater}
               onLeave={inTheater ? () => onTheater(false) : undefined}
               find={params.get("chat") ?? undefined}
@@ -544,6 +553,7 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
             )}
             {marked && (
               <Bookmarks
+                id={h.id}
                 bookmarks={bookmarks}
                 draft={draft}
                 position={position}

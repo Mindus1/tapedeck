@@ -97,17 +97,17 @@ The container clones the repository into `/opt/tapedeck`, builds the latest rele
 
 The container's console in the Proxmox web UI opens logged in as root. Anyone allowed to open that console gets a root shell in the container.
 
-**The `tapedeck` command** in the container opens a menu: status, recordings (pick one to stop it, stop converting it, skip what it missed, transcode it or move it to the trash), update, logs, restart, settings (port and timezone), back up the database (a consistent copy to `/root`, made while it runs) and uninstall. For scripts, `tapedeck status|update|logs|restart|settings|backup|uninstall` runs one of them and `tapedeck list|stop|delete|skip-fetch|stop-converting|transcode` the recording commands (`tapedeck --help`); from the host, `pct exec <id> -- tapedeck update`.
+**The `tapedeck` command** in the container opens a menu: status, recordings (pick one to stop it, stop converting it, skip what it missed, transcode it or move it to the trash), update, logs, restart, settings (port and timezone), back up the database (a consistent copy to `/root`, made while it runs) and uninstall. For scripts, `tapedeck status|update|logs|restart|settings|backup|uninstall` runs one of them (without a terminal, `restart` needs `--yes` while something is recorded, and `uninstall` always, which then keeps the database) and `tapedeck list|stop|delete|skip-fetch|stop-converting|transcode` the recording commands (`tapedeck --help`); from the host, `pct exec <id> -- tapedeck update`.
 
 Environment variables replace the defaults: `CTID`, `CT_HOSTNAME`, `BRIDGE`, `IP`, `GATEWAY`, `STORAGE`, `DISK`, `CORES`, `MEMORY`, `RECORDINGS`, `GPU`, `TIMEZONE`, `TEMPLATE_STORAGE` and `REPO`, e.g. `STORAGE=local-zfs bash create-lxc.sh`. With `--yes` it creates the container from them without asking.
 
-**Update:** `tapedeck update` fetches the latest release, updates Rust to the latest stable release with rustup, rebuilds while the old version keeps running, and restarts the service. `tapedeck update main` switches to the development version, which later updates then follow until `tapedeck update <version>` (`v0.2.0`) switches to a release. An older version doesn't open a database that a newer one has changed, so make a backup in the menu before you try main. There, **Update** offers the latest releases and main. `install-alpine.sh` also works on its own on any Alpine machine, run as root from a clone.
+**Update:** `tapedeck update` fetches the latest release, updates Rust to the latest stable release with rustup, rebuilds while the old version keeps running, and restarts the service. If the build fails, the old version stays installed; run it again once the cause is fixed. `tapedeck update main` switches to the development version, which later updates then follow until `tapedeck update <version>` (`v0.2.0`) switches to a release. An older version doesn't open a database that a newer one has changed, so make a backup in the menu before you try main. There, **Update** offers the latest releases and main. `install-alpine.sh` also works on its own on any Alpine machine, run as root from a clone.
 
 **Update only Streamlink or yt-dlp:** Settings › Backup and system › **Check for updates**, then **Update** beside the tool. It runs pip in `/opt/tapedeck/venv`, without a restart; a running recording may start a new part. Updating Tapedeck sets both back to the versions it was tested with.
 
 ## Without Docker
 
-**Linux (systemd):** needs git, Rust 1.89+ installed with [rustup](https://rustup.rs) (distribution packages are usually too old), Node.js with pnpm 10 or newer, Python 3 with `venv` (`python3-venv` on Debian/Ubuntu), ffmpeg, curl and sudo. `install.sh` installs Streamlink and yt-dlp into `venv/` itself, in the versions the Docker image has.
+**Linux (systemd):** needs git, Rust 1.89+ installed with [rustup](https://rustup.rs) (distribution packages are usually too old), Node.js with pnpm 10 or newer, Python 3.11 or newer with `venv` (`python3-venv` on Debian/Ubuntu), ffmpeg, curl and sudo. `install.sh` installs Streamlink and yt-dlp into `venv/` itself, in the versions the Docker image has.
 
 ```bash
 git clone https://github.com/Mindus1/tapedeck.git ~/tapedeck
@@ -131,7 +131,7 @@ Other changes go into `/etc/systemd/system/tapedeck.service`; apply them with `s
 > [!WARNING]
 > By default the service listens on all network interfaces, like the Docker setup, and until you set an admin password anyone who can reach it can use it. Use `--bind 127.0.0.1:8080` to keep it on this machine.
 
-**Update:** run `./install.sh` again. It fetches the latest release (`--version` names another one, or `main`, the development version, which later updates then follow), rebuilds while the old version keeps running, and then restarts the service; apart from `--bind`, it leaves your edits to the service file alone. As with Docker, a recording that is running during the restart continues afterwards, and the gap is filled from the VOD where possible.
+**Update:** run `./install.sh` again. It fetches the latest release (`--version` names another one, or `main`, the development version, which later updates then follow), rebuilds while the old version keeps running, and then restarts the service; apart from `--bind`, it leaves your edits to the service file alone. If the build fails, the old version stays installed; run it again once the cause is fixed. As with Docker, a recording that is running during the restart continues afterwards, and the gap is filled from the VOD where possible.
 
 **Update only Streamlink or yt-dlp:** Settings › Backup and system › **Check for updates**, then **Update** beside the tool. It runs pip in the clone's `venv/`, without a restart; a running recording may start a new part. Running `./install.sh` again sets both back to the versions Tapedeck was tested with.
 

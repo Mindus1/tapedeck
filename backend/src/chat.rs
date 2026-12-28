@@ -2,7 +2,8 @@ use crate::St;
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     io::Write,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -100,15 +101,21 @@ pub fn append(file: &Path, lines: &[ChatLine]) -> std::io::Result<()> {
     std::fs::OpenOptions::new().create(true).append(true).open(file)?.write_all(text.as_bytes())
 }
 
+/// A chat file's text, empty when there is no file. A line that a full disk cut off within a character costs that line, not
+/// the whole chat.
+pub fn text(file: &Path) -> String {
+    let bytes = std::fs::read(file).unwrap_or_default();
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
 /// The messages in a chat file, in the order they were saved; none when there is no file.
 pub fn lines(file: &Path) -> Vec<ChatLine> {
-    std::fs::read_to_string(file).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    text(file).lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
 }
 
 /// When the last saved message from `src` in a chat file was sent.
 pub fn last_time(file: &Path, src: Option<&str>) -> Option<i64> {
-    let text = std::fs::read_to_string(file).ok()?;
-    text.lines().rev().filter_map(|l| serde_json::from_str::<ChatLine>(l).ok()).find(|l| l.src.as_deref() == src).map(|l| l.t)
+    text(file).lines().rev().filter_map(|l| serde_json::from_str::<ChatLine>(l).ok()).find(|l| l.src.as_deref() == src).map(|l| l.t)
 }
 
 /// How many seconds `b` runs behind `a`, both messages per second: the shift (up to `max_lag` either
@@ -135,7 +142,7 @@ fn pearson(pairs: &[(f64, f64)]) -> f64 {
 /// stream than the recording's, measured from when both chats react to the same moments.
 pub fn align_twins(file: &Path, own_src: Option<&str>) -> std::io::Result<()> {
     let text = std::fs::read_to_string(file)?;
-    let mut lines: Vec<ChatLine> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let lines: Vec<Head> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
     // a counter per second from the first line to the last: one line with a time far before the others (none at all, 0)
     // would make that billions, so the lines count from at most `LONGEST` before the last
     const LONGEST: i64 = 14 * 86400;
@@ -150,13 +157,11 @@ pub fn align_twins(file: &Path, own_src: Option<&str>) -> std::io::Result<()> {
         counts
     };
     let own = rate(own_src);
-    let mut twins: Vec<Option<String>> = lines.iter().map(|l| l.src.clone()).filter(|src| src.as_deref() != own_src).collect();
-    twins.sort();
-    twins.dedup();
-    let lags: Vec<(Option<String>, isize)> = twins
+    let twins: BTreeSet<Option<&str>> = lines.iter().map(|l| l.src.as_deref()).filter(|src| *src != own_src).collect();
+    let lags: Vec<(Option<&str>, isize)> = twins
         .into_iter()
         .filter_map(|src| {
-            let twin = rate(src.as_deref());
+            let twin = rate(src);
             // ponytail: with few messages the twin's lines stay at their sent times
             if own.iter().sum::<f64>() < 50.0 || twin.iter().sum::<f64>() < 50.0 {
                 return None;
@@ -167,8 +172,9 @@ pub fn align_twins(file: &Path, own_src: Option<&str>) -> std::io::Result<()> {
     if lags.is_empty() {
         return Ok(());
     }
+    let mut lines: Vec<ChatLine> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
     for l in &mut lines {
-        if let Some((_, lag)) = lags.iter().find(|(src, _)| *src == l.src) {
+        if let Some((_, lag)) = lags.iter().find(|(src, _)| *src == l.src.as_deref()) {
             l.t -= *lag as i64 * 1000;
         }
     }
@@ -180,13 +186,46 @@ pub fn chat_file(recording: &Path) -> PathBuf {
     if recording.is_dir() { recording.join("chat.jsonl") } else { recording.with_extension("chat.jsonl") }
 }
 
-/// The saved messages, each with its time in the video (seconds): `started_at` is when the recording
-/// started, `gaps` the unfilled stretches the video leaves out (see `capture::video_offset`).
-pub fn read_chat(file: &Path, started_at: i64, gaps: &[crate::capture::Gap]) -> Vec<(f64, ChatLine)> {
-    let mut lines = lines(file);
+/// A saved message as far as its place in the chat and its author go, the rest still in its file's text: a long stream has
+/// hundreds of thousands, which take several times that text's memory as whole `ChatLine`s, and an answer shows few of them.
+pub struct Placed<'a> {
+    /// Seconds into the video.
+    pub at: f64,
+    pub head: Head<'a>,
+    line: &'a str,
+}
+
+#[derive(Deserialize)]
+pub struct Head<'a> {
+    pub t: i64,
+    #[serde(borrow)]
+    pub user: Cow<'a, str>,
+    #[serde(borrow)]
+    color: Cow<'a, str>,
+    #[serde(default)]
+    src: Option<Cow<'a, str>>,
+    #[serde(default)]
+    pub amount: Option<Cow<'a, str>>,
+}
+
+impl Placed<'_> {
+    /// All of it; none for a line that isn't a whole message.
+    pub fn whole(&self) -> Option<ChatLine> {
+        serde_json::from_str(self.line).ok()
+    }
+}
+
+/// The messages in a chat file's `text`, in time order: `started_at` is when the recording started, `gaps` the unfilled
+/// stretches the video leaves out (see `capture::video_offset`).
+pub fn read_chat<'a>(text: &'a str, started_at: i64, gaps: &[crate::capture::Gap]) -> Vec<Placed<'a>> {
+    let message = |line| {
+        let head: Head = serde_json::from_str(line).ok()?;
+        Some(Placed { at: video_at(head.t, started_at, gaps), head, line })
+    };
+    let mut messages: Vec<Placed> = text.lines().filter_map(message).collect();
     // a simulcast's two chats are saved as they arrive, YouTube's a few seconds at a time
-    lines.sort_by_key(|m| m.t);
-    lines.into_iter().map(|m| (video_at(m.t, started_at, gaps), m)).collect()
+    messages.sort_by_key(|m| m.head.t);
+    messages
 }
 
 /// Where in the video (seconds) a message written at `t` (milliseconds since the epoch) is.
@@ -203,16 +242,16 @@ pub fn wall_at(at: f64, started_at: i64, gaps: &[crate::capture::Gap]) -> i64 {
     started_at.saturating_add(crate::capture::wall_offset(second as i64, gaps)).saturating_mul(1000).saturating_add(millis)
 }
 
-/// For each line (in time order), its author's number among those without a color of their own, counted in the order
-/// they first wrote; `None` for a line with a color. The UI gives each number a color of its palette, so the first
+/// For each message (in time order), its author's number among those without a color of their own, counted in the order
+/// they first wrote; `None` for one with a color. The UI gives each number a color of its palette, so the first
 /// people of a recording all get different ones.
-pub fn slots(lines: &[(f64, ChatLine)]) -> Vec<Option<u32>> {
+pub fn slots(messages: &[Placed]) -> Vec<Option<u32>> {
     let mut seen: HashMap<(Option<&str>, &str), u32> = HashMap::new();
-    lines
+    messages
         .iter()
-        .map(|(_, l)| {
+        .map(|Placed { head, .. }| {
             let next = seen.len() as u32;
-            l.color.is_empty().then(|| *seen.entry((l.src.as_deref(), l.user.as_str())).or_insert(next))
+            head.color.is_empty().then(|| *seen.entry((head.src.as_deref(), &head.user)).or_insert(next))
         })
         .collect()
 }
@@ -392,9 +431,11 @@ pub async fn chat_loop(s: St) {
 /// How long a server has to open a WebSocket.
 const CONNECT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
 
+pub type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
 /// Opens a WebSocket, or fails: a server that takes the connection and then says nothing would hold the loop that
 /// reconnects for good, since the keepalives only count on an open one.
-pub async fn connect(url: &str) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, Box<dyn std::error::Error + Send + Sync>> {
+pub async fn connect(url: &str) -> Result<Socket, Box<dyn std::error::Error + Send + Sync>> {
     let opened = tokio::time::timeout(CONNECT, tokio_tungstenite::connect_async(url)).await;
     Ok(opened.map_err(|_| "the server didn't answer")??.0)
 }
@@ -724,12 +765,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_line_cut_off_within_a_character_costs_only_itself() {
+        let file = crate::test_path("cut-off.chat.jsonl");
+        let line = r#"{"t":1000,"user":"ann","color":"","text":"hi 😀","emotes":"","badges":""}"#;
+        let mut bytes = format!("{line}\n{line}").into_bytes();
+        bytes.truncate(line.len() + 1 + line.find('😀').unwrap() + 2);
+        std::fs::write(&file, bytes).unwrap();
+        assert_eq!(super::lines(&file).iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["hi 😀"]);
+        assert_eq!(super::last_time(&file, None), Some(1000));
+        assert!(super::lines(&crate::test_path("no.chat.jsonl")).is_empty());
+    }
+
+    #[test]
     fn times_chat_in_video_time() {
-        let file = crate::test_path("chat.jsonl");
         let line = |t: i64| format!(r#"{{"t":{t},"user":"u","color":"","text":"hi","emotes":"","badges":""}}"#);
-        std::fs::write(&file, [line(1_000_100_000), line(1_000_010_500), "garbage".into()].join("\n")).unwrap();
+        let text = [line(1_000_100_000), line(1_000_010_500), "garbage".into()].join("\n");
         // started at 1_000_000; an unfilled 60 s gap from 30 s in
-        let times: Vec<f64> = super::read_chat(&file, 1_000_000, &[(30, 90, false)]).into_iter().map(|(t, _)| t).collect();
+        let times: Vec<f64> = super::read_chat(&text, 1_000_000, &[(30, 90, false)]).iter().map(|m| m.at).collect();
         assert_eq!(times, [10.5, 40.0]);
     }
 
@@ -808,7 +860,8 @@ pub(crate) mod tests {
     #[test]
     fn numbers_the_people_without_a_color_in_the_order_they_first_wrote() {
         let line = |user: &str, color: &str, src: Option<&str>| {
-            (0.0, ChatLine { user: user.into(), color: color.into(), src: src.map(str::to_string), ..Default::default() })
+            let line = ChatLine { user: user.into(), color: color.into(), src: src.map(str::to_string), ..Default::default() };
+            serde_json::to_string(&line).unwrap()
         };
         let lines = [
             line("@ann", "", Some("yt")),
@@ -818,6 +871,6 @@ pub(crate) mod tests {
             line("@ann", "", None), // the same name on another platform is someone else
             line("cid", "", None),
         ];
-        assert_eq!(slots(&lines), [Some(0), None, Some(1), Some(0), Some(2), Some(3)]);
+        assert_eq!(slots(&super::read_chat(&lines.join("\n"), 0, &[])), [Some(0), None, Some(1), Some(0), Some(2), Some(3)]);
     }
 }

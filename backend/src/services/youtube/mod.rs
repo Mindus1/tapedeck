@@ -255,7 +255,7 @@ fn thumbnail(id: &str) -> String {
 /// "36:27" or "1:02:03" as seconds.
 fn length(text: &str) -> Option<i64> {
     text.contains(':').then_some(())?;
-    text.split(':').try_fold(0, |secs, part| Some(secs * 60 + part.parse::<u32>().ok()? as i64))
+    text.split(':').try_fold(0i64, |secs, part| secs.checked_mul(60)?.checked_add(part.parse::<u32>().ok()?.into()))
 }
 
 /// When "Streamed 3 hours ago" was, as near as the tab says.
@@ -271,7 +271,7 @@ fn ago(text: &str, now: i64) -> Option<i64> {
         "year" => 365 * 86400,
         _ => return None,
     };
-    Some(now - n.parse::<i64>().ok()? * unit)
+    now.checked_sub(n.parse::<i64>().ok()?.checked_mul(unit)?)
 }
 
 /// The ended streams on a channel's Live tab (its first page), newest first.
@@ -455,14 +455,13 @@ async fn download(s: &St, history_id: i64, video: &str, quality: &str, part: &Pa
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    // its own process group, so the ffmpeg it merges with goes too when the job is cancelled
+    // its own process group, so the ffmpeg it merges with goes too when the job is cancelled or gives up
     #[cfg(unix)]
     command.process_group(0);
     #[cfg(target_os = "linux")]
     crate::recorder::die_with_parent(command.as_std_mut());
     let mut ytdlp = command.logged().spawn().map_err(|e| format!("Failed to start yt-dlp: {e}"))?;
-    #[cfg(unix)]
-    let _group = Group(ytdlp.id());
+    let mut group = Group(ytdlp.id());
     let mut lines = BufReader::new(ytdlp.stdout.take().unwrap()).lines();
     let mut stderr = ytdlp.stderr.take().unwrap();
     let said = tokio::spawn(async move {
@@ -485,7 +484,11 @@ async fn download(s: &St, history_id: i64, video: &str, quality: &str, part: &Pa
                     last = percent;
                     s.set_progress(history_id, crate::Step::Downloading, past_percent(file, percent));
                 }
-                _ => break ytdlp.wait().await.is_ok_and(|status| status.success()),
+                _ => {
+                    let ended = ytdlp.wait().await;
+                    group.ended();
+                    break ended.is_ok_and(|status| status.success());
+                }
             },
             _ = tick.tick() => {
                 if crate::capture::full(part) {
@@ -507,17 +510,30 @@ fn folder_bytes(dir: &Path) -> u64 {
     std::fs::read_dir(dir).into_iter().flatten().filter_map(Result::ok).filter_map(|entry| entry.metadata().ok()).map(|m| m.len()).sum()
 }
 
-/// A process group, killed when dropped: a cancelled download takes yt-dlp's children (ffmpeg, node) along.
-#[cfg(unix)]
+/// A process group (on Windows a process tree), killed when dropped: a download that is cancelled or given up takes
+/// yt-dlp's children (ffmpeg, node) along.
 pub(crate) struct Group(pub(crate) Option<u32>);
 
-#[cfg(unix)]
+impl Group {
+    /// Its leader has ended by itself: on Windows its number may be another process's from now on.
+    fn ended(&mut self) {
+        if cfg!(windows) {
+            self.0 = None;
+        }
+    }
+}
+
 impl Drop for Group {
     fn drop(&mut self) {
-        if let Some(pid) = self.0 {
-            // SAFETY: kill only sends a signal; a group that has ended already answers ESRCH
-            unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+        let Some(pid) = self.0 else { return };
+        // SAFETY: kill only sends a signal; a group that has ended already answers ESRCH
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
         }
+        // waited for: it finds the others through the leader, which is killed right after
+        #[cfg(windows)]
+        let _ = crate::recorder::taskkill(pid).status();
     }
 }
 
@@ -541,14 +557,14 @@ pub fn parse_viewers(v: &Value) -> Option<u64> {
 }
 
 pub(crate) async fn innertube(s: &St, endpoint: &str, body: Value) -> Result<Value, String> {
-    found(s, endpoint, body).await?.ok_or_else(|| format!("YouTube {endpoint}: HTTP status client error (404 Not Found)"))
+    found(s, endpoint, body).await?.ok_or_else(|| "YouTube didn't answer: HTTP status client error (404 Not Found)".into())
 }
 
 /// What InnerTube answers, `None` for a 404: `navigation/resolve_url` says so for a handle nobody has. Errors leave out
 /// the address, which the UI would show.
 async fn found(s: &St, endpoint: &str, mut body: Value) -> Result<Option<Value>, String> {
     body["context"] = json!({ "client": { "clientName": "WEB", "clientVersion": CLIENT_VERSION, "hl": "en", "gl": "US" } });
-    let failed = |e: reqwest::Error| format!("YouTube {endpoint}: {}", e.without_url());
+    let failed = |e: reqwest::Error| format!("YouTube didn't answer: {}", crate::cause(e));
     let res = s.http.post(format!("{}/{endpoint}?prettyPrint=false", s.urls.youtube)).json(&body).send().await;
     crate::sites::heard(s, res.is_ok());
     let res = res.map_err(failed)?;
@@ -725,12 +741,15 @@ pub struct Status {
     pub members: Vec<(String, String, String)>,
     /// Channels that couldn't be checked: unknown this tick, not offline.
     pub failed: HashSet<String>,
+    /// Why, when that is all of them: YouTube itself is the trouble then, not a channel.
+    pub error: Option<String>,
 }
 
 /// Asks each channel's /live address for its live video, then `player` for that and for the `known`
 /// videos (key, video id): the ones schedules claimed, unfinished recordings and running captures.
 pub async fn status(s: &St, keys: &[String], known: &[(String, String)]) -> Status {
     let mut out = Status::default();
+    let mut error = None;
     // ponytail: every channel at once each tick; spread them out if a lot of channels get rate-limited
     let mut lookups = tokio::task::JoinSet::new();
     for key in keys {
@@ -747,6 +766,7 @@ pub async fn status(s: &St, keys: &[String], known: &[(String, String)]) -> Stat
             Ok(None) => {}
             Err(e) => {
                 warn!("youtube: {key}: {e}");
+                error = Some(e);
                 out.failed.insert(key);
             }
         }
@@ -780,10 +800,12 @@ pub async fn status(s: &St, keys: &[String], known: &[(String, String)]) -> Stat
             Ok(Video::Over) => {}
             Err(e) => {
                 warn!("youtube: {id}: {e}");
+                error = Some(e);
                 out.failed.insert(key);
             }
         }
     }
+    out.error = error.filter(|_| keys.iter().all(|key| out.failed.contains(key)));
     out
 }
 
@@ -1232,6 +1254,8 @@ pub(crate) mod tests {
         assert_eq!(ago("Streamed 1 day ago", now), Some(now - 86400));
         assert_eq!(ago("Streamed 2 weeks ago", now), Some(now - 14 * 86400));
         assert_eq!(ago("40K views", now), None);
+        assert_eq!(ago(&format!("Streamed {} hours ago", i64::MAX), now), None);
+        assert_eq!(length(&["9"; 13].join(":")), None);
         assert_eq!(length("1:02:03"), Some(3723));
         assert_eq!(length("LIVE"), None);
     }
@@ -1257,6 +1281,27 @@ pub(crate) mod tests {
         let got: f64 = crate::finalize::read_segments(vec![(part.clone(), 0, true)]).await.unwrap().iter().map(|seg| seg.duration).sum();
         assert!((7.5..=8.5).contains(&got), "{got}");
         assert!(!part.join("source.mp4").exists());
+    }
+
+    #[tokio::test]
+    async fn a_download_that_is_given_up_takes_what_it_started_along() {
+        use tokio::io::AsyncReadExt;
+        // a shell whose child holds its stdout open for a minute
+        #[cfg(windows)]
+        let mut shell = tokio::process::Command::new("cmd");
+        #[cfg(windows)]
+        shell.args(["/C", "ping -n 60 127.0.0.1 & rem"]);
+        #[cfg(unix)]
+        let mut shell = tokio::process::Command::new("sh");
+        #[cfg(unix)]
+        shell.args(["-c", "echo on; sleep 60; true"]).process_group(0);
+        let mut tool = shell.stdout(std::process::Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+        let mut out = tool.stdout.take().unwrap();
+        out.read_u8().await.unwrap();
+        drop(super::Group(tool.id()));
+        drop(tool);
+        let rest = tokio::time::timeout(Duration::from_secs(10), out.read_to_end(&mut Vec::new())).await;
+        assert!(rest.is_ok(), "its child runs on");
     }
 
     #[test]
@@ -1370,7 +1415,7 @@ pub(crate) mod tests {
         assert!(matches!(video(&s, "rFZHOHl-L8A").await, Ok((_, Video::Live(_)))));
         let failed = video(&s, "unknown0000").await.unwrap_err();
         // what failed, without the InnerTube address the UI would show
-        assert!(failed.starts_with("YouTube player: ") && !failed.contains("youtubei"), "{failed}");
+        assert!(failed.starts_with("YouTube didn't answer: ") && !failed.contains("youtubei"), "{failed}");
         assert_eq!(video(&s, "removed0000").await.unwrap_err(), "YouTube video removed0000 not found");
         assert_eq!(channel(&s, "UCnone").await.unwrap_err(), "YouTube channel UCnone not found");
     }
@@ -1424,6 +1469,9 @@ pub(crate) mod tests {
         assert_eq!(out.members.iter().map(|m| (m.0.as_str(), m.1.as_str())).collect::<Vec<_>>(), [("yt:members", "Pw0wchRQJac")]);
         // a request that failed leaves its channel unknown; a video that was removed is over, like the one that ended
         assert_eq!(out.failed, HashSet::from(["yt:down".to_string(), "yt:gone".to_string()]));
+        // the others answered, so nothing is wrong with YouTube itself
+        assert_eq!(out.error, None);
+        assert!(status(&s, &keys[4..], &[]).await.error.is_some_and(|e| e.starts_with("YouTube ")));
     }
 
     #[tokio::test]

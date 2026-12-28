@@ -23,10 +23,11 @@ OLD_ENOUGH = timedelta(days=7)
 SHA256, SHA512 = "([0-9a-f]{64})", "([0-9a-f]{128})"
 
 # name: where its releases are, and its pins: the file, what the group in it holds, and the pattern. The first is the version;
-# a checksum is that of the package on npm or of the named file in the GitHub release.
+# a checksum is that of the package on npm or of the named file in the GitHub release, and "commit" the one its tag is on.
 PINS = {
     "whisper.cpp": ("github:ggml-org/whisper.cpp", [
         ("Dockerfile", "version", r"--branch v([\d.]+) https://github\.com/ggml-org/whisper\.cpp"),
+        ("Dockerfile", "commit", r"git -C /whisper rev-parse HEAD\)\" = ([0-9a-f]{40}) "),
     ]),
     "s6-overlay": ("github:just-containers/s6-overlay", [
         ("Dockerfile", "version", r"s6-overlay/releases/download/v([\d.]+)"),
@@ -93,6 +94,8 @@ def github(repo):
     version = newest({v: r["published_at"] for v, r in releases.items()})
 
     def checksum(name):
+        if name == "commit":
+            return json.loads(fetch(f"https://api.github.com/repos/{repo}/commits/{releases[version]['tag_name']}"))["sha"]
         return next(a["digest"] for a in releases[version]["assets"] if a["name"] == name).removeprefix("sha256:")
 
     return version, checksum

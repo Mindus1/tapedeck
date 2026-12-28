@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { api, type Service } from "./api";
 import { services, setServices } from "./services";
 
@@ -26,9 +26,14 @@ function connect() {
   if (!watching) {
     watching = true;
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) return connect();
-      source?.close();
-      source = null;
+      if (document.hidden) {
+        source?.close();
+        source = null;
+        return;
+      }
+      // not only once the connection is open: behind a proxy that holds it back it never is
+      refreshAll();
+      connect();
     });
   }
   if (document.hidden) missed = true;
@@ -59,10 +64,15 @@ export const loadServices = () =>
     .then(setServices)
     .finally(() => (listing = null)));
 
+// Whether nobody sees or hears the page: it is in the background and plays nothing. A running recording that plays there
+// goes on in the saved file, which the page has to learn of.
+const unattended = () => document.hidden && ![...document.querySelectorAll("video")].some((video) => !video.paused);
+
 // Runs `load` now, whenever the server reports one of `kinds` as changed, and every `every` ms as a fallback
-// (e.g. for growing file sizes). Returns the last load error. `load` can ask whether its answer still counts: not once
-// another `load` took its place (another month, say), which may have been the faster one. It waits until the services are
-// known, as nobody can tell whose a channel is before that: a page keeps its skeleton, or shows why they can't be loaded.
+// (e.g. for growing file sizes) while the page is attended; shown again, it reloads. Returns the last load error. `load`
+// can ask whether its answer still counts: not once another `load` took its place (another month, say), which may have been
+// the faster one. It waits until the services are known, as nobody can tell whose a channel is before that: a page keeps
+// its skeleton, or shows why they can't be loaded.
 // `alone` is for what shows no channel.
 export function useLive(load: (current: () => boolean) => Promise<void>, kinds: Kind[], every = 30_000, alone = false) {
   const [error, setError] = useState<string | null>(null);
@@ -94,7 +104,7 @@ export function useLive(load: (current: () => boolean) => Promise<void>, kinds: 
     };
     bus.addEventListener("change", onChange);
     connect();
-    const poll = setInterval(run, every);
+    const poll = setInterval(() => unattended() || run(), every);
     return () => {
       active = false;
       bus.removeEventListener("change", onChange);
@@ -103,6 +113,17 @@ export function useLive(load: (current: () => boolean) => Promise<void>, kinds: 
     };
   }, [load, key, every, alone]);
   return error;
+}
+
+// What pages last showed, by name. A full load drops it, and logging in or out is one.
+const kept = new Map<string, unknown>();
+
+// useState for what a page loads: back on the page it is there with the first render, so the browser finds the place the
+// page was scrolled to, and useLive brings it up to date.
+export function useKept<S>(name: string, empty: S): [S, Dispatch<SetStateAction<S>>] {
+  const [value, setValue] = useState<S>(() => (kept.has(name) ? (kept.get(name) as S) : empty));
+  useEffect(() => void kept.set(name, value), [name, value]);
+  return [value, setValue];
 }
 
 // Whether the live connection to the server is up.

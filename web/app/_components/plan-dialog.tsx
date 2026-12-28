@@ -18,7 +18,7 @@ export function PlanDialog({
 }: {
   target: PlanTarget;
   qualities: string[];
-  onSaved: (message: string) => void;
+  onSaved: (message: string) => void | Promise<void>; // one that fails says why in the dialog
   onClose: () => void;
 }) {
   const { t, lang } = useT();
@@ -37,9 +37,10 @@ export function PlanDialog({
   // one that is gone (1440p without its token) would show as the first and be saved as it was
   const wanted = qualities.includes(quality) ? quality : "best";
   const [month, setMonth] = useState(() => new Date(now.getFullYear(), now.getMonth(), 1));
-  // `asked`: the rules and range these days are for; until they are the ones shown, the calendar is dimmed
-  const [ruleDays, setRuleDays] = useState({ asked: "", days: new Set<string>() });
-  const [error, setError] = useState("");
+  // `asked`: the rules and range these days are for, or why there are none; until they are the ones shown, the calendar is
+  // dimmed
+  const [ruleDays, setRuleDays] = useState({ asked: "", days: new Set<string>(), error: "" });
+  const [notSaved, setNotSaved] = useState("");
 
   const plan: Plan = { dates, weekly: weeklyOn ? weekly : null, monthly: monthlyOn ? monthly : null, announced };
   // what it opened with, to tell whether anything was changed
@@ -51,12 +52,15 @@ export function PlanDialog({
   // The server evaluates the rules, so the calendar shows exactly the days the recorder will use.
   const rules = JSON.stringify({ weekly: plan.weekly, monthly: plan.monthly, announced });
   const asked = `${rules} ${from} ${to}`;
-  const stale = ruleDays.asked !== asked && !error;
+  const stale = ruleDays.asked !== asked;
+  const error = notSaved || ruleDays.error;
   useEffect(() => {
     let current = true;
-    api<string[]>("/plan/days", "POST", { plan: { dates: [], ...JSON.parse(rules) }, from, to, login: target.channel })
-      .then((days) => current && setRuleDays({ asked: `${rules} ${from} ${to}`, days: new Set(days) }))
-      .catch((e: Error) => current && setError(e.message));
+    const answered = (days: string[], error = "") => current && setRuleDays({ asked: `${rules} ${from} ${to}`, days: new Set(days), error });
+    api<string[]>("/plan/days", "POST", { plan: { dates: [], ...JSON.parse(rules) }, from, to, login: target.channel }).then(
+      (days) => answered(days),
+      (e: Error) => answered([], e.message),
+    );
     return () => {
       current = false;
     };
@@ -66,7 +70,7 @@ export function PlanDialog({
   const shiftMonth = (by: number) => setMonth(new Date(month.getFullYear(), month.getMonth() + by, 1));
 
   const save = async () => {
-    setError("");
+    setNotSaved("");
     try {
       const { display_name } = await api<{ display_name: string }>("/channels", "POST", {
         channel: target.channel,
@@ -75,9 +79,9 @@ export function PlanDialog({
         mode: "planned",
         plan,
       });
-      onSaved(`${display_name}: ${t("will record on the planned days")}`);
+      await onSaved(`${display_name}: ${t("will record on the planned days")}`);
     } catch (e) {
-      setError((e as Error).message);
+      setNotSaved((e as Error).message);
     }
   };
 
@@ -99,7 +103,7 @@ export function PlanDialog({
             >
               <ChevronIcon className="rotate-180" />
             </button>
-            <span className="text-sm font-medium">
+            <span aria-live="polite" className="text-sm font-medium">
               {month.toLocaleDateString(lang, { month: "long", year: "numeric" })}
             </span>
             <button type="button" className={button.smallIcon} onClick={() => shiftMonth(1)} aria-label={t("Next month")} title={t("Next month")}>
@@ -127,6 +131,7 @@ export function PlanDialog({
                   type="button"
                   disabled={day < today}
                   aria-pressed={picked}
+                  aria-current={day === today ? "date" : undefined}
                   aria-label={`${d.toLocaleDateString(lang, { dateStyle: "full" })}${repeated ? `, ${t("Repeating rule")}` : ""}`}
                   onClick={() => toggle(day)}
                   // disabled: the full text color at half strength, not muted dimmed again
@@ -227,7 +232,9 @@ export function PlanDialog({
       <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-border pt-4">
         <p className="min-w-0 flex-1 text-sm">
           {error ? (
-            <span className="text-danger">{serverText(error, t)}</span>
+            <span role="alert" className="text-danger">
+              {serverText(error, t)}
+            </span>
           ) : (
             <span className="text-muted">{describePlan(plan, t, lang) || t("No days picked yet")}</span>
           )}

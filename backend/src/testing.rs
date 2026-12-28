@@ -52,6 +52,12 @@ pub fn youtube_fixture(name: &str) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
+/// The steps SQLite takes for a query.
+pub fn plan_of(db: &Connection, sql: &str) -> Vec<String> {
+    let mut plan = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+    plan.raw_query().mapped(|r| r.get("detail")).collect::<Result<_, _>>().unwrap()
+}
+
 /// A state with an empty in-memory database and a config folder of its own.
 pub fn test_state() -> St {
     static STATES: AtomicUsize = AtomicUsize::new(0);

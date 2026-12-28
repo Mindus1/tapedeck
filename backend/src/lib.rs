@@ -42,7 +42,10 @@ use std::{
 };
 use tokio::sync::{Notify, broadcast, oneshot};
 use tower::ServiceExt;
-use tower_http::services::{ServeDir, ServeFile};
+use tower_http::{
+    compression::{CompressionLayer, Predicate},
+    services::{ServeDir, ServeFile},
+};
 
 #[cfg(test)]
 pub use testing::*;
@@ -153,7 +156,7 @@ pub struct AppState {
     /// Running jobs' tasks by job id, with their recording's id, so a recording going to the trash can stop them.
     pub job_tasks: Mutex<HashMap<i64, (i64, tokio::task::JoinHandle<()>)>>,
     /// Recent sizes of unsaved recordings' folders, see `AppState::folder_size`.
-    pub sizes: Mutex<HashMap<PathBuf, (Instant, u64)>>,
+    pub sizes: Mutex<HashMap<PathBuf, FolderSize>>,
     /// How many channel lookups that viewers can start are asking a platform right now (`asking`).
     pub lookups: Mutex<usize>,
     /// The parts of segments a live playlist lists (`capture::ts_parts`), by file and whether it is closed, with the
@@ -161,6 +164,7 @@ pub struct AppState {
     pub ts_parts: Mutex<capture::PartsCache>,
     pub youtube: youtube::Cache,
     pub kick: kick::Cache,
+    pub poll_errors: Mutex<PollErrors>,
     /// `TAPEDECK_IMAGE`: the Docker image, whose tools are updated with it.
     pub in_image: bool,
     /// `PATH`, where `tools` are found; tests have folders of their own.
@@ -174,6 +178,17 @@ pub struct AppState {
 }
 
 pub type St = Arc<AppState>;
+
+/// Why the last poll of all channels couldn't check any of a platform's, for Settings and the pages that say what is recorded
+/// next. Kick notes its own (`kick::Cache`).
+#[derive(Default, Clone, PartialEq)]
+pub struct PollErrors {
+    pub twitch: Option<String>,
+    pub youtube: Option<String>,
+}
+
+/// When a folder was last measured and what it held; locked while it is measured.
+type FolderSize = Arc<tokio::sync::Mutex<Option<(Instant, u64)>>>;
 
 pub struct Urls {
     /// Twitch's OAuth (`/oauth2/token`, `/oauth2/device`).
@@ -274,6 +289,7 @@ impl AppState {
             ts_parts: Default::default(),
             youtube: Default::default(),
             kick: Default::default(),
+            poll_errors: Default::default(),
             in_image: false,
             path: std::env::var_os("PATH").unwrap_or_default(),
             tools: Default::default(),
@@ -303,11 +319,11 @@ impl AppState {
         }
     }
 
-    /// Starts `step` for a recording unless its files are busy with another one (a clip being cut, a move to the
-    /// archive folder), so the two never touch them at once.
+    /// Starts `step` for a recording unless its files are busy (a clip being cut, a move to the archive folder), so that
+    /// no two steps touch them at once, nor the end of one passes for the other's.
     pub fn begin_progress(&self, id: i64, step: Step) -> bool {
         let mut progress = self.progress.lock().unwrap();
-        if progress.get(&id).is_some_and(|p| p.step != step) {
+        if progress.contains_key(&id) {
             return false;
         }
         progress.insert(id, Progress { step, percent: 0, bytes_per_sec: None });
@@ -321,17 +337,20 @@ impl AppState {
     /// result is reused for a while.
     pub async fn folder_size(&self, dir: &Path) -> u64 {
         // ponytail: a fixed 15 s cache; sizes shown lag by that much
-        const FRESH: Duration = Duration::from_secs(15);
-        if let Some(&(at, bytes)) = self.sizes.lock().unwrap().get(dir)
-            && at.elapsed() < FRESH
-        {
+        let fresh = |size: &Option<(Instant, u64)>| size.filter(|(at, _)| at.elapsed() < Duration::from_secs(15));
+        let size = {
+            let mut sizes = self.sizes.lock().unwrap();
+            sizes.retain(|_, size| size.try_lock().map_or(true, |size| fresh(&size).is_some()));
+            sizes.entry(dir.to_path_buf()).or_default().clone()
+        };
+        // a page asks for it in several requests at once: one walks, the others wait for what it finds
+        let mut size = size.lock().await;
+        if let Some((_, bytes)) = fresh(&size) {
             return bytes;
         }
-        let owned = dir.to_path_buf();
-        let bytes = tokio::task::spawn_blocking(move || capture::folder_size(&owned)).await.unwrap_or(0);
-        let mut sizes = self.sizes.lock().unwrap();
-        sizes.retain(|_, (at, _)| at.elapsed() < FRESH);
-        sizes.insert(dir.to_path_buf(), (Instant::now(), bytes));
+        let dir = dir.to_path_buf();
+        let bytes = tokio::task::spawn_blocking(move || capture::folder_size(&dir)).await.unwrap_or(0);
+        *size = Some((Instant::now(), bytes));
         bytes
     }
 
@@ -415,9 +434,14 @@ async fn response_headers(req: axum::extract::Request, next: axum::middleware::N
     // play links and recording ids stay off the emote CDNs' logs
     parts.headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     let page = parts.headers.get(header::CONTENT_TYPE).is_some_and(|t| t.as_bytes().starts_with(b"text/html"));
-    // a 304's headers replace the cached page's, and its empty body has no scripts to allow: only a 200 gets one
-    if !page || parts.status != StatusCode::OK {
+    // a 304's headers replace the cached page's, and its empty body has no scripts to allow
+    if !page || parts.status == StatusCode::NOT_MODIFIED {
         return axum::response::Response::from_parts(parts, body);
+    }
+    // the page for an address that doesn't exist: asked for again with these, it would come without its body
+    if failed {
+        parts.headers.remove(header::ETAG);
+        parts.headers.remove(header::LAST_MODIFIED);
     }
     // ponytail: hashed on every load (a few KB); a map built at startup if pages ever get big
     let Ok(html) = axum::body::to_bytes(body, 16 << 20).await else {
@@ -427,6 +451,20 @@ async fn response_headers(req: axum::extract::Request, next: axum::middleware::N
         parts.headers.insert(header::CONTENT_SECURITY_POLICY, policy);
     }
     axum::response::Response::from_parts(parts, axum::body::Body::from(html))
+}
+
+/// Gzips text for whoever takes it: the scripts and a large Library's lists are megabytes otherwise, which a phone away from
+/// home waits for. Only these types: a gzipped video has neither a length nor ranges to seek in, pictures and fonts are
+/// compressed as they are, and the event stream has to go out as it is written.
+fn gzip() -> CompressionLayer<impl Predicate> {
+    use axum::http::{Extensions, HeaderMap, StatusCode, Version, header::CONTENT_TYPE};
+    const TEXT: [&str; 7] =
+        ["application/json", "application/vnd.apple.mpegurl", "text/css", "text/html", "text/javascript", "text/plain", "text/vtt"];
+    let text = |_: StatusCode, _: Version, headers: &HeaderMap, _: &Extensions| {
+        let kind = headers.get(CONTENT_TYPE).and_then(|kind| kind.to_str().ok()?.split(';').next());
+        kind.is_some_and(|kind| TEXT.contains(&kind))
+    };
+    CompressionLayer::new().compress_when(text)
 }
 
 /// The Content-Security-Policy of a page: its inline scripts by their hashes (the static export writes them; a
@@ -473,6 +511,12 @@ fn prefetch_path(path: &str) -> Option<String> {
     let (dir, file) = path.rsplit_once('/')?;
     let (segment, rest) = file.strip_prefix("__next.")?.split_once(".__")?;
     Some(format!("{dir}/__next.{}/__{rest}", segment.replace('.', "/")))
+}
+
+/// Whether `path`, joined to a folder, is a file in it. On Windows `\\host\share` or `C:\x` replaces the folder, and asking for
+/// it has the server connect to a host the request names.
+fn stays_inside(path: &str) -> bool {
+    Path::new(path).components().all(|part| matches!(part, std::path::Component::Normal(_)))
 }
 
 /// Whether a progress change is worth an event: a new step, or 5 more percent.
@@ -665,8 +709,10 @@ pub async fn run() {
         app = app.route_service(&format!("/{page}"), ServeFile::new(web.join(format!("{page}.html"))));
     }
     let root = web.clone();
-    let files = ServeDir::new(&web).map_request(move |mut req: axum::extract::Request| {
-        let missing = !root.join(req.uri().path().trim_start_matches('/')).exists();
+    let files = ServeDir::new(&web).not_found_service(ServeFile::new(web.join("404.html")));
+    let files = files.map_request(move |mut req: axum::extract::Request| {
+        let file = req.uri().path().trim_start_matches('/');
+        let missing = stays_inside(file) && !root.join(file).exists();
         if let Some(path) = prefetch_path(req.uri().path()).filter(|_| missing) {
             let uri = match req.uri().query() {
                 Some(q) => format!("{path}?{q}"),
@@ -678,13 +724,17 @@ pub async fn run() {
         }
         req
     });
-    let app = app.fallback_service(files).with_state(state).layer(axum::middleware::from_fn(response_headers));
+    let app = app.fallback_service(files).with_state(state).layer(axum::middleware::from_fn(response_headers)).layer(gzip());
 
     let bind = env("BIND", "127.0.0.1:8080");
     let listener = tokio::net::TcpListener::bind(&bind).await.expect("cannot bind");
     info!("Tapedeck {} listening on http://{bind}", env!("CARGO_PKG_VERSION"));
     serve(listener, app, Duration::from_secs(30)).await;
 }
+
+/// How many connections are open at once; the next ones wait. Each takes a file descriptor or two, of which a process often has
+/// 1024, and a capture that gets none can't start: whoever reaches the port could otherwise stop the recording.
+const MAX_CONNECTIONS: usize = if cfg!(test) { 4 } else { 256 };
 
 /// Serves `app` over HTTP/1.1, with the client's address (`ConnectInfo`), which failed logins are counted by. A
 /// connection that hasn't sent a whole request's headers within `idle` is closed: one that sends them slowly
@@ -693,7 +743,9 @@ pub async fn run() {
 /// isn't offered.
 async fn serve(listener: tokio::net::TcpListener, app: axum::Router, idle: Duration) {
     use hyper_util::rt::{TokioIo, TokioTimer};
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
+        let slot = slots.clone().acquire_owned().await;
         let (socket, from) = match listener.accept().await {
             Ok(accepted) => accepted,
             // e.g. out of file descriptors: others may close meanwhile
@@ -708,6 +760,7 @@ async fn serve(listener: tokio::net::TcpListener, app: axum::Router, idle: Durat
             req.map(axum::body::Body::new)
         });
         tokio::spawn(async move {
+            let _slot = slot;
             let connection = hyper::server::conn::http1::Builder::new()
                 .timer(TokioTimer::new())
                 .header_read_timeout(idle)
@@ -721,7 +774,7 @@ async fn serve(listener: tokio::net::TcpListener, app: axum::Router, idle: Durat
 
 #[cfg(test)]
 mod tests {
-    use super::{Platform, Step, display_name, prefetch_path, test_path, test_serve, test_state};
+    use super::{Platform, Step, display_name, prefetch_path, stays_inside, test_path, test_serve, test_state};
 
     #[tokio::test]
     async fn folder_sizes_are_reused_for_a_while() {
@@ -734,6 +787,17 @@ mod tests {
         assert_eq!(s.folder_size(&dir).await, 10);
         s.sizes.lock().unwrap().clear();
         assert_eq!(s.folder_size(&dir).await, 20);
+
+        // while one request measures it, another waits for that; other folders don't
+        let measured = s.sizes.lock().unwrap()[&dir].clone();
+        let mut measuring = measured.lock().await;
+        *measuring = None;
+        let mut second = Box::pin(s.folder_size(&dir));
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(50), &mut second).await.is_err());
+        assert_eq!(s.folder_size(&dir.join("p1")).await, 20);
+        *measuring = Some((std::time::Instant::now(), 30));
+        drop(measuring);
+        assert_eq!(second.await, 30);
     }
 
     #[tokio::test]
@@ -753,6 +817,22 @@ mod tests {
         let url = super::test_serve(to_metadata).await;
         let refused = super::http_client().post(&url).send().await.unwrap_err();
         assert!(refused.is_redirect() && format!("{refused:?}").contains(super::METADATA_REFUSED), "{refused:?}");
+    }
+
+    #[test]
+    fn asks_the_disk_only_for_what_is_in_the_folder_it_serves() {
+        // as a request can have it: neither the parser nor `Uri::path` changes a backslash
+        assert_eq!("/\\\\host\\share\\x".parse::<axum::http::Uri>().unwrap().path(), "/\\\\host\\share\\x");
+        for inside in ["", "index.html", "_next/static/chunks/a.js", "channel/__next.channel.__PAGE__.txt", "a//b"] {
+            assert!(stays_inside(inside), "{inside}");
+        }
+        for outside in ["../x", "a/../../x"] {
+            assert!(!stays_inside(outside), "{outside}");
+        }
+        #[cfg(windows)]
+        for outside in [r"\\host\share\x", r"\\?\UNC\host\share", r"\??\UNC\host\share", r"\x", r"C:\x", "C:/x", "C:x", r"a\..\..\x"] {
+            assert!(!stays_inside(outside), "{outside}");
+        }
     }
 
     #[tokio::test]
@@ -801,6 +881,27 @@ mod tests {
         assert_eq!(until_closed(&mut events).await.matches("tick").count(), 6);
     }
 
+    #[tokio::test]
+    async fn one_connection_too_many_waits_for_another_to_end() {
+        use std::time::Duration;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = axum::Router::new().route("/", axum::routing::get(|| async { "there" }));
+        tokio::spawn(super::serve(listener, app, Duration::from_secs(60)));
+        let mut held = Vec::new();
+        for _ in 0..super::MAX_CONNECTIONS {
+            held.push(tokio::net::TcpStream::connect(address).await.unwrap());
+        }
+        let mut last = tokio::net::TcpStream::connect(address).await.unwrap();
+        last.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await.unwrap();
+        let mut answer = String::new();
+        assert!(tokio::time::timeout(Duration::from_millis(300), last.read_to_string(&mut answer)).await.is_err(), "{answer}");
+        held.pop();
+        tokio::time::timeout(Duration::from_secs(5), last.read_to_string(&mut answer)).await.unwrap().unwrap();
+        assert!(answer.ends_with("there"), "{answer}");
+    }
+
     #[test]
     fn serves_every_page() {
         fn pages(dir: &std::path::Path, route: &str, found: &mut Vec<String>) {
@@ -842,6 +943,75 @@ mod tests {
         assert_eq!(header("/_next/static/chunks/a.js").await, "public, max-age=31536000, immutable");
         assert_eq!(header("/_next/static/chunks/gone.js").await, "no-cache");
         assert_eq!(header("/own").await, "max-age=5");
+    }
+
+    #[tokio::test]
+    async fn gzips_text_and_nothing_else() {
+        use axum::http::{Method, StatusCode, header};
+        use axum::{Json, routing::get};
+        use tower::ServiceExt;
+        let (dir, text) = (crate::test_dir("gzipped"), "let answer = 42;\n".repeat(200));
+        for name in ["a.js", "a.css", "a.html", "a.mp4", "a.woff2", "a.jpg"] {
+            std::fs::write(dir.join(name), &text).unwrap();
+        }
+        let app = axum::Router::new()
+            .route("/api/list", get(|| async { Json(vec!["the same again"; 200]) }))
+            .route("/live.m3u8", get(|| async { ([(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")], "#EXTM3U\n".repeat(200)) }))
+            .route("/events", get(|| async { ([(header::CONTENT_TYPE, "text/event-stream")], "data: x\n\n".repeat(200)) }))
+            .route("/packed", get(|| async { ([(header::CONTENT_TYPE, "text/css"), (header::CONTENT_ENCODING, "br")], "packed") }))
+            .fallback_service(super::ServeDir::new(&dir))
+            .layer(axum::middleware::from_fn(super::response_headers))
+            .layer(super::gzip());
+        let ask = async |method: Method, path: &str, more: &[&(header::HeaderName, &str)]| {
+            let mut request = axum::http::Request::builder().method(method).uri(path);
+            for (name, value) in more {
+                request = request.header(name, *value);
+            }
+            let res = app.clone().oneshot(request.body(axum::body::Body::empty()).unwrap()).await.unwrap();
+            let (parts, body) = res.into_parts();
+            (parts.status, parts.headers, axum::body::to_bytes(body, usize::MAX).await.unwrap())
+        };
+        // as Chrome and Firefox ask for a script, a list or a download
+        let takes = (header::ACCEPT_ENCODING, "gzip, deflate, br, zstd");
+        for path in ["/a.js", "/a.css", "/a.html", "/api/list", "/live.m3u8"] {
+            let (status, headers, body) = ask(Method::GET, path, &[&takes]).await;
+            assert_eq!((status, &headers[header::CONTENT_ENCODING]), (StatusCode::OK, &"gzip".parse().unwrap()), "{path}");
+            assert!(body.starts_with(&[0x1f, 0x8b]) && body.len() < 400, "{path}: {}", body.len());
+            // the length and ranges are those of the plain one, and a cache keeps the two apart
+            assert!(!headers.contains_key(header::CONTENT_LENGTH) && !headers.contains_key(header::ACCEPT_RANGES), "{path}");
+            assert_eq!(headers[header::VARY], "accept-encoding", "{path}");
+            let (_, plain, body) = ask(Method::GET, path, &[]).await;
+            assert!(!plain.contains_key(header::CONTENT_ENCODING) && body.len() > 1000, "{path}");
+            // what a HEAD says is what a GET would send
+            let (_, head, _) = ask(Method::HEAD, path, &[&takes]).await;
+            assert_eq!(head.get(header::CONTENT_ENCODING), headers.get(header::CONTENT_ENCODING), "{path}");
+            assert!(!head.contains_key(header::CONTENT_LENGTH), "{path}");
+        }
+        for path in ["/a.mp4", "/a.woff2", "/a.jpg", "/events", "/packed"] {
+            let (_, headers, body) = ask(Method::GET, path, &[&takes]).await;
+            assert!(headers.get(header::CONTENT_ENCODING).is_none_or(|encoding| encoding == "br"), "{path}");
+            assert!(!body.starts_with(&[0x1f, 0x8b]), "{path}");
+        }
+        assert_eq!(ask(Method::HEAD, "/a.mp4", &[&takes]).await.1[header::CONTENT_LENGTH], "3400");
+
+        // as Chrome asks for a video
+        let media = (header::ACCEPT_ENCODING, "identity;q=1, *;q=0");
+        assert_eq!(ask(Method::GET, "/a.mp4", &[&media]).await.0, StatusCode::OK);
+
+        // a piece of a file is a piece of the plain one
+        for path in ["/a.js", "/a.mp4"] {
+            let (status, headers, body) = ask(Method::GET, path, &[&takes, &(header::RANGE, "bytes=4-9")]).await;
+            assert_eq!((status, &body[..]), (StatusCode::PARTIAL_CONTENT, &b"answer"[..]), "{path}");
+            assert_eq!(
+                (&headers[header::CONTENT_RANGE], &headers[header::CONTENT_LENGTH]),
+                (&"bytes 4-9/3400".parse().unwrap(), &"6".parse().unwrap())
+            );
+        }
+        // and one the browser still has isn't sent again
+        let (_, headers, _) = ask(Method::GET, "/a.js", &[&takes]).await;
+        let etag = headers[header::ETAG].to_str().unwrap();
+        let (status, headers, body) = ask(Method::GET, "/a.js", &[&takes, &(header::IF_NONE_MATCH, etag)]).await;
+        assert_eq!((status, headers.get(header::CONTENT_ENCODING), body.len()), (StatusCode::NOT_MODIFIED, None, 0));
     }
 
     /// A browser asks for the worker again now and then: a cached one would go on showing an old version's titles.

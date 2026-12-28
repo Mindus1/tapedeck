@@ -159,7 +159,12 @@ export const runningEntry = (r: Recording): HistoryEntry => ({
 });
 
 // Stops a channel's recording; with `remove`, its schedules go too.
-export const stopRecording = (login: string, remove = false) => api(`/channels/${login}/stop${remove ? "?remove=true" : ""}`, "POST");
+export const stopRecording = (login: string, t: T, remove = false) =>
+  api(`/channels/${login}/stop${remove ? "?remove=true" : ""}`, "POST").then(() =>
+    remove
+      ? t("Recording stopped, schedule removed")
+      : t("Recording stopped. “Every stream” and “Planned days” go on after the channel has been offline for 5 minutes."),
+  );
 
 export const mediaUrl = (id: number) => `/api/history/${id}/media`;
 export const downloadUrl = (id: number) => `${mediaUrl(id)}?download=true`;
@@ -296,16 +301,32 @@ export function ArchivedLabel() {
 // cleanup then keeps, or a Twitch or Kick VOD that ran out, as they all do.
 export function OnlyCopyBadge({ login }: { login: string }) {
   const { t } = useT();
-  const service = platformOf(login);
-  const why =
-    service === "youtube"
-      ? t("The video is gone from YouTube. This recording is the only copy, so cleanup keeps it.")
-      : t("The VOD is gone from {service}. This recording is the only copy.", { service: serviceName(service, t) });
   return (
-    <span className={`${badge} bg-warn-soft text-warn`} title={why}>
+    <span className={`${badge} bg-warn-soft text-warn`} title={onlyCopyText(login, t)}>
       {t("No longer available online")}
     </span>
   );
+}
+
+function onlyCopyText(login: string, t: T) {
+  const service = platformOf(login);
+  return service === "youtube"
+    ? t("The video is gone from YouTube. This recording is the only copy, so cleanup keeps it.")
+    : t("The VOD is gone from {service}. This recording is the only copy.", { service: serviceName(service, t) });
+}
+
+// What the badges of a recording explain in a tooltip, in words on its page: a phone shows no tooltips.
+export function EntryNotes({ h }: { h: HistoryEntry }) {
+  const { t, lang } = useT();
+  const notes = [
+    h.status === "recording" && h.live && showsState(h.live) && stateText(h.live, h.login, 0, t, lang)[1],
+    h.source_gone_at != null && onlyCopyText(h.login, t),
+  ].filter((note) => note !== false && note != null);
+  return notes.map((note) => (
+    <p key={note} className="text-sm text-muted">
+      {note}
+    </p>
+  ));
 }
 
 // A failed recording's reason in one sentence, the raw output behind a toggle; other entries only carry notes,
@@ -365,7 +386,7 @@ export function recordingActions(t: T, trash: boolean): BatchAction<HistoryEntry
     {
       label: t("Remove entry from Tapedeck"),
       danger: true,
-      warning: t("Its chapters, transcript and watch position are removed too. The video file stays on disk."),
+      warning: t("Their chapters, transcripts and watch positions are removed too. The video files stay on disk."),
       applies: settled,
       run: removeEntry,
     },
@@ -423,7 +444,7 @@ export function entryMenu(
     ...item(card && canMarkWatched(h), { label: t("Mark as watched"), onClick: () => act(() => markWatched(h.id, true)) }),
     ...item(card && canMarkUnwatched(h), { label: t("Mark as unwatched"), onClick: () => act(() => markWatched(h.id, false)) }),
     ...item(admin && card && h.progress?.step === "fetching", { label: t("Skip the missed parts"), onClick: () => act(() => skipFetch(h.id, t)) }),
-    ...item(admin && card && running, { label: t("Stop"), onClick: () => act(() => stopRecording(h.login)) }),
+    ...item(admin && running, { label: t("Stop"), onClick: () => act(() => stopRecording(h.login, t)) }),
     ...item(admin && card && h.status === "processing" && h.progress?.step !== "downloading", {
       label: t("Stop converting"),
       danger: true,
@@ -474,7 +495,7 @@ export function entryMenu(
       onClick: () => act(() => api(`/history/${h.id}/archive`, "POST").then(() => t("Queued for the archive folder"))),
     }),
     ...item(admin && finished && !!h.file, { label: t("Move to trash"), danger: "undoable", onClick: () => act(() => trash(h.id, t).then(thenLeave)) }),
-    ...item(admin && card && running, { label: t("Stop and remove schedule"), danger: true, onClick: () => act(() => stopRecording(h.login, true)) }),
+    ...item(admin && running, { label: t("Stop and remove schedule"), danger: true, onClick: () => act(() => stopRecording(h.login, t, true)) }),
   ];
 }
 
@@ -504,6 +525,7 @@ function Slideshow({ h }: { h: HistoryEntry }) {
 // the rest of the page stands still then.
 export function EntryThumbnail({ h, chipsAt = "left-1.5", children }: { h: HistoryEntry; chipsAt?: string; children?: ReactNode }) {
   const { t } = useT();
+  const watched = h.position != null && h.watched_at == null && h.ended_at != null ? Math.min(1, h.position / Math.max(1, lengthSecs(h, h.ended_at, true))) : null;
   const now = useNow(h.status === "recording" ? 1000 : 60_000);
   const recorded = useRecordedLength();
   const live = h.status === "recording" && !(h.live && showsState(h.live)) && h.progress?.step !== "fetching";
@@ -530,9 +552,10 @@ export function EntryThumbnail({ h, chipsAt = "left-1.5", children }: { h: Histo
           <StarIcon filled />
         </IconChip>
       )}
-      {h.position != null && h.watched_at == null && h.ended_at != null && (
+      {watched != null && (
         <span className="absolute inset-x-0 bottom-0 h-1 bg-black/50">
-          <span className="block h-full bg-accent" style={{ width: `${Math.min(1, h.position / Math.max(1, lengthSecs(h, h.ended_at, true))) * 100}%` }} />
+          <span className="block h-full bg-accent" style={{ width: `${watched * 100}%` }} />
+          <span className="sr-only">{t("{percent}% watched", { percent: Math.round(watched * 100) })}</span>
         </span>
       )}
     </Thumbnail>
@@ -559,8 +582,8 @@ export function CardsSkeleton({ n = 4, className }: { n?: number; className: str
   );
 }
 
-// A recording as a card: thumbnail with its length, title, channel and time; the menu sits beside the link. A saved
-// one's frames play over the thumbnail while the mouse rests on it.
+// A recording as a card in a list (a <ul> with `cardGrid`): thumbnail with its length, title, channel and time; the menu
+// sits beside the link. A saved one's frames play over the thumbnail while the mouse rests on it.
 export function RecordingCard({
   h,
   menu,
@@ -590,9 +613,9 @@ export function RecordingCard({
     setSliding(false);
   };
   // the chips in the thumbnail's corner make way for the checkbox whenever it shows
-  const chipsAt = !select ? "left-1.5" : select.active ? "left-8" : "left-1.5 group-hover:left-8 group-focus-within:left-8 [@media(hover:none)]:left-8";
+  const chipsAt = !select ? "left-1.5" : select.active ? "left-8.5" : "left-1.5 group-hover:left-8.5 group-focus-within:left-8.5 [@media(hover:none)]:left-8.5";
   return (
-    <div
+    <li
       onPointerLeave={stopSlides}
       className={`${videoCard} ${select?.checked ? "border-accent" : "border-border hover:border-border-strong"}`}
     >
@@ -604,7 +627,7 @@ export function RecordingCard({
             {...select}
             label={t("Select {name}", { name: h.title || t("Untitled stream") })}
             // the chip is dark in both themes: a light checkbox reads on it
-            className={`size-5.5 rounded-md scheme-light ${overlay}`}
+            className={`size-6 rounded-md scheme-light ${overlay}`}
           />
         </span>
       )}
@@ -631,6 +654,6 @@ export function RecordingCard({
           <Menu label={t("Actions for {name}", { name: h.title || t("this recording") })} items={menu} />
         </div>
       )}
-    </div>
+    </li>
   );
 }

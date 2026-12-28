@@ -538,9 +538,16 @@ async fn finish(s: &St, job: &Job, arg: &Arg) -> Result<(), BoxErr> {
     // What was written in a gap right at a split is the second's, like the bookmarks set in it.
     let after = job.kind == "trim_start";
     let edge = if after { started_at } else { ended_at } * 1000;
-    tokio::task::spawn_blocking({
-        let (video, second) = (video.clone(), second.as_ref().map(|(_, file)| file.clone()));
-        move || split_chat(&video, second.as_deref(), edge, after)
+    let second_chat = match &second {
+        Some((id, file)) => {
+            let start: i64 = s.db.lock().unwrap().query_row("SELECT started_at FROM history WHERE id = ?1", [id], |r| r.get(0))?;
+            Some((file.clone(), start))
+        }
+        None => None,
+    };
+    let whole = video.clone();
+    tokio::task::spawn_blocking(move || {
+        split_chat(&whole, second_chat.as_ref().map(|(file, start)| (file.as_path(), *start)), edge, after)
     })
     .await??;
     let sides: Vec<(i64, &Path)> = std::iter::once((id, video.as_path())).chain(second.iter().map(|(id, f)| (*id, f.as_path()))).collect();
@@ -649,8 +656,9 @@ pub(crate) fn swap_in(new: &Path, file: &Path) -> std::io::Result<()> {
 }
 
 /// Leaves the video's chat with the messages before `edge` (milliseconds), or with those from it on (`after`); a split's
-/// second recording gets those. A side without any has no chat file, like a recording nobody wrote in.
-fn split_chat(video: &Path, second: Option<&Path>, edge: i64, after: bool) -> std::io::Result<()> {
+/// second recording, its file and when it starts, gets those. A side without any has no chat file, like a recording nobody
+/// wrote in.
+fn split_chat(video: &Path, second: Option<(&Path, i64)>, edge: i64, after: bool) -> std::io::Result<()> {
     let chat = chat_file(video);
     let text = match std::fs::read(&chat) {
         Ok(text) => text,
@@ -658,20 +666,29 @@ fn split_chat(video: &Path, second: Option<&Path>, edge: i64, after: bool) -> st
         Err(e) => return Err(e),
     };
     let text = String::from_utf8_lossy(&text);
-    let part = |after: bool| -> String {
-        let ours = |l: &&str| serde_json::from_str::<ChatLine>(l).is_ok_and(|l| (l.t >= edge) == after);
-        text.lines().filter(ours).flat_map(|l| [l, "\n"]).collect()
+    let part = |after: bool, start: i64| -> String {
+        let ours = |text: &str| {
+            let mut line = serde_json::from_str::<ChatLine>(text).ok().filter(|l| (l.t >= edge) == after)?;
+            if !after || line.t >= start {
+                return Some(text.to_string());
+            }
+            // written in the gap: at its end, where the video goes on
+            line.t = start + line.t % 1000;
+            serde_json::to_string(&line).ok()
+        };
+        text.lines().filter_map(ours).flat_map(|l| [l, "\n".into()]).collect()
     };
-    if let Some(file) = second.map(chat_file) {
+    if let Some((file, start)) = second {
+        let file = chat_file(file);
         // the first's is cut only once this one is there: if it is, the messages may be nowhere else any more
-        let part = part(true);
+        let part = part(true, start * 1000);
         if !part.is_empty() && !file.try_exists()? {
             replace(&file, &part)?;
         }
         // also one that a stopped run had only just renamed
         sync_folder(&file);
     }
-    let part = part(after);
+    let part = part(after, edge);
     if !part.is_empty() {
         return replace(&chat, &part);
     }
@@ -1391,12 +1408,27 @@ mod tests {
             let _ = std::fs::remove_file(chat_file(&other));
             std::fs::write(chat_file(&video), CHAT.join("\n")).unwrap();
             for _ in 0..2 {
-                split_chat(&video, Some(&other), edge, false).unwrap();
+                split_chat(&video, Some((&other, edge / 1000)), edge, false).unwrap();
             }
             [&video, &other].map(|f| chat_file(f).exists().then(|| said(f).len()))
         };
         assert_eq!(split(0), [None, Some(4)]);
         assert_eq!(split(5_000_000), [Some(4), None]);
+    }
+
+    #[test]
+    fn what_was_written_in_a_gap_at_a_split_is_at_the_start_of_the_second() {
+        let dir = crate::test_dir("cut-gap-chat");
+        let (video, other) = (dir.join("a.mp4"), dir.join("a (2).mp4"));
+        std::fs::write(chat_file(&video), CHAT.join("\n")).unwrap();
+        // the video before the cut ends at 2049, and goes on at 3000
+        split_chat(&video, Some((&other, 3000)), 2_049_000, false).unwrap();
+        let shown = |file: &Path, started_at: i64| -> Vec<(f64, String)> {
+            let text = crate::chat::text(&chat_file(file));
+            crate::chat::read_chat(&text, started_at, &[]).iter().map(|m| (m.at, m.whole().unwrap().text)).collect()
+        };
+        assert_eq!(shown(&video, 1000), [(100.0, "early".into())]);
+        assert_eq!(shown(&other, 3000), [(0.0, "first".into()), (0.999, "just before".into()), (1601.0, "after the end".into())]);
     }
 
     #[tokio::test]
@@ -1637,6 +1669,10 @@ mod tests {
         assert_eq!(rows(&db, "SELECT history_id || ' ' || file FROM clips"), [format!("2 {}", dir.join("a (2)_clip_30-40.mp4").display())]);
         assert!(dir.join("a (2)_clip_30-40.mp4").exists() && !dir.join("a_clip_30-40.mp4").exists());
         assert_eq!((said(&video), said(&other)), (vec!["before".into()], vec!["in the gap".into(), "after".into()]));
+        assert!(
+            crate::chat::read_chat(&crate::chat::text(&chat_file(&other)), 1030, &[]).iter().all(|m| m.at == 0.0),
+            "both where the video goes on"
+        );
         // one category is no chapter
         assert_eq!([&video, &other].map(|half| ffprobe(half, &[CHAPTERS])), ["", "0.000000,Chess\n10.000000,Go"]);
     }

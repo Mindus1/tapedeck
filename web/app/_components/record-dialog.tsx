@@ -161,6 +161,7 @@ export function RecordDialog({
   // the search needs words of the note, so none without one arrives here
   const noted = shown(moments).filter((m) => m.kind === "bookmark");
   const searchError = channels.term === term && channels.error;
+  const nothing = !!term && !site && !pastStream && !searching && !searchError && [found, matches, quotes, chats, named, noted].every((list) => list.length === 0);
   const selected = siteChannel ?? found[Math.min(active, found.length - 1)];
   // a pasted link to a scheduled YouTube stream can be recorded as "this stream" once it starts
   const scheduled = selected?.starts_at ?? null;
@@ -186,12 +187,12 @@ export function RecordDialog({
     const channel = siteFound ? (siteFound.key ?? siteFound.url) : selected.broadcaster_login;
     const added = siteFound && !siteFound.key ? tool : undefined;
     const [schedules, rules] = await Promise.all([
-      api<Schedule[]>("/channels").catch(() => []),
+      api<Schedule[]>("/channels").catch(() => null),
       // a new site has none yet
       added ? null : api<Rules>(`/channels/${encodeURIComponent(channel)}/rules`).catch(() => null),
     ]);
     // a simulcast twin records these streams already (the server would refuse): its page, where its schedules are
-    const twin = schedules.find((s) => rules?.twins.includes(s.login));
+    const twin = schedules?.find((s) => rules?.twins.includes(s.login));
     if (twin) {
       close();
       leave(() => router.push(channelHref(twin.login)));
@@ -200,17 +201,21 @@ export function RecordDialog({
     }
     if (effectiveMode === "planned") {
       // planning a channel that already has a plan edits that plan
-      const existing = schedules.find((s) => s.kind === "planned" && s.login === channel);
+      const existing = schedules?.find((s) => s.kind === "planned" && s.login === channel);
       close();
       setPlanning({ channel, tool: added, name: selected.display_name, quality, plan: existing?.plan ?? null });
       return;
     }
-    close();
-    act(async () => {
+    // it closes once that worked: an error leaves what was typed and picked
+    return act(async () => {
       const video = effectiveMode === "current" ? selected.video_id : null;
       const body = { channel, tool: added, quality, mode: effectiveMode, video };
-      const { display_name } = await api<{ display_name: string }>("/channels", "POST", body);
-      return `${display_name}: ${t(modeInfo.done)}`;
+      const { login, display_name } = await api<{ login: string; display_name: string }>("/channels", "POST", body);
+      close();
+      const text = `${display_name}: ${t(modeInfo.done)}`;
+      // Enter records, though the search was maybe for a recording; one there already isn't this one's to take back
+      if (!schedules || schedules.some((s) => s.login === login && s.kind === effectiveMode)) return text;
+      return { text, undo: () => api(`/channels/${encodeURIComponent(login)}/${effectiveMode}`, "DELETE") };
     });
   };
 
@@ -276,7 +281,9 @@ export function RecordDialog({
             {refused && (
               <div className="p-2">
                 <p className={heading}>{t("Other sites")}</p>
-                <p className="px-2 pb-2 text-sm text-danger">{serverText(refused, t)}</p>
+                <p role="alert" className="px-2 pb-2 text-sm text-danger">
+                  {serverText(refused, t)}
+                </p>
               </div>
             )}
             {siteFound && siteChannel && (
@@ -335,7 +342,16 @@ export function RecordDialog({
                 </div>
               </div>
             )}
-            {searchError && <p className="px-4 pb-3 text-xs text-danger">{t("Search failed: {error}", { error: serverText(searchError, t) })}</p>}
+            {searchError && (
+              <p role="alert" className="px-4 pb-3 text-xs text-danger">
+                {t("Search failed: {error}", { error: serverText(searchError, t) })}
+              </p>
+            )}
+            {nothing && (
+              <p role="status" className="px-4 py-6 text-sm text-muted">
+                {t("Nothing found")}
+              </p>
+            )}
 
             {matches.length > 0 && (
               <Results title={t("In your recordings")}>
@@ -475,7 +491,8 @@ export function RecordDialog({
   );
 }
 
-// A channel a search found, with its picture and what it streams (or, for another site, its address); in a listbox.
+// A channel a search found, with its picture and what it streams (or, for another site, its address): an option of a listbox
+// that is `selected` or not, or without that a button of its own.
 export function ChannelOption({
   id,
   c,
@@ -487,7 +504,7 @@ export function ChannelOption({
   id?: string;
   c: ChannelResult;
   address?: string;
-  selected: boolean;
+  selected?: boolean;
   onClick?: () => void;
   onDoubleClick?: () => void;
 }) {
@@ -498,7 +515,7 @@ export function ChannelOption({
     <button
       id={id}
       type="button"
-      role="option"
+      role={selected == null ? undefined : "option"}
       aria-selected={selected}
       onClick={onClick}
       onDoubleClick={onDoubleClick}

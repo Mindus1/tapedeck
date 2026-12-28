@@ -114,10 +114,11 @@ pub struct Slot {
     pub since: i64,
 }
 
-/// Which of the `wanting` streams (their ranks) start under `cap`, and which `running` captures are stopped for
-/// them. Free slots go to the highest rank first, earlier in `wanting` among equals; with none free a stream takes
-/// the slot of the lowest-ranked capture, the latest started among equals, only if its own rank is higher. A
-/// stopped capture's slot is the stream's: it frees no extra one.
+/// Which of the `wanting` streams (their ranks) start under `cap`, and which `running` captures are stopped: first
+/// those over the cap, which was lowered since they started, then those whose slot a stream takes. Free slots go to the
+/// highest rank first, earlier in `wanting` among equals; with none free a stream takes the slot of the lowest-ranked
+/// capture, the latest started among equals, only if its own rank is higher. A stopped capture's slot is the stream's:
+/// it frees no extra one.
 pub fn slots(cap: Option<usize>, running: &[Slot], wanting: &[i64]) -> (Vec<bool>, Vec<usize>) {
     let Some(cap) = cap else { return (vec![true; wanting.len()], Vec::new()) };
     let mut free = cap.saturating_sub(running.len());
@@ -125,7 +126,8 @@ pub fn slots(cap: Option<usize>, running: &[Slot], wanting: &[i64]) -> (Vec<bool
     order.sort_by_key(|&i| std::cmp::Reverse(wanting[i])); // stable
     let mut victims: Vec<usize> = (0..running.len()).collect();
     victims.sort_by_key(|&i| (std::cmp::Reverse(running[i].rank), running[i].since)); // the best victim last
-    let (mut starts, mut stops) = (vec![false; wanting.len()], Vec::new());
+    let mut stops = victims.split_off(cap.min(running.len()));
+    let mut starts = vec![false; wanting.len()];
     for i in order {
         if free > 0 {
             free -= 1;
@@ -267,15 +269,22 @@ fn captures(s: &St, only: Option<&str>) -> Vec<(String, i64, String)> {
 /// One poll of all channels, or of `only` one.
 pub(crate) async fn tick(s: &St, only: Option<&str>) -> Result<(), BoxErr> {
     let schedules = db::schedules(&s.db.lock().unwrap(), only)?;
-    let mut unfinished = unfinished(s)?;
-    unfinished.retain(|u| only.is_none_or(|l| u.1 == l));
+    let unfinished = unfinished(s, only)?;
     if schedules.is_empty() && unfinished.is_empty() {
+        if only.is_none() {
+            note_errors(s, Default::default());
+        }
         return Ok(());
     }
-    let polled = poll_platforms(s, only, &schedules, &unfinished).await;
-    // the other poll may have started a capture while this one waited for the platforms
+    let mut polled = poll_platforms(s, only, &schedules, &unfinished).await;
+    // while this waited for the platforms, the other poll may have started a capture and someone changed a schedule
     let _turn = s.deciding.lock().unwrap();
-    act_on(s, only, Known::read(s, only, schedules, unfinished)?, &polled)?;
+    let k = Known::read(s, only)?;
+    // The answers fit the schedules that were asked for: one added since, or for another stream, may be for a stream that
+    // isn't in them though it is on.
+    let changed = k.schedules.iter().filter(|sch| !schedules.iter().any(|asked| asked.same_streams(sch)));
+    polled.unknown.extend(changed.map(|sch| sch.login.clone()));
+    act_on(s, only, k, &polled)?;
     Ok(())
 }
 
@@ -286,14 +295,23 @@ struct Polled {
     live: HashMap<String, Vec<twitch::StreamInfo>>,
     /// The scheduled YouTube videos.
     upcoming: HashSet<String>,
-    /// The channels whose platform didn't answer: unknown this tick, not offline, and nothing about them is decided. Those whose
-    /// service isn't installed are here too, though their recordings are saved (`to_join`).
+    /// The channels whose platform didn't answer, or whose schedules changed meanwhile (`tick`): unknown this tick, not offline,
+    /// and nothing about them is decided. Those whose service isn't installed are here too, though their recordings are saved
+    /// (`to_join`).
     unknown: HashSet<String>,
 }
 
 impl Polled {
     fn streams(&self, login: &str) -> &[twitch::StreamInfo] {
         self.live.get(login).map(Vec::as_slice).unwrap_or_default()
+    }
+}
+
+/// Keeps why a poll of all channels couldn't check a platform's; the pages that say so hear of a change.
+fn note_errors(s: &St, errors: crate::PollErrors) {
+    let before = std::mem::replace(&mut *s.poll_errors.lock().unwrap(), errors.clone());
+    if before != errors {
+        s.changed("settings");
     }
 }
 
@@ -336,6 +354,7 @@ async fn poll_platforms(s: &St, only: Option<&str>, schedules: &[db::Schedule], 
     };
     // all of them at the same time: a platform that answers slowly then holds up nothing but the tick's end
     let (twitch_live, youtube, kick) = tokio::join!(asked_twitch, asked_youtube, asked_kick);
+    let mut errors = crate::PollErrors::default();
     match twitch_live {
         Some(Ok(mut twitch_live)) => {
             crate::twitch::eventsub::merge_pending(&mut twitch_live, &mut s.pending_live.lock().unwrap(), now());
@@ -343,6 +362,7 @@ async fn poll_platforms(s: &St, only: Option<&str>, schedules: &[db::Schedule], 
         }
         Some(Err(e)) => {
             warn!("poll: Twitch: {e}");
+            errors.twitch = Some(e);
             unknown.extend(twitch_logins);
         }
         None => {}
@@ -350,6 +370,7 @@ async fn poll_platforms(s: &St, only: Option<&str>, schedules: &[db::Schedule], 
     let mut upcoming = HashSet::new();
     if let Some(status) = youtube {
         members_warnings(s, schedules, &status.members);
+        errors.youtube = status.error;
         live.extend(status.live);
         upcoming = status.upcoming;
         unknown.extend(status.failed);
@@ -357,6 +378,10 @@ async fn poll_platforms(s: &St, only: Option<&str>, schedules: &[db::Schedule], 
     if let Some(status) = kick {
         live.extend(status.live);
         unknown.extend(status.unknown);
+    }
+    // one channel's check says nothing about the others
+    if only.is_none() {
+        note_errors(s, errors);
     }
     // nobody to ask, so nothing is decided about their schedules; their recordings are saved (`to_join`)
     unknown.extend(logins.iter().filter(|l| matches!(Platform::of(l), Platform::Missing(_))).cloned());
@@ -388,7 +413,7 @@ struct Known {
     now: i64,
     local: jiff::ZonedDateTime,
     limit: Option<usize>,
-    /// The schedules of the channels the tick looks at, as read before the platforms were asked.
+    /// The schedules of the channels the tick looks at.
     schedules: Vec<db::Schedule>,
     unfinished: Vec<Unfinished>,
     /// `(login, history id, stream id)` of the running captures of the channels the tick looks at.
@@ -407,11 +432,13 @@ struct Known {
 }
 
 impl Known {
-    fn read(s: &St, only: Option<&str>, schedules: Vec<db::Schedule>, unfinished: Vec<Unfinished>) -> rusqlite::Result<Known> {
+    fn read(s: &St, only: Option<&str>) -> rusqlite::Result<Known> {
         let limit = max_recordings(s);
+        let unfinished = unfinished(s, only)?;
         // all of them: any capture can lose its slot to this tick's streams; only `start` adds one, under `deciding`
         let captures = captures(s, None);
         let db = s.db.lock().unwrap();
+        let schedules = db::schedules(&db, only)?;
         let all = if limit.is_some() { db::schedules(&db, None)? } else { Vec::new() };
         let mut logins: HashSet<&str> = captures.iter().map(|r| r.0.as_str()).chain(unfinished.iter().map(|u| u.1.as_str())).collect();
         for sch in schedules.iter().chain(&all) {
@@ -470,9 +497,8 @@ impl Known {
 
     /// Whether a planned schedule's plan has today, or the day `stream` began on when it is first seen after midnight.
     fn planned(&self, sch: &db::Schedule, stream: &twitch::StreamInfo) -> bool {
-        let days = [Some(self.local.date()), crate::channels::start_day(&stream.started_at, &self.local)];
-        let announced = |day: &Date| self.announced.get(&sch.login).is_some_and(|days| days.contains(day));
-        sch.plan.as_ref().is_some_and(|p| days.iter().flatten().any(|day| p.matches(*day) || (p.announced && announced(day))))
+        let announced = self.announced.get(&sch.login).map_or(&[][..], Vec::as_slice);
+        sch.plan.as_ref().is_some_and(|p| crate::channels::plan_has(p, announced, &stream.started_at, &self.local))
     }
 }
 
@@ -627,19 +653,22 @@ fn note_streams(s: &St, k: &Known, p: &Polled) -> rusqlite::Result<()> {
     let mut changed = false;
     {
         let db = s.db.lock().unwrap();
+        // one commit for all of them: each waits for the disk, with the database locked
+        let tx = db.unchecked_transaction()?;
         for (login, history_id, stream_id) in noted(k) {
             if let Some(stream) = p.streams(login).iter().find(|st| st.id == stream_id) {
-                record_event(&db, history_id, stream)?;
+                record_event(&tx, history_id, stream)?;
                 changed = true;
                 // a recording started on an EventSub announcement gets its title once Helix lists it, one started with its
                 // service's placeholder once there is a real one
-                db.execute(
+                tx.execute(
                     "UPDATE history SET title = ?2
                      WHERE id = ?1 AND (COALESCE(title, '') = '' OR title = ?3 COLLATE NOCASE) AND ?2 != ''",
                     params![history_id, stream.title, Platform::of(login).placeholder_title(login)],
                 )?;
             }
         }
+        tx.commit()?;
     }
     if changed {
         s.changed("recordings");
@@ -648,8 +677,8 @@ fn note_streams(s: &St, k: &Known, p: &Polled) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Removes a "this/next stream" schedule whose stream is over. The rows were read before the platforms were asked:
-/// Stop/Remove/re-add may have changed them since, so the delete only applies to a row that is still what was decided on.
+/// Removes a "this/next stream" schedule whose stream is over. Adding one again doesn't wait for `AppState::deciding`, so the
+/// delete only applies to a row that is still what was decided on.
 fn end_schedule(s: &St, sch: &db::Schedule) -> rusqlite::Result<()> {
     let delete = "DELETE FROM schedules WHERE login = ?1 AND kind = ?2 AND last_stream_id IS ?3";
     let done = s.db.lock().unwrap().execute(delete, params![sch.login, sch.kind, sch.last])?;
@@ -686,9 +715,9 @@ struct Wanting<'a> {
     no_video: bool,
 }
 
-/// Starts the streams the recording limit has room for, stopping lower-ranked captures for them (see `slots_sparing`),
-/// and holds the others back; a stream whose disk is `full` takes no slot. Returns `(login, stream id)` of the streams
-/// started. Without a limit every stream starts, in the order the schedules wanted them.
+/// Starts the streams the recording limit has room for, stopping lower-ranked captures for them and those over the limit
+/// (see `slots_sparing`), and holds the others back; a stream whose disk is `full` takes no slot. Returns `(login, stream
+/// id)` of the streams started. Without a limit every stream starts, in the order the schedules wanted them.
 fn start_within_limit(
     s: &St,
     wanting: Vec<Wanting>,
@@ -696,17 +725,18 @@ fn start_within_limit(
     full: impl Fn(&str) -> bool,
 ) -> rusqlite::Result<HashSet<(String, String)>> {
     let wanting = with_room(s, wanting, full);
-    let limit = k.limit.filter(|_| !wanting.is_empty());
+    let limit = k.limit;
     let (wanting, (ids, running)) = match limit {
         Some(_) => (holders_first(s, wanting, k)?, running_slots(s, k)),
         None => (wanting, Default::default()),
     };
+    let over = limit.map_or(0, |limit| running.len().saturating_sub(limit));
     let ranks: Vec<i64> = wanting.iter().map(|w| w.rank).collect();
     let (starts, stops) = slots_sparing(limit, &running, &ranks, &wanting.iter().map(|w| w.no_video).collect::<Vec<_>>());
     // A stream that takes a stopped capture's slot and then can't claim or start leaves that slot empty this tick: the
     // stopped recording can go on next tick, after a `limit` gap.
-    for &i in &stops {
-        stop_for_limit(s, ids[i])?;
+    for (n, &i) in stops.iter().enumerate() {
+        stop_for_limit(s, ids[i], limit.filter(|_| n < over))?;
     }
     let mut started = HashSet::new();
     for (w, go) in wanting.iter().zip(starts) {
@@ -715,12 +745,13 @@ fn start_within_limit(
             continue;
         }
         for sch in &w.schedules {
-            // another site's stream may have turned out over since this tick polled it (`sites::end_if_finished`)
+            // Only a row that is still what was decided on, as in `end_schedule`; and another site's stream may have turned
+            // out over since this tick polled it (`sites::end_if_finished`).
             let claimed = s.db.lock().unwrap().execute(
                 "UPDATE schedules SET last_stream_id = ?3 WHERE login = ?1 AND kind = ?2
-                 AND (kind IN ('current', 'next') OR skip_stream_id IS NULL)
+                 AND last_stream_id IS ?4 AND skip_stream_id IS ?5
                  AND NOT EXISTS(SELECT 1 FROM sites WHERE login = ?1 AND live_id = ?3 AND live_over = 1)",
-                params![sch.login, sch.kind, w.stream.id],
+                params![sch.login, sch.kind, w.stream.id, sch.last, sch.skip],
             )?;
             // ponytail: first schedule's quality wins (current, next, always, planned) if several start the same stream
             if claimed > 0 && started.insert((sch.login.clone(), w.stream.id.clone())) {
@@ -818,9 +849,9 @@ fn running_slots(s: &St, k: &Known) -> (Vec<i64>, Vec<Slot>) {
     running.map(|r| (r.history_id, Slot { rank: k.capture_rank(&r.login, &r.stream_id), since: r.started_at })).unzip()
 }
 
-/// Ends a capture whose slot a higher-ranked stream takes. Its recording stays open, held back, and goes on when a
-/// slot is free again; Activity hears of it once per stream.
-fn stop_for_limit(s: &St, history_id: i64) -> rusqlite::Result<()> {
+/// Ends a capture whose slot a higher-ranked stream takes, or one over the limit (`over`: which). Its recording stays open,
+/// held back, and goes on when a slot is free again; Activity hears of it once per stream.
+fn stop_for_limit(s: &St, history_id: i64, over: Option<usize>) -> rusqlite::Result<()> {
     let Some((login, stream_id, name)) =
         s.recordings.lock().unwrap().get(&history_id).map(|r| (r.login.clone(), r.stream_id.clone(), r.display_name.clone()))
     else {
@@ -833,9 +864,15 @@ fn stop_for_limit(s: &St, history_id: i64) -> rusqlite::Result<()> {
     if let Some(kill) = kill {
         let _ = kill.send(());
     }
-    info!("[{login}] stopped for a channel with a higher priority");
+    let (why, text) = match over {
+        Some(limit) => {
+            (format!(", the recording limit is {limit} now"), format!("Not recording {name}: the recording limit ({limit}) is reached"))
+        }
+        None => (" for a channel with a higher priority".into(), format!("Stopped recording {name} for a channel with a higher priority")),
+    };
+    info!("[{login}] stopped{why}");
     if s.limited.lock().unwrap().insert((login.clone(), stream_id), now()).is_none() {
-        s.activity("limit", &login, Some(history_id), format!("Stopped recording {name} for a channel with a higher priority"));
+        s.activity("limit", &login, Some(history_id), text);
     }
     Ok(())
 }
@@ -894,16 +931,16 @@ fn last_seen(db: &rusqlite::Connection) -> rusqlite::Result<HashMap<i64, i64>> {
     .collect()
 }
 
-fn unfinished(s: &St) -> rusqlite::Result<Vec<Unfinished>> {
+fn unfinished(s: &St, only: Option<&str>) -> rusqlite::Result<Vec<Unfinished>> {
     s.db.lock()
         .unwrap()
         .prepare(concat!(
             "SELECT id, login, stream_id, ",
             last_end!("h.id"),
-            " FROM history h WHERE status = 'recording' AND stream_id IS NOT NULL
+            " FROM history h WHERE status = 'recording' AND stream_id IS NOT NULL AND (?1 IS NULL OR login = ?1)
              AND EXISTS(SELECT 1 FROM recording_parts p WHERE p.history_id = h.id)"
         ))?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .query_map([only], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect()
 }
 
@@ -1560,13 +1597,14 @@ pub(crate) async fn kill_group(pid: Option<u32>) {
         libc::kill(-(pid as i32), libc::SIGKILL);
     }
     #[cfg(windows)]
-    let _ = Command::new("taskkill")
-        .args(["/F", "/T", "/PID", &pid.to_string()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .logged()
-        .status()
-        .await;
+    let _ = Command::from(taskkill(pid)).logged().status().await;
+}
+
+#[cfg(windows)]
+pub(crate) fn taskkill(pid: u32) -> std::process::Command {
+    let mut taskkill = std::process::Command::new("taskkill");
+    taskkill.args(["/F", "/T", "/PID", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null());
+    taskkill
 }
 
 /// Copies `from` into `to` at `rate` bytes a second at most, until either side closes. It owns both ends of the pipe
@@ -1796,7 +1834,7 @@ async fn run(
                 }
                 None => {}
             }
-            let line = address.as_ref().map(|address| crate::sites::hide_secrets(&line, address)).unwrap_or(line);
+            let line = crate::sites::hide_secrets(&line, address.as_deref());
             let level = capture::streamlink_level(&line);
             crate::logs::write(level, format!("[{prefix}] {line}"));
             // YouTube captures log at debug level for their segment numbers; that's no news
@@ -1959,7 +1997,8 @@ pub async fn frame(video: &Path, jpg: &Path, at_secs: f64, filter: &str) -> Resu
     let out = Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y", "-ss", &at_secs.to_string(), "-i"])
         .arg(video)
-        .args(["-frames:v", "1", "-vf", filter])
+        // `-update`: else the name is a pattern, and a title with `%d` in it gets another one
+        .args(["-frames:v", "1", "-vf", filter, "-update", "1"])
         .arg(jpg)
         .stdin(Stdio::null())
         .logged()
@@ -2001,7 +2040,10 @@ pub(crate) mod tests {
             ("the higher first", Some(1), &[(1, 1)], &[2, 0], &[], &[true, false], &[0]),
             ("free slots go by rank", Some(3), &[(0, 1)], &[-1, 1, 0], &[], &[false, true, true], &[]),
             ("a free slot, then the lower one's", Some(3), &[(0, 1), (-1, 2)], &[1, 1, 0], &[], &[true, true, false], &[1]),
-            ("more run than the cap allows by now", Some(1), &[(0, 1), (-1, 2)], &[0], &[], &[true], &[1]),
+            ("more run than the cap allows by now", Some(1), &[(0, 1), (-1, 2)], &[0], &[], &[false], &[1]),
+            ("more run than the cap allows, nothing wants to", Some(1), &[(0, 1), (0, 3), (1, 2)], &[], &[], &[], &[0, 1]),
+            ("one over the cap stops, then one for the higher one", Some(1), &[(0, 1), (0, 2)], &[1], &[], &[true], &[1, 0]),
+            ("got no video: those over the cap leave it no slot", Some(1), &[(0, 1), (0, 2)], &[1], &[true], &[false], &[1]),
             ("got no video: stops nobody, the next one does", Some(2), &[(0, 1), (-1, 2)], &[1, 0], &[true, false], &[false, true], &[1]),
             ("got no video: after one that may well record", Some(3), &[(0, 1), (-1, 2)], &[1, -1], &[true, false], &[false, true], &[]),
             ("got no video: takes a slot left over", Some(4), &[(0, 1), (-1, 2)], &[1, -1], &[true, false], &[true, true], &[]),
@@ -2123,6 +2165,38 @@ pub(crate) mod tests {
             s.set_setting(key, value).unwrap();
         }
         (s, live)
+    }
+
+    #[tokio::test]
+    async fn keeps_why_a_platform_could_not_be_polled() {
+        let (s, live) = mock(&[]).await;
+        seed(
+            &s,
+            "INSERT INTO schedules(login, kind, quality) VALUES ('chan', 'always', 'best'), ('yt:UCxxxxxxxxxxxxxxxxxxxxxx', 'always', 'best')",
+        );
+        let twitch = || s.poll_errors.lock().unwrap().twitch.clone();
+        tick(&s, None).await.unwrap();
+        assert_eq!(twitch(), None);
+        *live.lock().unwrap() = None;
+        check(&s, "chan").await;
+        assert_eq!(twitch(), None); // one channel's check
+        let mut events = s.events.subscribe();
+        let mut told = || std::iter::from_fn(|| events.try_recv().ok()).filter(|what| *what == "settings").count();
+        tick(&s, None).await.unwrap();
+        assert!(twitch().unwrap().starts_with("Twitch API error 500"), "{:?}", twitch());
+        assert_eq!(told(), 1);
+        tick(&s, None).await.unwrap();
+        assert_eq!(told(), 0, "the same again is no news");
+        assert_eq!(s.poll_errors.lock().unwrap().youtube, None);
+        *live.lock().unwrap() = Some(vec![]);
+        tick(&s, None).await.unwrap();
+        assert_eq!((twitch(), told()), (None, 1));
+        // nor does one stay when there is nothing left to check
+        *live.lock().unwrap() = None;
+        tick(&s, None).await.unwrap();
+        seed(&s, "DELETE FROM schedules");
+        tick(&s, None).await.unwrap();
+        assert_eq!((twitch(), told()), (None, 2));
     }
 
     pub(crate) fn texts(s: &St, kind: &str) -> Vec<String> {
@@ -2664,6 +2738,36 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn lowering_the_cap_stops_the_captures_over_it() {
+        let (s, _) = mock(&[stream("a", "sa"), stream("b", "sb"), stream("c", "sc")]).await;
+        s.set_setting("max_recordings", "1").unwrap();
+        seed(
+            &s,
+            "INSERT INTO schedules(login, kind, quality, last_stream_id) VALUES ('a', 'always', 'best', 'sa'), ('b', 'always', 'best', 'sb'),
+                ('c', 'current', 'best', 'sc');
+             INSERT INTO history(id, login, stream_id, started_at, status) VALUES (1, 'a', 'sa', 100, 'recording'),
+                (2, 'b', 'sb', 200, 'recording'), (3, 'c', 'sc', 300, 'recording');
+             INSERT INTO recording_parts(history_id, idx, dir, started_at) VALUES (1, 1, 'a/p1', 100), (2, 1, 'b/p1', 200), (3, 1, 'c/p1', 300);",
+        );
+        let [mut a, mut b, mut c] =
+            [("a", 1, "sa", 100), ("b", 2, "sb", 200), ("c", 3, "sc", 300)].map(|(login, id, st, at)| capturing_as(&s, login, id, st, at));
+        tick(&s, None).await.unwrap();
+        assert!(a.try_recv().is_ok() && b.try_recv().is_ok());
+        let held = "SELECT group_concat(id) FROM history WHERE status = 'recording' AND limited_at IS NOT NULL";
+        assert_eq!(one::<Option<String>>(&s, held).as_deref(), Some("1,2"));
+        let mut said = texts(&s, "limit");
+        said.sort();
+        assert_eq!(said, ["a", "b"].map(|name| format!("Not recording {name}: the recording limit (1) is reached")));
+        // their captures have ended: both wait for the slot, and the one within the limit goes on
+        s.recordings.lock().unwrap().retain(|id, _| *id == 3);
+        seed(&s, &format!("UPDATE recording_parts SET ended_at = {} WHERE history_id < 3", now()));
+        tick(&s, None).await.unwrap();
+        assert!(c.try_recv().is_err(), "asked for as \"this stream\"");
+        assert_eq!(one::<Option<String>>(&s, held).as_deref(), Some("1,2"));
+        assert_eq!((one::<i64>(&s, "SELECT COUNT(*) FROM recording_parts"), texts(&s, "limit").len()), (3, 2));
+    }
+
+    #[tokio::test]
     async fn this_stream_records_with_the_cap_full() {
         let (s, _) = mock(&[stream("chan", "s1"), stream("other", "s2")]).await;
         s.set_setting("max_recordings", "1").unwrap();
@@ -2827,8 +2931,7 @@ pub(crate) mod tests {
              INSERT INTO sites(login, url, tool, judge, name, live_id, live_over)
              VALUES ('web:a', 'https://example.tv/a', 'streamlink', 'streamlink', 'A', '1000', 1)",
         );
-        let schedules = db::schedules(&s.db.lock().unwrap(), None).unwrap();
-        let k = Known::read(&s, None, schedules, Vec::new()).unwrap();
+        let k = Known::read(&s, None).unwrap();
         let start = |id: &str| {
             let stream = stream("web:a", id);
             let wanting = vec![Wanting { schedules: vec![&k.schedules[0]], stream: &stream, rank: 0, no_video: false }];
@@ -2836,6 +2939,12 @@ pub(crate) mod tests {
         };
         assert_eq!(start("1000"), 0);
         assert_eq!(one::<Option<String>>(&s, "SELECT last_stream_id FROM schedules"), None);
+        // stopped, or added again for another stream, since the tick decided
+        for change in ["skip_stream_id = '2000'", "last_stream_id = '3000'"] {
+            seed(&s, &format!("UPDATE schedules SET {change}"));
+            assert_eq!(start("2000"), 0, "{change}");
+            seed(&s, "UPDATE schedules SET skip_stream_id = NULL, last_stream_id = NULL");
+        }
         assert_eq!(start("2000"), 1, "the site's next stream");
     }
 
@@ -2872,8 +2981,7 @@ pub(crate) mod tests {
         s.set_setting("max_recordings", "1").unwrap();
         seed(&s, "INSERT INTO schedules(login, kind, quality) VALUES ('full', 'current', 'best')");
         let mut low = capturing_as(&s, "low", 7, "sl", 100);
-        let schedules = db::schedules(&s.db.lock().unwrap(), None).unwrap();
-        let k = Known::read(&s, None, schedules, Vec::new()).unwrap();
+        let k = Known::read(&s, None).unwrap();
         let stream = stream("full", "sf");
         let wanting = vec![Wanting { schedules: vec![&k.schedules[0]], stream: &stream, rank: MANUAL_RANK, no_video: false }];
         // `start` would refuse it: the capture it outranks records on
@@ -2884,8 +2992,7 @@ pub(crate) mod tests {
         assert_eq!(one::<Option<String>>(&s, "SELECT last_stream_id FROM schedules"), None);
         // without a limit it isn't claimed either: a "next stream" would be used up by one that can't be recorded
         s.set_setting("max_recordings", "").unwrap();
-        let schedules = db::schedules(&s.db.lock().unwrap(), None).unwrap();
-        let k = Known::read(&s, None, schedules, Vec::new()).unwrap();
+        let k = Known::read(&s, None).unwrap();
         let wanting = vec![Wanting { schedules: vec![&k.schedules[0]], stream: &stream, rank: MANUAL_RANK, no_video: false }];
         assert!(start_within_limit(&s, wanting, &k, |_| true).unwrap().is_empty());
         assert_eq!(one::<Option<String>>(&s, "SELECT last_stream_id FROM schedules"), None);
@@ -3139,6 +3246,32 @@ pub(crate) mod tests {
         assert_eq!(one::<String>(&s, "SELECT title FROM history"), "Title"); // started on EventSub's word, without one
         assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM stream_events WHERE history_id = 1"), 1);
         assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM history"), 1, "no second capture");
+    }
+
+    #[tokio::test]
+    async fn a_schedule_changed_while_the_platforms_answer_is_left_to_the_next_poll() {
+        let all = "SELECT group_concat(kind || ' ' || COALESCE(last_stream_id, '-') || ' ' || COALESCE(skip_stream_id, '-')) FROM schedules
+                   WHERE login = 'chan'";
+        for (before, change, after) in [
+            // "next stream" asked for again, now that s1 is on
+            ("('chan', 'next', 'best', NULL)", "UPDATE schedules SET skip_stream_id = 's1'", "next - s1"),
+            // "this stream" moved to another one, which the answer on its way doesn't have
+            ("('chan', 'current', 'best', 's1')", "UPDATE schedules SET last_stream_id = 's2'", "current s2 -"),
+            // a channel nobody asked about
+            (
+                "('other', 'always', 'best', NULL)",
+                "INSERT INTO schedules(login, kind, quality, last_stream_id) VALUES ('chan', 'current', 'best', 's2')",
+                "current s2 -",
+            ),
+        ] {
+            let (s, _) = mock(&[stream("chan", "s1")]).await;
+            seed(&s, &format!("INSERT INTO schedules(login, kind, quality, last_stream_id) VALUES {before}"));
+            // the tick has read the schedules and waits for Twitch when they change
+            let (polled, ()) = tokio::join!(biased; tick(&s, None), async { seed(&s, change) });
+            polled.unwrap();
+            assert_eq!(one::<String>(&s, all), after, "{change}");
+            assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM history"), 0, "{change}");
+        }
     }
 
     #[tokio::test]
@@ -3603,6 +3736,17 @@ pub(crate) mod tests {
             _ = watchdog(&part, &watched) => unreachable!("neither stalled nor out of room"),
             () = until(|| watched.wrote.lock().unwrap().is_some_and(|wrote| wrote >= began)) => {}
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "runs ffmpeg"]
+    async fn a_frame_goes_by_the_name_it_is_given() {
+        let dir = crate::test_dir("frame-name");
+        crate::test_video(2, &dir, &["100%d.mp4"]);
+        thumbnail(&dir.join("100%d.mp4"), &dir.join("100%d.jpg"), 0, 160).await.unwrap();
+        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        files.sort();
+        assert_eq!(files, ["100%d.jpg", "100%d.mp4"]);
     }
 
     #[test]

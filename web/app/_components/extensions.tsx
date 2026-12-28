@@ -104,17 +104,17 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
                 }
               >
                 {update?.version && (
-                  <ActionButton className={button.small} onClick={() => install(update.address, id, t("{name} updated to {version}", { name, version: update.version! }))}>
+                  <ActionButton className={button.small} aria-label={`${t("Update to {version}", { version: update.version })}: ${name}`} onClick={() => install(update.address, id, t("{name} updated to {version}", { name, version: update.version! }))}>
                     {t("Update to {version}", { version: update.version })}
                   </ActionButton>
                 )}
-                <ConfirmButton label={t("Remove")} confirm={removing(channels?.[id] ?? 0, t)} onConfirm={() => remove(id, name)} />
+                <ConfirmButton label={t("Remove")} of={name} confirm={removing(channels?.[id] ?? 0, t)} onConfirm={() => remove(id, name)} />
               </Item>
             );
           })}
           {broken.map(({ id, why }) => (
             <Item key={id} id={id} name={id} trouble={t("Can't be used: {reason}", { reason: serverText(why, t) })}>
-              <ConfirmButton label={t("Remove")} onConfirm={() => remove(id, id)} />
+              <ConfirmButton label={t("Remove")} of={id} onConfirm={() => remove(id, id)} />
             </Item>
           ))}
         </ul>
@@ -137,7 +137,7 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
               {refused ? (
                 <p className="text-xs leading-5 text-muted">{serverText(refused, t)}</p>
               ) : (
-                <ActionButton className={button.small} onClick={() => install(address, id, t("{name} installed", { name }))}>
+                <ActionButton className={button.small} aria-label={`${t("Install")}: ${name}`} onClick={() => install(address, id, t("{name} installed", { name }))}>
                   {t("Install")}
                 </ActionButton>
               )}
@@ -169,6 +169,7 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
                 </div>
                 <ConfirmButton
                   label={t("Remove")}
+                  of={from(address)}
                   confirm={used ? t("What was installed from it stays, without updates.") : undefined}
                   onConfirm={() => act(() => api("/extensions/catalogs", "DELETE", { address }).then(() => t("Catalog removed")))}
                 />

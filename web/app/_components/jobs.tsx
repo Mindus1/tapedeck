@@ -58,7 +58,7 @@ const STATE_STYLE: Record<Job["state"], string> = {
 // change it.
 export function JobList({ jobs }: { jobs: Job[] }) {
   const { act } = useActions();
-  const admin = useShell().me?.role !== "viewer";
+  const { admin } = useShell();
   const { t, lang } = useT();
   const retry = (j: Job) => act(() => api(`/jobs/${j.id}/retry`, "POST"));
   const remove = (j: Job) => act(() => api(`/jobs/${j.id}`, "DELETE"));
@@ -66,6 +66,7 @@ export function JobList({ jobs }: { jobs: Job[] }) {
     <ul className={`@container ${rows} ${panel}`}>
       {jobs.map((j) => {
         const title = j.title || t("Untitled stream");
+        const away = j.state === "queued" ? t("Cancel") : t("Remove");
         return (
         // as tall as a row with an error under its title, so a list doesn't step with what each row holds
         <li key={j.id} className="flex min-h-15 flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
@@ -93,17 +94,17 @@ export function JobList({ jobs }: { jobs: Job[] }) {
           {j.state === "running" && (j.encoding || j.percent != null) && <Progress value={(j.encoding?.percent ?? j.percent ?? 0) / 100} aria-hidden />}
           <span className={`${badge} ${STATE_STYLE[j.state]}`}>{jobState(j, t, lang)}</span>
           {admin && j.state === "failed" && (
-            <ActionButton className={button.small} onClick={() => retry(j)}>
+            <ActionButton className={button.small} aria-label={`${t("Retry")}: ${title}`} onClick={() => retry(j)}>
               {t("Retry")}
             </ActionButton>
           )}
           {/* a running job goes on, except a VOD download */}
           {admin && j.state === "running" && j.kind === "vod" && (
-            <ConfirmButton label={t("Cancel")} confirm={t("What it has downloaded so far is deleted.")} onConfirm={() => remove(j)} />
+            <ConfirmButton label={t("Cancel")} of={title} confirm={t("What it has downloaded so far is deleted.")} onConfirm={() => remove(j)} />
           )}
           {admin && j.state !== "running" && (
-            <ActionButton className={button.small} onClick={() => remove(j)}>
-              {j.state === "queued" ? t("Cancel") : t("Remove")}
+            <ActionButton className={button.small} aria-label={`${away}: ${title}`} onClick={() => remove(j)}>
+              {away}
             </ActionButton>
           )}
         </li>

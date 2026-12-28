@@ -21,8 +21,11 @@ pub(super) struct SettingsOut {
     /// The Twitch account connected with the device-code login.
     twitch_account: Option<String>,
     youtube_cookies: Option<Cookies>,
-    /// Why Kick's last poll failed, and whether an account's token is set (for importing follows).
+    /// Why the last poll of Twitch, YouTube or Kick failed.
+    twitch_error: Option<String>,
+    youtube_error: Option<String>,
     kick_error: Option<String>,
+    /// Whether a Kick account's token is set, for importing its follows.
     kick_token_set: bool,
     /// Left out for viewers, who need the services' state but not the server's paths and setup.
     #[serde(flatten)]
@@ -87,6 +90,10 @@ pub(super) async fn get_settings(State(s): State<St>, headers: axum::http::Heade
 
 fn settings_out(s: &St, admin: bool) -> Json<SettingsOut> {
     let oauth_token_set = has_oauth_token(s);
+    let (twitch_error, youtube_error) = {
+        let errors = s.poll_errors.lock().unwrap();
+        (errors.twitch.clone(), errors.youtube.clone())
+    };
     Json(SettingsOut {
         client_id: s.setting("client_id").unwrap_or_default(),
         client_secret_set: s.setting("client_secret").is_some_and(|v| !v.is_empty()),
@@ -104,6 +111,8 @@ fn settings_out(s: &St, admin: bool) -> Json<SettingsOut> {
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|text| youtube::cookies_expire(&text).ok())
             .map(|expires| Cookies { expires }),
+        twitch_error,
+        youtube_error,
         kick_error: s.kick.error.lock().unwrap().clone(),
         kick_token_set: s.setting("kick_token").is_some_and(|t| !t.is_empty()),
         admin: admin.then(|| AdminSettingsOut {
@@ -229,11 +238,21 @@ fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Resul
 }
 
 pub(super) async fn put_settings(State(s): State<St>, Json(b): Json<SettingsIn>) -> ApiResult<SettingsOut> {
-    save_settings(&s, b).await?;
+    let checked = check_settings(&s, b)?;
+    write_settings(&s, checked).await?;
     Ok(settings_out(&s, true))
 }
 
-async fn save_settings(s: &St, b: SettingsIn) -> Result<(), ApiError> {
+/// Settings that passed their checks, as the rows to write.
+struct Checked {
+    rows: Vec<(&'static str, String)>,
+    /// The added services' folder templates.
+    templates: Vec<(String, String)>,
+    log_level: Option<crate::logs::Level>,
+}
+
+/// Also creates the download path and the other roots, and writes to those.
+fn check_settings(s: &St, b: SettingsIn) -> Result<Checked, ApiError> {
     if !(10.0..=86400.0).contains(&b.poll_interval_secs) {
         return Err(bad("Poll interval must be between 10 seconds and 24 hours"));
     }
@@ -318,8 +337,12 @@ async fn save_settings(s: &St, b: SettingsIn) -> Result<(), ApiError> {
     rows.extend(b.nfo_export.map(|nfo| ("nfo_export", nfo.to_string())));
     rows.extend(log_level.map(|level| ("log_level", level.name().to_string())));
     rows.extend(templates.into_iter().filter_map(|(key, template)| Some((key, template.as_deref()?.trim().to_string()))));
+    Ok(Checked { rows, templates: added_templates, log_level })
+}
+
+async fn write_settings(s: &St, Checked { rows, templates, log_level }: Checked) -> Result<(), ApiError> {
     s.set_settings(&rows)?;
-    s.set_settings(&added_templates)?;
+    s.set_settings(&templates)?;
     if let Some(level) = log_level {
         crate::logs::set_level(level);
     }
@@ -381,14 +404,13 @@ fn restorable(key: &str, mut r: channels::Rules) -> channels::Rules {
     r
 }
 
-/// A backup's single sign-on settings, if it was on there: what Settings would save, except that the provider isn't
-/// asked, since a restore may come before it can be reached.
+/// A backup's single sign-on settings: what Settings would save, except that the provider isn't asked, since a restore may
+/// come before it can be reached. Off here too if it was turned off there, where the admin password remains to log in with.
 fn restorable_oidc(s: &St, saved: &std::collections::BTreeMap<String, String>) -> Result<Vec<(&'static str, String)>, ApiError> {
     let get = |key: &str| saved.get(key).map_or("", |value| value.trim());
-    if get("oidc_issuer").is_empty() {
-        return Ok(Vec::new());
-    }
-    if let Some(why) = auth::oidc_refused(s, get("oidc_issuer"), get("oidc_client_id"), get("oidc_admin_group")) {
+    if !get("oidc_issuer").is_empty()
+        && let Some(why) = auth::oidc_refused(s, get("oidc_issuer"), get("oidc_client_id"), get("oidc_admin_group"))
+    {
         return Err(bad(why));
     }
     Ok(auth::OIDC_KEYS.iter().filter_map(|key| Some((*key, saved.get(*key)?.trim().to_string()))).collect())
@@ -454,7 +476,7 @@ pub(super) async fn import_settings(
         defaults.push((key, checked));
     }
     let nfo_export = settings.ai.get("nfo_export").map(|v| v == "true");
-    save_settings(
+    let checked = check_settings(
         &s,
         SettingsIn {
             clear_oauth_token: settings.oauth_token.is_empty(),
@@ -479,8 +501,10 @@ pub(super) async fn import_settings(
             clear_kick_token: false,
             log_level: None,
         },
-    )
-    .await?;
+    )?;
+    // so did looking at the folders, one of which may be on a share that doesn't answer: asked again right before what is
+    // written, which goes in without a pause
+    auth::still_allowed(&s, &s.db.lock().unwrap(), &headers, auth::Role::Admin)?;
     write_ai(&s, &ai)?;
     write_storage(&s, &storage)?;
     write_targets(&s, &targets)?;
@@ -490,6 +514,7 @@ pub(super) async fn import_settings(
     if !oidc.is_empty() {
         auth::save_oidc(&s, &headers, &oidc)?;
     }
+    write_settings(&s, checked).await?;
     Ok(settings_out(&s, true))
 }
 
@@ -813,9 +838,7 @@ pub(super) async fn fix_sound(State(s): State<St>) -> ApiResult<Value> {
         )?;
         query.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?
     };
-    for id in &ids {
-        crate::jobs::enqueue(&s, "fix_sound", *id)?;
-    }
+    crate::jobs::enqueue_all(&s, "fix_sound", &ids)?;
     Ok(Json(json!({ "queued": ids.len() })))
 }
 
@@ -979,6 +1002,55 @@ mod tests {
         assert_eq!(one::<i64>(&fresh, "SELECT COUNT(*) FROM sessions WHERE user IS NOT NULL"), 0);
         let restored = |key: &str| fresh.setting(key).unwrap_or_default();
         assert_eq!((restored("oidc_issuer").as_str(), restored("oidc_admin_group").as_str()), ("https://id.example", "admins"));
+    }
+
+    #[tokio::test]
+    async fn a_backup_says_whether_single_sign_on_is_off() {
+        let with = async |rows: &[(&str, &str)]| {
+            let s = crate::test_state();
+            assert_eq!(save_settings(&s, json!({})).await.status, StatusCode::OK);
+            for (key, value) in rows {
+                s.set_setting(key, value).unwrap();
+            }
+            s
+        };
+        let on = [("oidc_issuer", "https://id.example"), ("oidc_client_id", "tapedeck"), ("oidc_admin_group", "admins")];
+        // turned off there, and one from an install that never had it, which says nothing about it
+        for (rows, issuer, sessions) in
+            [(&[("oidc_issuer", ""), ("oidc_client_id", "tapedeck")][..], "", 0), (&[], "https://id.example", 1)]
+        {
+            let file = call(&with(rows).await, "POST", "/settings/export", Some(json!({})), None).await.json();
+            let s = with(&on).await;
+            let admin = call(&s, "PUT", "/security/passwords", Some(json!({ "admin": "correct horse" })), None).await.cookie.unwrap();
+            seed(&s, "INSERT INTO sessions(token_hash, role, user, expires_at) VALUES ('sso', 'admin', 'sso:u-1', 9e9);");
+            assert_eq!(call(&s, "POST", "/settings/import", Some(json!({ "file": file })), Some(&admin)).await.status, StatusCode::OK);
+            assert_eq!(s.setting("oidc_issuer").as_deref(), Some(issuer));
+            assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM sessions WHERE user IS NOT NULL"), sessions);
+        }
+    }
+
+    // looking at the folders of a share that doesn't answer takes its time
+    #[tokio::test]
+    async fn a_restore_whose_session_ends_while_it_is_checked_changes_nothing() {
+        let s = crate::test_state();
+        assert_eq!(save_settings(&s, json!({})).await.status, StatusCode::OK);
+        s.set_setting("ai_base_url", "https://old.example").unwrap();
+        let file = call(&s, "POST", "/settings/export", Some(json!({})), None).await.json();
+        let admin = call(&s, "PUT", "/security/passwords", Some(json!({ "admin": "correct horse" })), None).await.cookie.unwrap();
+        s.set_setting("ai_base_url", "https://ai.example").unwrap();
+        // a device's session notes each use: twice by the guard, then by the restore itself, after which it ends
+        seed(
+            &s,
+            "UPDATE sessions SET device = 'TV', last_used = 0;
+             CREATE TABLE uses(n);
+             CREATE TRIGGER ends AFTER UPDATE ON sessions BEGIN
+               INSERT INTO uses VALUES (1);
+               UPDATE sessions SET last_used = 0;
+               DELETE FROM sessions WHERE (SELECT COUNT(*) FROM uses) = 3; END",
+        );
+        let restored = call(&s, "POST", "/settings/import", Some(json!({ "file": file })), Some(&admin)).await;
+        assert_eq!((restored.status, one::<i64>(&s, "SELECT COUNT(*) FROM uses")), (StatusCode::UNAUTHORIZED, 3));
+        assert_eq!(s.setting("ai_base_url").as_deref(), Some("https://ai.example"));
     }
 
     #[test]
@@ -1154,6 +1226,33 @@ mod tests {
         assert_eq!(count(), 1);
         assert_eq!(call(&s, "DELETE", "/security/sessions", None, Some(&admin)).await.status, StatusCode::NO_CONTENT);
         assert_eq!(count(), 0);
+    }
+
+    #[tokio::test]
+    async fn logging_out_ends_this_browsers_push() {
+        let (s, admin, viewer) = protected().await;
+        let (mine, other) = ("https://web.push.apple.com/a", "https://web.push.apple.com/b");
+        for (endpoint, cookie) in [(mine, &viewer), (other, &admin)] {
+            let body = device(endpoint, json!(["live"]));
+            assert_eq!(call(&s, "PUT", "/push/subscription", Some(body), Some(cookie)).await.status, StatusCode::NO_CONTENT);
+        }
+        let out = async |endpoint: &str, cookie: Option<&str>| {
+            let answer = call(&s, "POST", "/auth/logout", Some(json!({ "endpoint": endpoint })), cookie).await;
+            (answer.status, crate::all::<String>(&s, "SELECT endpoint FROM push_subscriptions ORDER BY endpoint"))
+        };
+        // it is open without a login: knowing an address ends nobody's
+        assert_eq!(out(mine, None).await, (StatusCode::NO_CONTENT, vec![mine.into(), other.into()]));
+        // the browser stays logged out where the server can't write, and says that something is left
+        seed(&s, "CREATE TRIGGER full BEFORE DELETE ON push_subscriptions BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
+        let failed = call(&s, "POST", "/auth/logout", Some(json!({ "endpoint": mine })), Some(&viewer)).await;
+        assert_eq!((failed.status, failed.cookie.as_deref()), (StatusCode::INTERNAL_SERVER_ERROR, Some("session=")));
+        seed(&s, "DROP TRIGGER full");
+        let again = call(&s, "POST", "/auth/login", Some(json!({ "password": "viewer password" })), None).await.cookie.unwrap();
+        assert_eq!(out(mine, Some(&again)).await, (StatusCode::NO_CONTENT, vec![other.into()]));
+        assert_eq!(call(&s, "GET", "/settings", None, Some(&again)).await.status, StatusCode::UNAUTHORIZED);
+        // without a subscription there is no body
+        assert_eq!(call(&s, "POST", "/auth/logout", None, Some(&admin)).await.status, StatusCode::NO_CONTENT);
+        assert_eq!(call(&s, "GET", "/settings", None, Some(&admin)).await.status, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

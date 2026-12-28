@@ -79,6 +79,9 @@ export function groupSchedules(list: Schedule[], unscheduled: Unscheduled[] = []
   return [...groups.values(), ...rest];
 }
 
+// What a paused schedule waits for; an English source string, shown with t()
+export const PAUSED = "Stopped by you. Records again after the channel has been offline for 5 minutes.";
+
 export function ScheduleChip({ s }: { s: Schedule }) {
   const { t, lang } = useT();
   const style = s.recording ? "bg-live text-white" : s.paused ? "bg-warn-soft text-warn" : "bg-raised text-fg-2";
@@ -86,7 +89,7 @@ export function ScheduleChip({ s }: { s: Schedule }) {
     <span
       // the plan goes under the rest when the chip runs out of room, not beside it as a column of its own
       className={`${badge} flex-wrap gap-x-1 ${style}`}
-      title={s.paused ? t("Stopped by you. Records again after the channel has been offline for 5 minutes.") : undefined}
+      title={s.paused ? t(PAUSED) : undefined}
     >
       {t(KIND_LABEL[s.kind])} · {s.quality}
       {s.paused && ` · ${t("paused")}`}
@@ -218,6 +221,7 @@ export function useScheduleMenu(login: string, name: string, schedules: Schedule
     ...schedules.map((s) => ({
       label: several ? t(DELETE[s.kind]) : t("Delete schedule"),
       danger: true,
+      confirm: s.recording && !schedules.some((other) => other !== s && other.recording) ? t("Its running recording stops and is saved.") : undefined,
       onClick: () => remove(s),
     })),
     // the dialog asks: "undoable" runs at the first click, in red
@@ -258,14 +262,15 @@ function ChangeDialog({ s, qualities, onClose }: { s: Target; qualities: string[
   const replace = async () => {
     if (s.kind && mode !== s.kind) await api(`/channels/${s.login}/${s.kind}`, "DELETE");
   };
-  // closes once it is saved (or failed, with the error in a toast), so Save shows it running until then
-  const save = () => {
+  // closes once all of it is saved: what failed can be tried again, or the old schedule would stay beside the new one
+  const save = async () => {
     if (mode === "planned") return setPlanning(true);
-    return act(async () => {
+    const saved = await act(async () => {
       await api("/channels", "POST", { channel: s.login, quality: wanted, mode });
       await replace();
       return `${s.display_name}: ${t(info.done)}`;
-    }).then(onClose);
+    });
+    if (saved) onClose();
   };
   if (planning)
     return (
@@ -273,9 +278,10 @@ function ChangeDialog({ s, qualities, onClose }: { s: Target; qualities: string[
         target={{ channel: s.login, name: s.display_name, quality: wanted, plan: s.plan }}
         qualities={qualities}
         onClose={onClose}
-        onSaved={(text) => {
+        onSaved={async (text) => {
+          await replace();
           onClose();
-          act(async () => (await replace(), text));
+          act(async () => text);
         }}
       />
     );

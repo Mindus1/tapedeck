@@ -79,9 +79,14 @@ pub fn enabled(s: &St) -> bool {
     s.setting("chat_search").as_deref() != Some("false")
 }
 
-/// The words of a search or a message: its runs of letters and digits, in lowercase. FTS5 splits text the same way.
+/// `text` in lowercase, as FTS5 folds it: the sigma that ends a Greek word is the same letter as any other.
+fn folded(text: &str) -> String {
+    text.to_lowercase().replace('ς', "σ")
+}
+
+/// The words of a search or a message: its runs of letters and digits, `folded`. FTS5 splits text the same way.
 pub fn words(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(folded).collect()
 }
 
 /// Whether a searched word also finds the words that go on from it (`mess` finds `messmer`): from three letters. A
@@ -100,7 +105,7 @@ fn query(words: &[String]) -> String {
 /// shortly before the first of them.
 fn snippet(text: &str, words: &[String]) -> String {
     let found = |word: &str| {
-        let word = word.to_lowercase();
+        let word = folded(word);
         words.iter().any(|w| if open_ended(w) { word.starts_with(w.as_str()) } else { word == *w })
     };
     let mut marked = String::new();
@@ -132,7 +137,7 @@ fn snippet(text: &str, words: &[String]) -> String {
 /// Whether a message has every one of `words` (from `words`), anywhere in its text or its author's name. Wider than the
 /// index's match, so what a search across the Library found is found again in its recording.
 pub fn matches(line: &ChatLine, words: &[String]) -> bool {
-    let (text, user) = (line.text.to_lowercase(), line.user.to_lowercase());
+    let (text, user) = (folded(&line.text), folded(&line.user));
     words.iter().all(|w| text.contains(w) || user.contains(w))
 }
 
@@ -186,11 +191,19 @@ pub fn index_one(s: &St, id: i64) -> rusqlite::Result<()> {
             }
         }
         tx.commit()?;
+        drop(db);
+        // a mutex isn't fair: without a pause this takes it again at once, and a search waits for the whole chat after all
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     s.chat_db.lock().unwrap().execute(
         "INSERT INTO recordings(history_id, size, mtime, messages) VALUES (?1, ?2, ?3, ?4)",
         params![id, stamp.0, stamp.1, lines.len() as i64],
     )?;
+    // deleted meanwhile: its messages were taken out before the last of them were in, and its id is the next recording's
+    let there = "SELECT EXISTS(SELECT 1 FROM history WHERE id = ?1 AND status = 'done')";
+    if !s.db.lock().unwrap().query_row(there, [id], |r| r.get(0))? {
+        return remove(s, id);
+    }
     debug!("chat index: {} messages of recording {id}", lines.len());
     Ok(())
 }
@@ -309,9 +322,10 @@ const SKIP: u32 = 20_000;
 // (fts5's `prefix=`) if a far larger Library makes common words slow
 const BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// The recordings whose chat has every word of `text`, from the one added last back, each with its first such message.
-/// The matches are read in key order, so the newest recording comes first and reading stops once there are enough.
-pub fn search(db: &Connection, text: &str) -> rusqlite::Result<Vec<Found>> {
+/// The recordings whose chat has every word of `text`, from the one added last back, each with its first such message;
+/// none of the `trashed` ones, which the index still has. The matches are read in key order, so the newest recording comes
+/// first and reading stops once there are enough.
+pub fn search(db: &Connection, text: &str, trashed: &HashSet<i64>) -> rusqlite::Result<Vec<Found>> {
     let words = words(text);
     if words.is_empty() {
         return Ok(Vec::new());
@@ -320,6 +334,7 @@ pub fn search(db: &Connection, text: &str) -> rusqlite::Result<Vec<Found>> {
     let mut matches = db.prepare_cached("SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?1 AND rowid >= ?2 ORDER BY rowid")?;
     // each recording's first match and how many it has, as far as they were read
     let mut found: Vec<(i64, u32)> = Vec::new();
+    let mut wanted = RECORDINGS;
     let mut from = 0;
     let started = std::time::Instant::now();
     'index: loop {
@@ -327,7 +342,6 @@ pub fn search(db: &Connection, text: &str) -> rusqlite::Result<Vec<Found>> {
         loop {
             let Some(row) = rows.next()? else { break 'index };
             let key: i64 = row.get(0)?;
-            let full = found.len() == RECORDINGS;
             match found.last_mut() {
                 Some((first, n)) if recording_of(*first) == recording_of(key) => {
                     *n += 1;
@@ -339,14 +353,18 @@ pub fn search(db: &Connection, text: &str) -> rusqlite::Result<Vec<Found>> {
                         break;
                     }
                 }
-                _ if full => break 'index,
-                _ => found.push((key, 1)),
+                _ if wanted == 0 => break 'index,
+                _ => {
+                    found.push((key, 1));
+                    wanted -= !trashed.contains(&recording_of(key)) as usize;
+                }
             }
         }
     }
     let mut message = db.prepare_cached("SELECT t, user, text FROM messages WHERE id = ?1")?;
     found
         .into_iter()
+        .filter(|(key, _)| !trashed.contains(&recording_of(*key)))
         .map(|(key, n)| {
             let (t, user, text): (i64, String, String) = message.query_row([key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             Ok(Found { history_id: recording_of(key), t, user, snippet: snippet(&text, &words), more: (n - 1).min(MORE) })
@@ -369,7 +387,7 @@ mod tests {
     }
 
     fn find(s: &St, text: &str) -> Vec<(i64, String, String, u32)> {
-        let found = search(&s.chat_db.lock().unwrap(), text).unwrap();
+        let found = search(&s.chat_db.lock().unwrap(), text, &HashSet::new()).unwrap();
         found.into_iter().map(|f| (f.history_id, f.user, f.snippet, f.more)).collect()
     }
 
@@ -383,6 +401,52 @@ mod tests {
         let line = ChatLine { user: "Moss_Beard".into(), text: "MESSMER is down".into(), ..Default::default() };
         assert!(matches(&line, &words("mess moss")) && matches(&line, &words("own")), "anywhere in the text or the name");
         assert!(!matches(&line, &words("messmer up")));
+    }
+
+    // SQLite takes the sigma a Greek word ends with for any other
+    #[test]
+    fn a_word_that_ends_in_a_sigma_is_found_by_either() {
+        let s = test_state();
+        let line = ChatLine { user: "nikos".into(), text: "ΚΑΛΟΣ, καλος".into(), ..Default::default() };
+        recording(&s, 1, "sigma", &[(1, &line.user, &line.text)]);
+        sweep(&s);
+        for typed in ["καλος", "καλοσ", "ΚΑΛΟΣ"] {
+            assert_eq!(find(&s, typed), [(1, "nikos".to_string(), "[[ΚΑΛΟΣ]], [[καλος]]".to_string(), 0)], "{typed}");
+            assert!(matches(&line, &words(typed)), "{typed}");
+        }
+    }
+
+    #[test]
+    fn what_is_in_the_trash_takes_no_place_among_the_found() {
+        let s = test_state();
+        let trashed: HashSet<i64> = (2..=RECORDINGS as i64 + 5).collect();
+        for id in std::iter::once(1).chain(trashed.iter().copied()) {
+            recording(&s, id, &id.to_string(), &[(1, "ann", "lol")]);
+        }
+        sweep(&s);
+        let found = search(&s.chat_db.lock().unwrap(), "lol", &trashed).unwrap();
+        assert_eq!(found.iter().map(|f| f.history_id).collect::<Vec<_>>(), [1]);
+    }
+
+    #[test]
+    fn a_recording_deleted_while_it_is_indexed_leaves_nothing() {
+        let s = test_state();
+        recording(&s, 1, "deleted", &[(1, "ann", "lol")]);
+        let index = s.chat_db.lock().unwrap();
+        let indexing = std::thread::spawn({
+            let s = s.clone();
+            move || index_one(&s, 1).unwrap()
+        });
+        while s.chat_indexing.try_lock().is_ok() {
+            std::thread::yield_now();
+        }
+        // it knows the recording by then, and waits for the index
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        seed(&s, "DELETE FROM history WHERE id = 1");
+        drop(index);
+        indexing.join().unwrap();
+        assert!(find(&s, "lol").is_empty());
+        assert_eq!(status(&s).unwrap().indexed, 0);
     }
 
     #[test]

@@ -73,8 +73,14 @@ ask() {
   fi
 }
 
-# confirm <question>: yes with --yes ($yes); no without a terminal.
+# confirm <question>: yes with --yes ($yes); without it and a terminal to ask on, the script fails.
 confirm() {
-  [ -n "${yes:-}" ] && return 0
-  fancy && gum confirm --prompt.foreground 99 "$1"
+  [ -z "${yes:-}" ] || return 0
+  fancy || fail "$1 Confirm with --yes."
+  gum confirm --prompt.foreground 99 "$1"
+}
+
+is_port() {
+  case $1 in '' | *[!0-9]* | ??????*) return 1 ;; esac
+  [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
 }

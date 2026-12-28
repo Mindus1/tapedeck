@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { type ComponentProps, Fragment, type KeyboardEvent, type ReactNode, type SubmitEvent, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import { type AriaAttributes, cloneElement, type ComponentProps, type FocusEvent, Fragment, isValidElement, type KeyboardEvent, type ReactNode, type SubmitEvent, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import type { HistoryStatus, Service } from "../_lib/api";
 import { channelHref, serverText } from "../_lib/format";
 import { useT } from "../_lib/i18n";
@@ -21,9 +21,9 @@ export const touch = `${coarse} pointer-coarse:after:top-1/2 pointer-coarse:afte
 const touchTall = `${coarse} pointer-coarse:after:inset-x-0 pointer-coarse:after:top-1/2 pointer-coarse:after:h-11 pointer-coarse:after:-translate-y-1/2`;
 
 // Buttons, and links that look like them, give a little when pressed. While the action they started runs (aria-busy)
-// they stay as they look, with a spinner over the label (see Busy); disabled otherwise is half strength.
+// they stay as they look, with a spinner over the label (see Busy); disabled is half strength.
 const buttonBase =
-  "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-[color,background-color,border-color,scale] not-disabled:active:scale-96 disabled:cursor-not-allowed disabled:not-aria-busy:opacity-50 aria-busy:cursor-progress";
+  "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-[color,background-color,border-color,scale] not-disabled:not-aria-busy:active:scale-96 disabled:cursor-not-allowed disabled:not-aria-busy:opacity-50 aria-busy:cursor-progress";
 // A leading icon sits 2 px further out: its glyph is inset in its box, so that side would look wider than the other.
 // :first-child skips text, so an icon-only button must not use these (it has its own square ones below).
 const lead = "[&>svg:first-child]:-ml-0.5 [&>[data-label]>svg:first-child]:-ml-0.5";
@@ -52,8 +52,10 @@ export const inset = "rounded-lg bg-raised p-3";
 // What floats over the page without a backdrop: menus, tooltips. Anchored menus add `menu` (globals.css).
 export const floating = "rounded-xl border border-border bg-surface text-fg shadow-pop";
 // A <dialog>; each adds its own width, padding and margin. The backdrop sets it apart, so it has no shadow.
-const dialog = "rounded-2xl border border-border bg-surface text-fg backdrop:bg-black/60";
-export const link = "text-accent-text hover:underline";
+// Toasts that come while it is open stand after its last child, which `space-y-*` would then give a margin
+const dialog = "rounded-2xl border border-border bg-surface text-fg backdrop:bg-black/60 [&>:has(+#toasts)]:mb-0";
+// Among other text (a paragraph's) its color alone wouldn't tell it from the words around it.
+export const link = "text-accent-text hover:underline in-[p]:underline";
 // A picture's edge, so a dark frame doesn't run into a dark surface: for pictures that stand on their own (a card's
 // thumbnail has the card's border).
 export const imageEdge = "outline-1 -outline-offset-1 outline-image-edge";
@@ -66,10 +68,6 @@ export const marked = "rounded bg-accent-soft px-0.5 text-accent-text";
 export const caption = "text-xs font-medium text-muted";
 // Chips over a picture or the video: dark, whatever is behind them. Each is 20 px tall, like a badge.
 export const overlay = "bg-black/75 text-white";
-// What rises at the foot of a page while something waits on the user: unsaved settings, recordings picked.
-export const bar =
-  "sticky bottom-20 z-20 mt-6 flex animate-rise flex-wrap items-center gap-3 rounded-xl border border-border-strong bg-surface px-4 py-3 shadow-pop md:bottom-4";
-
 // the hairlines between a list's rows
 export const rows = "divide-y divide-border";
 
@@ -165,7 +163,8 @@ export const flash =
 
 // One setting: label and hint on the left, the control on the right, stacked where the card is narrow (its width counts, not
 // the screen's, so the controls' own widths go by `@xl` too); `wide` puts the control under the label (paths, keys). `group` is for several controls that label themselves.
-// `id` lets the settings search scroll to it and outline it for a moment (data-flash).
+// The label is the control's name, the hint its description (a group's, the group's): with a hint, a control on its own is
+// the row's only child and takes ARIA attributes. `id` lets the settings search scroll to it and outline it for a moment (data-flash).
 export function Row({
   id,
   label,
@@ -182,12 +181,14 @@ export function Row({
   children: ReactNode;
 }) {
   const labelId = useId();
+  const hintId = useId();
   const Tag = group ? "div" : "label";
+  // the <label> around it all would make the hint a part of the name
+  const said = { "aria-labelledby": labelId, "aria-describedby": hint ? hintId : undefined };
   return (
     <Tag
       id={id}
-      role={group ? "group" : undefined}
-      aria-labelledby={group ? labelId : undefined}
+      {...(group && { role: "group", ...said })}
       className={`flex flex-col gap-3 py-4 first:pt-0 last:pb-0 ${flash} ${
         wide ? "" : "@xl:flex-row @xl:items-center @xl:justify-between @xl:gap-8"
       }`}
@@ -196,16 +197,23 @@ export function Row({
         <span id={labelId} className="block text-sm font-medium">
           {label}
         </span>
-        {hint && <span className="mt-0.5 block text-xs text-pretty text-muted">{hint}</span>}
+        {hint && (
+          <span id={hintId} className="mt-0.5 block text-xs text-pretty text-muted">
+            {hint}
+          </span>
+        )}
       </span>
-      <div className={`empty:hidden ${wide ? "" : "@xl:shrink-0"}`}>{children}</div>
+      <div className={`empty:hidden ${wide ? "" : "@xl:shrink-0"}`}>
+        {!group && hint && isValidElement<AriaAttributes>(children) ? cloneElement(children, said) : children}
+      </div>
     </Tag>
   );
 }
 
-export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (checked: boolean) => void; label?: string }) {
+export function Toggle({ checked, onChange, label, ...aria }: { checked: boolean; onChange: (checked: boolean) => void; label?: string } & AriaAttributes) {
   return (
     <button
+      {...aria}
       type="button"
       role="switch"
       aria-checked={checked}
@@ -215,6 +223,46 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
     >
       <span className={`size-5 rounded-full bg-white shadow-sm transition-transform ${checked ? "translate-x-4.5" : "translate-x-0.5"}`} />
     </button>
+  );
+}
+
+// What rises at the foot of a page while something waits on the user (unsaved settings, recordings picked): `text` says what,
+// null while nothing does. It is always in the page, so that screen readers hear its text come. `--bar` tells the
+// stylesheet how much of the page it covers: the focus stays above it, and so do the toasts.
+export function Bar({ text, label, children }: { text: string | null; label?: string; children: ReactNode }) {
+  const own = useRef<HTMLDivElement>(null);
+  const up = text != null;
+  useLayoutEffect(() => {
+    if (!up) return;
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty("--bar", `${own.current!.offsetHeight}px`);
+    measure();
+    // it may have come up over what is being used
+    document.querySelector(":focus-visible")?.scrollIntoView({ block: "nearest" });
+    // its text wraps, and an armed button grows
+    const resized = new ResizeObserver(measure);
+    resized.observe(own.current!);
+    return () => {
+      resized.disconnect();
+      root.style.removeProperty("--bar");
+    };
+  }, [up]);
+  return (
+    <div
+      ref={own}
+      role={up && label ? "region" : undefined}
+      aria-label={up ? label : undefined}
+      className={
+        up
+          ? "sticky bottom-20 z-20 mt-6 flex animate-rise flex-wrap items-center gap-3 rounded-xl border border-border-strong bg-surface px-4 py-3 shadow-pop md:bottom-4"
+          : "sr-only"
+      }
+    >
+      <p role="status" className="mr-auto text-sm text-fg-2">
+        {text}
+      </p>
+      {up && children}
+    </div>
   );
 }
 
@@ -265,7 +313,7 @@ export function Segmented<V extends string>({
             onClick={() => onChange(v)}
             // disabled: the full text color at half strength, not muted dimmed again
             className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:text-fg disabled:opacity-50 ${
-              value === v ? "bg-surface text-fg shadow-sm" : "text-muted hover:text-fg"
+              value === v ? "bg-surface text-fg shadow-sm ring-1 ring-control" : "text-muted hover:text-fg"
             }`}
           >
             {text}
@@ -366,12 +414,22 @@ export function UnsavedDot() {
 }
 
 // A number with what it counts after it: a word, or a Select of units. All are the same width, so in a settings card their
-// fields line up.
-export function NumberWithUnit({ unit, ...props }: { unit: ReactNode } & Omit<ComponentProps<"input">, "type" | "className">) {
+// fields line up; a card narrower than that (320 px, a page at 400 % zoom) has them all take its own.
+export function NumberWithUnit({ unit, "aria-describedby": hint, ...props }: { unit: ReactNode } & Omit<ComponentProps<"input">, "type" | "className">) {
+  const id = useId();
+  const word = typeof unit === "string";
   return (
-    <span className="flex w-70 shrink-0 items-center gap-2">
-      <input {...props} type="number" className={field} />
-      <span className="w-36 shrink-0 text-sm">{typeof unit === "string" ? <span className="text-muted">{unit}</span> : unit}</span>
+    <span className="flex w-70 max-w-full shrink-0 items-center gap-2">
+      <input {...props} type="number" aria-describedby={word ? `${id} ${hint ?? ""}` : hint} className={field} />
+      <span className="w-36 shrink-0 text-sm @max-3xs:w-28">
+        {word ? (
+          <span id={id} className="text-muted">
+            {unit}
+          </span>
+        ) : (
+          unit
+        )}
+      </span>
     </span>
   );
 }
@@ -511,13 +569,14 @@ export function MultiFilter({
         type="button"
         popoverTarget={id}
         aria-label={`${label}: ${text}`}
+        onBlur={closeOnLeave(id)}
         className={`${control} flex items-center justify-between gap-2 px-3 ${small ? "min-w-40 py-1 text-xs" : "min-w-44 py-2 text-sm max-sm:min-w-40 max-sm:grow"}`}
       >
         {text}
         <ChevronIcon className={`${dropdownArrow} [button:has(+:popover-open)>&]:-rotate-90`} />
       </button>
       {/* a handful of options is one short column; many (Activity's kinds) get two */}
-      <div id={id} popover="auto" className={`menu max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] overflow-y-auto ${floating} p-3 ${many ? "w-[32rem]" : "w-56"}`}>
+      <div id={id} popover="auto" onBlur={closeOnLeave(id)} className={`menu max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] overflow-y-auto ${floating} p-3 ${many ? "w-[32rem]" : "w-56"}`}>
         <div className="mb-3 flex gap-2">
           <button type="button" className={button.small} onClick={() => onChange([])}>
             {t("All")}
@@ -620,8 +679,10 @@ export function LiveBadge() {
 export function Empty({ title, text, children }: { title?: ReactNode; text: string; children?: ReactNode }) {
   return (
     <div className="rounded-2xl border border-dashed border-border px-6 py-10 text-center">
-      {title && <div className="font-medium">{title}</div>}
-      <p className="mt-1 text-sm text-muted">{text}</p>
+      <div role="status">
+        {title && <div className="font-medium">{title}</div>}
+        <p className="mt-1 text-sm text-muted">{text}</p>
+      </div>
       {children && <div className="mt-4 flex justify-center gap-2">{children}</div>}
     </div>
   );
@@ -826,11 +887,12 @@ export function useRunning() {
 }
 
 // The end of a list that loads more as it is scrolled to: well before it comes into view, `onMore` asks for the next
-// page, and not again until that one is in. A note shows only when that takes a moment.
+// page, and not again until that one is in. A note shows only when that takes a moment, or says why it failed.
 export function LoadMore({ onMore }: { onMore: () => Promise<unknown> }) {
   const { t } = useT();
   const end = useRef<HTMLDivElement>(null);
   const [slow, setSlow] = useState(false);
+  const [error, setError] = useState("");
   const more = useEffectEvent(onMore);
   useEffect(() => {
     let [busy, gone] = [false, false];
@@ -841,9 +903,10 @@ export function LoadMore({ onMore }: { onMore: () => Promise<unknown> }) {
       clearTimeout(timer);
       busy = true;
       timer = setTimeout(() => setSlow(true), 400);
-      const failed = await more().then(() => false, () => true);
+      const failed = await more().then(() => "", (e: Error) => e.message);
       clearTimeout(timer);
-      setSlow(failed);
+      setSlow(false);
+      setError(failed);
       busy = false;
       // still near the end once the page is shown (a short one, or scrolled meanwhile): the next one, which the
       // observer wouldn't ask for, as nothing crossed its edge; a page that couldn't be loaded is asked for again
@@ -858,8 +921,8 @@ export function LoadMore({ onMore }: { onMore: () => Promise<unknown> }) {
     };
   }, []);
   return (
-    <div ref={end} role="status" className="flex h-10 items-center justify-center text-sm text-muted">
-      {slow && t("Loading…")}
+    <div ref={end} role="status" className={`flex min-h-10 items-center justify-center text-sm ${error ? "text-danger" : "text-muted"}`}>
+      {error ? serverText(error, t) : slow && t("Loading…")}
     </div>
   );
 }
@@ -895,7 +958,11 @@ export function Busy({ on, children }: { on: boolean; children: ReactNode }) {
   );
 }
 
-// A button for an action: disabled, and after a moment a spinner, while the one it started runs.
+// What a control is while the action it started runs: said to be disabled, but not `disabled`, which would take the focus
+// from it, so the control itself ignores what comes meanwhile.
+const whileRunning = (running: boolean) => ({ "aria-disabled": running || undefined, "aria-busy": running });
+
+// A button for an action: while the one it started runs it does nothing, and after a moment shows a spinner.
 export function ActionButton({
   onClick,
   disabled,
@@ -905,16 +972,17 @@ export function ActionButton({
 }: Omit<ComponentProps<"button">, "onClick" | "type"> & { onClick: () => unknown }) {
   const [running, run] = useRunning();
   return (
-    <button type="button" {...props} className={`relative ${className}`} disabled={disabled || running} aria-busy={running} onClick={() => run(onClick())}>
+    <button type="button" {...props} className={`relative ${className}`} disabled={disabled} {...whileRunning(running)} onClick={() => running || run(onClick())}>
       <Busy on={running}>{children}</Busy>
     </button>
   );
 }
 
-// A form's submit button, the same while what `useSubmit` started runs.
-export function SubmitButton({ running, disabled, className = "", children, ...props }: { running: boolean } & ComponentProps<"button">) {
+// A form's submit button, the same while what `useSubmit` started runs. Enter in one of the form's fields clicks it too, so
+// the click it holds back meanwhile is every second submit.
+export function SubmitButton({ running, className = "", children, ...props }: { running: boolean } & Omit<ComponentProps<"button">, "onClick">) {
   return (
-    <button {...props} type="submit" className={`relative ${className}`} disabled={disabled || running} aria-busy={running}>
+    <button {...props} type="submit" className={`relative ${className}`} {...whileRunning(running)} onClick={(e) => running && e.preventDefault()}>
       <Busy on={running}>{children}</Busy>
     </button>
   );
@@ -1038,33 +1106,44 @@ export function DialogClose() {
 }
 
 // Destructive button: the first click arms it ("Confirm?", after the `confirm` note if it has one), the second runs the
-// action. Armed it can be larger, so it comes into view where it is in something that scrolls.
+// action. Armed it can be larger, so it comes into view where it is in something that scrolls. `of`: what it acts on, where a
+// list has one for each row; screen readers get it with the name.
 export function ConfirmButton({
   label,
+  of,
   onConfirm,
   confirm,
 }: {
   label: string;
+  of?: string;
   onConfirm: () => unknown;
   confirm?: string;
 }) {
-  const [armed, setArmed] = useArmed(confirm ? 8000 : 3000);
+  const [armed, setArmed] = useState(false);
   const armedAt = useRef(0);
   const own = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (armed) own.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [armed]);
+    if (!armed) return;
+    own.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // leaving it disarms it, however long that takes. Safari doesn't focus a clicked button, so it has nothing to leave:
+    // there it disarms itself, later when a note has to be read first.
+    if (own.current === document.activeElement) return;
+    const timer = setTimeout(() => setArmed(false), confirm ? 8000 : 3000);
+    return () => clearTimeout(timer);
+  }, [armed, confirm]);
   const [running, run] = useRunning();
   const { t } = useT();
+  const says = armed ? (confirm ? `${confirm} ${t("Confirm?")}` : t("Confirm?")) : label;
   return (
     <button
       ref={own}
       type="button"
+      aria-label={of && `${says}: ${of}`}
       className={`relative ${button.smallDanger}`}
-      disabled={running}
-      aria-busy={running}
+      {...whileRunning(running)}
       onBlur={() => setArmed(false)}
       onClick={(e) => {
+        if (running) return;
         // the second click of a double-click comes this soon after arming; a quick confirm comes later
         if (armed && e.timeStamp - armedAt.current < 300) return;
         armedAt.current = e.timeStamp;
@@ -1085,18 +1164,6 @@ export function ConfirmButton({
       </Busy>
     </button>
   );
-}
-
-// Armed state that disarms itself after 3 s, 8 s when a note has to be read first (Safari doesn't focus clicked buttons,
-// so onBlur alone may never fire).
-function useArmed(ms = 3000) {
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return;
-    const timer = setTimeout(() => setArmed(false), ms);
-    return () => clearTimeout(timer);
-  }, [armed, ms]);
-  return [armed, setArmed] as const;
 }
 
 // A row that does something when picked: menu items, the settings nav, a dialog's results. Inside a box with 4 px of
@@ -1120,6 +1187,15 @@ export type MenuItem = {
   confirm?: string;
 };
 
+// For a popover's own `onBlur` and its button's: it closes once the focus is in neither, or Tab would leave it open over
+// what comes next.
+export const closeOnLeave = (id: string) => (e: FocusEvent) => {
+  const to = e.relatedTarget;
+  const popover = document.getElementById(id);
+  // no target: the window lost the focus, or a click went beside everything, which closes it anyway
+  if (to && popover && !popover.contains(to) && to.getAttribute("popovertarget") !== id) popover.hidePopover();
+};
+
 // "⋯" button with a native popover menu.
 export function Menu({ label, items }: { label: string; items: MenuItem[] }) {
   const id = useId();
@@ -1135,12 +1211,20 @@ export function Menu({ label, items }: { label: string; items: MenuItem[] }) {
   const reasonId = (it: MenuItem) => reason(it) && `${id}-${items.findIndex((other) => reason(other) === reason(it))}`;
   return (
     <>
-      <button type="button" className={`relative ${button.icon}`} popoverTarget={id} aria-label={label} disabled={running} aria-busy={running}>
+      <button
+        type="button"
+        className={`relative ${button.icon}`}
+        popoverTarget={id}
+        aria-label={label}
+        {...whileRunning(running)}
+        onClick={(e) => running && e.preventDefault()}
+        onBlur={closeOnLeave(id)}
+      >
         <Busy on={running}>
           <MoreIcon />
         </Busy>
       </button>
-      <div id={id} popover="auto" onToggle={(e) => e.newState === "closed" && setArmed(null)} className={`menu min-w-44 ${floating} p-1`}>
+      <div id={id} popover="auto" onToggle={(e) => e.newState === "closed" && setArmed(null)} onBlur={closeOnLeave(id)} className={`menu min-w-44 ${floating} p-1`}>
         {items.map((it, i) =>
           it.download ? (
             <a key={it.label} href={it.download} download className={menuItem} onClick={close}>

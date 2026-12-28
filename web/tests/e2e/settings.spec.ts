@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import {
-  answerWith, confirm, dir, expect, meAs, panelOf, recordDialog, saveRules, saveSettings, searchFinds, seedRecording, setSetting, test,
+  answerWith, confirm, dir, expect, meAs, nextFrame, panelOf, recordDialog, saveRules, saveSettings, searchFinds, seedRecording, setSetting, test,
 } from "./fixtures";
 
 test("the settings fit beside the sidebar on a tablet, each control beside or under its label", async ({ page }) => {
@@ -67,6 +67,50 @@ test("what is typed while the settings are being saved stays, unsaved", async ({
   await page.getByRole("button", { name: "Discard" }).click();
   await expect(names).toHaveValue(before);
   await expect(most).toHaveValue("7");
+});
+
+test("what the settings were before they were saved, coming late, doesn't bring the old ones back", async ({ page }) => {
+  await page.goto("/settings?section=recording");
+  const most = page.getByRole("spinbutton", { name: "Record at most" });
+  await expect(most).toHaveValue("");
+  const { promise: saved, resolve: release } = Promise.withResolvers<void>();
+  let late: "next" | "on its way" | "there" = "next";
+  await page.route("**/api/storage/settings", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    // only the reload that was on its way is ever answered: the one after it would put things right
+    if (late !== "next") return;
+    late = "on its way";
+    const response = await route.fetch();
+    await saved;
+    await route.fulfill({ response });
+    late = "there";
+  });
+  // tells every page that the settings changed
+  await page.request.put("/api/notify/targets", { data: [] });
+  await expect.poll(() => late).toBe("on its way");
+  await most.fill("7");
+  await saveSettings(page);
+  release();
+  await expect.poll(() => late).toBe("there");
+  await nextFrame(page);
+  await expect(most).toHaveValue("7");
+});
+
+test("imported settings take the place of edits that weren't saved, and a refused import leaves them", async ({ page }) => {
+  await page.goto("/settings?section=recording");
+  await page.getByLabel("Interval").fill("7");
+  const file = await (await page.request.post("/api/settings/export", { data: { password: null } })).body();
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Backup and system" }).click();
+  await page.getByRole("button", { name: "Import…" }).click();
+  for (const [buffer, answer, left] of [
+    [Buffer.from("nothing"), "That file is not a settings export (no valid JSON)", 1],
+    [file, "Settings imported", 0],
+  ] as const) {
+    await page.getByLabel("Settings file").setInputFiles({ name: "settings.json", mimeType: "application/json", buffer });
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    await expect(page.getByText(answer)).toBeVisible();
+    await expect(page.getByText("Unsaved changes in Recordings")).toHaveCount(left);
+  }
 });
 
 test("unsaved settings wait while another page is open, and the navigation marks them", async ({ page }) => {
@@ -315,6 +359,17 @@ test("the Now page's sections are arranged in Settings, the same in another brow
   const headings = (p: Page) => p.getByRole("main").getByRole("heading", { level: 2 });
   // an empty install shows how to start instead of the sections
   seedRecording({ title: "Layout source" });
+  // the first click's save takes longer than the ones after it, whose layout has to stay
+  let slow = true;
+  await page.route("**/api/now/layout", async (route) => {
+    if (route.request().method() === "PUT" && slow) {
+      slow = false;
+      await new Promise((done) => setTimeout(done, 800));
+    }
+    await route.continue();
+  });
+  let saved = 0;
+  page.on("response", (r) => void (r.request().method() === "PUT" && saved++));
   await page.goto("/settings?section=appearance");
   const row = page.getByRole("group", { name: "Now page" });
   await expect(row.getByRole("button", { name: "Move Recording now up" })).toBeDisabled();
@@ -322,6 +377,8 @@ test("the Now page's sections are arranged in Settings, the same in another brow
   await expect(row.getByRole("button", { name: "Move Recently recorded up" })).toBeDisabled();
   await row.getByRole("switch", { name: "Show Up next and activity" }).click();
   await expect(row.getByRole("switch", { name: "Show Up next and activity" })).toHaveAttribute("aria-checked", "false");
+  // each click saves; opening the next page would cut off one that is still on its way
+  await expect.poll(() => saved).toBe(4);
 
   await page.goto("/");
   await expect(headings(page).first()).toHaveText("Recently recorded");
@@ -331,6 +388,12 @@ test("the Now page's sections are arranged in Settings, the same in another brow
   await other.goto("/");
   await expect(headings(other).first()).toHaveText("Recently recorded");
   await expect(other.getByRole("heading", { name: "Activity" })).toHaveCount(0);
+});
+
+test("a Now page layout that can't be read says why", async ({ page }) => {
+  await page.route("**/api/now/layout", (route) => route.fulfill({ status: 500, body: "database is locked" }));
+  await page.goto("/settings?section=appearance");
+  await expect(page.getByRole("group", { name: "Now page" }).getByText("database is locked")).toBeVisible();
 });
 
 // A browser that was asked and allows notifications, with a push service of its own: headless Chromium reaches none.
@@ -495,30 +558,42 @@ test("on plain http the card says why", async ({ page }) => {
   await expect(deviceCard(page).getByRole("switch")).toHaveCount(0);
 });
 
-test("logging out ends this device's notifications first, and goes on when that fails", async ({ page }) => {
+test("logging out ends this device's notifications too, and stays when it fails", async ({ page }) => {
   await fakePush(page);
   await meAs(page, { protected: true });
-  const asked: string[] = [];
-  let status = 204;
-  await page.route("**/api/push/subscription", (route) => {
-    if (route.request().method() !== "DELETE") return route.fallback();
-    asked.push("push");
-    return status === 204 ? route.fallback() : route.fulfill({ status, body: "no" });
-  });
+  let status = 500;
+  const asked: unknown[] = [];
   await page.route("**/api/auth/logout", (route) => {
-    asked.push("logout");
-    return route.fulfill({ status: 204 });
+    asked.push(route.request().postDataJSON());
+    return route.fulfill({ status, body: status === 500 ? "database or disk is full" : undefined });
   });
+  await page.goto("/settings?section=notifications");
   const toggle = deviceCard(page).getByRole("switch", { name: "Notify on this device" });
-  for (status of [204, 500]) {
-    await page.goto("/settings?section=notifications");
-    await toggle.click();
-    await expect(toggle).toBeChecked();
-    await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Log out" }).click();
-    await page.waitForURL("**/login");
-  }
-  expect(asked).toEqual(["push", "logout", "push", "logout"]);
-  expect(await page.evaluate(() => localStorage.getItem("fake-push"))).toBeNull();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  const logOut = page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Log out" });
+  await logOut.click();
+  await expect(page.getByText("database or disk is full")).toBeVisible();
+  await expect(logOut).toBeEnabled();
+  await expect(page).toHaveURL(/\/settings/);
+  expect(await subscribed(page)).toBe(true);
+
+  status = 204;
+  await logOut.click();
+  await page.waitForURL("**/login");
+  expect(asked).toEqual([1, 2].map(() => ({ endpoint: "https://web.push.apple.com/this-device" })));
+  expect(await subscribed(page)).toBe(false);
+});
+
+test("logging out goes on when the browser says nothing about its notifications", async ({ page }) => {
+  await meAs(page, { protected: true });
+  await page.addInitScript(() => {
+    navigator.serviceWorker.getRegistration = () => new Promise(() => {});
+  });
+  await page.route("**/api/auth/logout", (route) => route.fulfill({ status: 204 }));
+  await page.goto("/settings");
+  await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Log out" }).click();
+  await page.waitForURL("**/login");
 });
 
 test("settings search leads to the setting", async ({ page }) => {
@@ -673,4 +748,66 @@ test("a check or an update that fails says why, and what is installed now shows"
   await expect(page.getByText("ERROR: no space left")).toBeVisible();
   await expect(row).toContainText("8.6.4");
   await expect(row).toContainText("8.7.0 available");
+});
+
+test("a service's default cleanup says how many recordings go tonight", async ({ page }) => {
+  for (const started of [1_700_000_000, 1_700_100_000]) seedRecording({ login: "kick:cleanupmoss", name: "CleanupMoss", title: `Cleanup ${started}`, started });
+  await page.goto("/settings?section=kick");
+  await page.getByRole("spinbutton", { name: "Keep only the newest" }).fill("1");
+  const saved = page.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/services/kick/retention"));
+  await page.getByRole("button", { name: "Save cleanup rules" }).click();
+  // other tests have Kick recordings of their own
+  const { expired_now } = await (await saved).json();
+  expect(expired_now).toBeGreaterThan(0);
+  const says = expired_now === 1 ? "Saved. Tonight 1 recording moves to the trash." : `Saved. Tonight ${expired_now} recordings move to the trash.`;
+  await expect(page.getByText(says)).toBeVisible();
+  await page.request.put("/api/services/kick/retention", { data: {} });
+});
+
+test("settings search knows other words for a setting, and each service's defaults", async ({ page }) => {
+  await page.goto("/settings");
+  const search = page.getByLabel("Search settings");
+  const found = page.getByRole("navigation", { name: "Settings" });
+  for (const [words, setting] of [["telegram", "Add a notification"], ["export", "Backup"], ["dark", "Theme"], ["poll", "Check live status every"]]) {
+    await search.fill(words);
+    await expect(found.getByText(setting, { exact: true })).toBeVisible();
+  }
+  await search.fill("cleanup");
+  await found.getByRole("button", { name: /Default cleanup\s*Kick/ }).click();
+  await expect(page).toHaveURL(/section=kick/);
+  await expect(page.locator("#default_cleanup[data-flash]")).toBeInViewport();
+
+  await page.evaluate(() => localStorage.setItem("lang", "de"));
+  await page.reload();
+  await page.getByLabel("Einstellungen durchsuchen").fill("papierkorb");
+  await expect(page.getByRole("button", { name: /Standard-Aufräumregeln|Standard/ }).first()).toBeVisible();
+});
+
+test("the check interval can be emptied and typed anew", async ({ page }) => {
+  await page.goto("/settings?section=recording");
+  const interval = page.getByRole("spinbutton", { name: "Interval" });
+  await page.getByRole("combobox", { name: "Unit" }).selectOption("1");
+  await interval.fill("");
+  await expect(interval).toHaveValue("");
+  await interval.pressSequentially("90");
+  await expect(interval).toHaveValue("90");
+  await saveSettings(page);
+  expect((await (await page.request.get("/api/settings")).json()).poll_interval_secs).toBe(90);
+});
+
+test("a new user without Twitch saves the folder alone", async ({ page }) => {
+  // a fresh install, whatever other tests left
+  await answerWith(page, "**/api/settings", { client_id: "", client_secret_set: false, twitch_account: null, download_path: "/recordings" });
+  await page.route("**/api/channels", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/history?*", (route) => route.fulfill({ json: [] }));
+  await page.goto("/");
+  const setup = page.locator("section", { has: page.getByRole("heading", { name: "Get started" }) });
+  await expect(setup.getByRole("button", { name: "Connect" })).toBeDisabled();
+  await setup.getByRole("textbox", { name: "Save recordings in" }).fill("/streams");
+  await page.unroute("**/api/settings");
+  let sent: Record<string, unknown> = {};
+  await page.route("**/api/settings", (route) => ((sent = route.request().method() === "PUT" ? route.request().postDataJSON() : sent), route.fulfill({ status: 204 })));
+  await setup.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Settings saved")).toBeVisible();
+  expect(sent).toMatchObject({ client_id: "", download_path: "/streams" });
 });

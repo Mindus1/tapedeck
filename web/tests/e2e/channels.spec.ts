@@ -1,7 +1,7 @@
 // System tests: the channels, a channel's page with its rules and schedules, imports and past streams.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import {
   ADDRESS, answerWith, dir, expect, found, menuOf, probed, recordDialog, saveRules, schedule, seedRecording, stubChannels, test, vod,
   YOUTUBE,
@@ -269,10 +269,10 @@ test("a simulcast field searches its platform for the channel and fills in the o
   await expect(page.getByRole("button", { name: "Discard" })).toHaveCount(0);
   // empty: this channel's name, on that platform only
   await page.getByRole("button", { name: "Search Kick" }).click();
-  const results = page.getByRole("listbox", { name: "Channels" });
-  await expect(results.getByRole("option")).toHaveCount(1);
+  const results = page.getByRole("list", { name: "Channels" });
+  await expect(results.getByRole("button")).toHaveCount(1);
   expect([asked[0].get("q"), asked[0].get("platform")]).toEqual(["searchmoss", "kick"]);
-  await results.getByRole("option", { name: /SearchMoss/ }).click();
+  await results.getByRole("button", { name: /SearchMoss/ }).click();
   await expect(results).toBeHidden();
   await expect(page.getByLabel("Same streams on Kick (simulcast)")).toHaveValue("kick.com/searchmoss");
   // YouTube: a name is looked up as a handle, and a failure says why
@@ -662,6 +662,71 @@ test("the channel list filters by service and a schedule changes in place", asyn
   await expect.poll(() => calls).toEqual(["POST next", "DELETE always"]);
 });
 
+test("a schedule that couldn't be changed keeps the dialog and what was picked, until all of it is saved", async ({ page }) => {
+  await page.route("**/api/unscheduled", (route) => route.fulfill({ json: [] }));
+  let broken = "POST";
+  const done: string[] = [];
+  const answer = (route: Route, call: string, json: object) => {
+    if (call.startsWith(broken)) return route.fulfill({ status: 500, body: `${broken} refused` });
+    done.push(call);
+    return route.fulfill({ json });
+  };
+  await page.route("**/api/channels", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ json: [schedule("vexa", "Vexa", 3)] })
+      : answer(route, `POST ${route.request().postDataJSON().mode}`, { display_name: "Vexa" }),
+  );
+  await page.route("**/api/channels/vexa/always", (route) => answer(route, "DELETE always", {}));
+  await page.goto("/channels");
+  const open = async (kind: string) => {
+    await page.getByRole("button", { name: "Actions for Vexa" }).click();
+    await page.getByRole("button", { name: "Change schedule…" }).click();
+    await dialog.getByRole("radio", { name: kind }).click();
+  };
+  const dialog = page.getByRole("dialog");
+  await open("Next stream");
+  for (const next of ["DELETE", "nothing"]) {
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog.getByText(`${broken} refused`)).toBeVisible();
+    await expect(dialog.getByRole("radio", { name: "Next stream" })).toBeChecked();
+    broken = next;
+  }
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(done).toEqual(["POST next", "POST next", "DELETE always"]);
+
+  // planned days too: the old schedule would go on recording every stream
+  broken = "DELETE";
+  await open("On days…");
+  await dialog.getByRole("button", { name: "Pick days…" }).click();
+  await dialog.getByRole("checkbox", { name: "Repeat weekly" }).check();
+  await dialog.getByRole("button", { name: "Mon", exact: true }).click();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByText("DELETE refused")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Mon", exact: true })).toHaveAttribute("aria-pressed", "true");
+  broken = "nothing";
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Vexa: will record on the planned days")).toBeVisible();
+});
+
+test("a plan's days that couldn't be worked out say so only until they are", async ({ page }) => {
+  await stubChannels(page, schedule("vexa", "Vexa", 3));
+  let broken = true;
+  await page.route("**/api/plan/days", (route) => (broken ? route.fulfill({ status: 500, body: "database is locked" }) : route.continue()));
+  await page.goto("/channels");
+  await page.getByRole("button", { name: "Actions for Vexa" }).click();
+  await page.getByRole("button", { name: "Change schedule…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: "On days…" }).click();
+  await dialog.getByRole("button", { name: "Pick days…" }).click();
+  await expect(dialog.getByText("database is locked")).toBeVisible();
+  broken = false;
+  await dialog.getByRole("button", { name: "Next month" }).click();
+  await expect(dialog.getByText("No days picked yet")).toBeVisible();
+  await expect(dialog.getByText("database is locked")).toHaveCount(0);
+});
+
 test("a schedule in a quality that is gone shows and saves best", async ({ page }) => {
   // no OAuth token here, so no 1440p
   const plan = { dates: ["2099-01-01"], weekly: null, monthly: null, announced: false };
@@ -732,4 +797,71 @@ test("the channels show as a list or a grid, with their linked chats' services, 
   expect(second).toBe(first);
   await page.reload();
   await expect(view("Grid")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a live channel that isn't recorded says which rule leaves its stream out", async ({ page }) => {
+  await stubChannels(page, schedule("vexa", "Vexa", 0));
+  const live = { login: "vexa", live: true, stream: { title: "Weekend talk", game_name: "Just Chatting" }, user: { display_name: "Vexa", profile_image_url: "" } };
+  let left_out: string | null = "category";
+  await page.route("**/api/live?*", (route) => route.fulfill({ json: { ...live, left_out } }));
+  await page.goto("/channel?name=vexa");
+  await expect(page.getByText("Not recorded: the rules leave out this category.")).toBeVisible();
+  left_out = null;
+  await page.reload();
+  await expect(page.getByText("Weekend talk")).toBeVisible();
+  await expect(page.getByText(/^Not recorded/)).toHaveCount(0);
+});
+
+test("a paused channel's page says in words what it waits for", async ({ page }) => {
+  await stubChannels(page, schedule("vexa", "Vexa", 0, [], { paused: true }));
+  await page.goto("/channel?name=vexa");
+  await expect(page.getByText("Stopped by you. Records again after the channel has been offline for 5 minutes.")).toBeVisible();
+});
+
+test("a rule with a wrong value in a folded group is shown when it is saved", async ({ page }) => {
+  await page.goto("/channel?name=foldedrule");
+  const group = page.locator("summary").filter({ hasText: "After recording" });
+  const min = page.getByRole("spinbutton", { name: "Throw away recordings shorter than" });
+  await group.click();
+  await min.fill("1.5");
+  await group.click();
+  await expect(min).toBeHidden();
+  await page.getByRole("button", { name: "Save rules" }).click();
+  await expect(min).toBeFocused();
+  await min.fill("2");
+  await saveRules(page);
+});
+
+test("deleting the schedule of a running recording says that it stops, unless another one goes on with it", async ({ page }) => {
+  const running = { recording: true };
+  await stubChannels(page, schedule("vexa", "Vexa", 0, [], running));
+  await page.goto("/channel?name=vexa");
+  const menu = await menuOf(page, "Actions for Vexa");
+  await menu.getByRole("button", { name: "Delete schedule" }).click();
+  await expect(menu.getByText("Its running recording stops and is saved.")).toBeVisible();
+  await stubChannels(page, schedule("vexa", "Vexa", 0, [], running), schedule("vexa", "Vexa", 0, [], { ...running, kind: "current" }));
+  await page.reload();
+  await menuOf(page, "Actions for Vexa");
+  await menu.getByRole("button", { name: "Delete schedule: every stream" }).click();
+  await expect(menu.getByText("click to confirm")).toBeVisible();
+  await expect(menu.getByText("Its running recording stops and is saved.")).toHaveCount(0);
+});
+
+test("a long list of followed channels can be searched, and keeps what is picked in view", async ({ page }) => {
+  await answerWith(page, "**/api/settings", { twitch_account: "me" });
+  await page.route("**/api/twitch/follows", (route) =>
+    route.fulfill({ json: Array.from({ length: 40 }, (_, i) => ({ broadcaster_login: `follow${i}`, broadcaster_name: `Follow${i}` })) }),
+  );
+  await page.goto("/channels");
+  await page.getByRole("button", { name: "Import followed channels" }).click();
+  const dialog = page.getByRole("dialog", { name: "Import followed channels" });
+  await dialog.getByRole("checkbox", { name: "Follow3", exact: true }).check();
+  const search = dialog.getByRole("searchbox", { name: "Search channels" });
+  await search.fill("follow27");
+  await expect(dialog.getByRole("listitem")).toHaveText(["Follow3", "Follow27"]);
+  // let go, it is left out like the others
+  await dialog.getByRole("checkbox", { name: "Follow3", exact: true }).click();
+  await expect(dialog.getByRole("listitem")).toHaveText(["Follow27"]);
+  await search.fill("nobody");
+  await expect(dialog.getByText("Nothing found")).toBeVisible();
 });

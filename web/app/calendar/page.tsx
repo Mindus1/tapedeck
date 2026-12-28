@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useState } from "react";
-import { ChevronIcon, StarIcon } from "../_components/icons";
+import { AlertIcon, ChevronIcon, StarIcon } from "../_components/icons";
 import { button, caption, Notice, PageTitle } from "../_components/ui";
 import { api, type HistoryEntry, type Schedule } from "../_lib/api";
 import { isoDate, monthCells, timeOfDay, watchHref, WEEKDAYS } from "../_lib/format";
@@ -72,11 +72,11 @@ export default function CalendarPage() {
     <>
       <PageTitle
         extra={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 max-sm:w-full">
             <button type="button" className={button.secondaryIcon} onClick={() => shift(-1)} aria-label={t("Previous month")} title={t("Previous month")}>
               <ChevronIcon className="rotate-180" />
             </button>
-            <span className="w-40 text-center text-sm font-medium">
+            <span aria-live="polite" className="w-40 text-center text-sm font-medium max-sm:flex-1">
               {month.toLocaleDateString(lang, { month: "long", year: "numeric" })}
             </span>
             <button type="button" className={button.secondaryIcon} onClick={() => shift(1)} aria-label={t("Next month")} title={t("Next month")}>
@@ -96,7 +96,8 @@ export default function CalendarPage() {
       </PageTitle>
       {error && <Notice text={error} />}
 
-      <div className="overflow-x-auto">
+      {/* relative: or the dates for screen readers would count as the page's width, not as this box's */}
+      <div className="relative overflow-x-auto">
         <div
           aria-busy={stale}
           className={`grid min-w-[44rem] grid-cols-7 gap-px overflow-hidden rounded-2xl border border-border bg-border transition-opacity ${
@@ -116,11 +117,13 @@ export default function CalendarPage() {
             return (
               <div key={day} className={`@container min-h-28 space-y-1 p-2 ${outside ? "bg-bg" : "bg-surface"}`}>
                 <p
+                  aria-current={day === today ? "date" : undefined}
                   className={`flex size-6 items-center justify-center rounded-full text-xs ${
                     day === today ? "bg-accent font-medium text-white" : outside ? "text-muted" : ""
                   }`}
                 >
-                  {d.getDate()}
+                  <span aria-hidden>{d.getDate()}</span>
+                  <span className="sr-only">{d.toLocaleDateString(lang, { dateStyle: "full" })}</span>
                 </p>
                 {(day === open ? entries : entries.slice(0, SHOWN_PER_DAY)).map((h) => (
                   <Link
@@ -131,6 +134,12 @@ export default function CalendarPage() {
                       h.status === "failed" ? "bg-danger-soft text-danger hover:border-danger" : "bg-raised text-fg-2 hover:bg-border hover:text-fg"
                     }`}
                   >
+                    {h.status === "failed" && (
+                      <>
+                        <AlertIcon className="size-3.5" />
+                        <span className="sr-only">{t("Failed")}</span>
+                      </>
+                    )}
                     {h.starred && <StarIcon filled className="size-3.5 text-warn" />}
                     <span className="min-w-0 truncate">{h.display_name}</span>
                     {/* a day as narrow as on a phone has room for the name only */}
@@ -150,6 +159,7 @@ export default function CalendarPage() {
                 {plans.map(({ login, display_name: name }) => (
                   <p key={login} title={`${name}: ${t("planned")}`} className="truncate rounded-md border border-dashed border-control px-1.5 py-0.5 text-xs text-muted">
                     {name}
+                    <span className="sr-only"> {t("planned")}</span>
                   </p>
                 ))}
               </div>

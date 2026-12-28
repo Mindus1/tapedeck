@@ -29,7 +29,7 @@ pub enum Event {
     Keepalive,
     Online(twitch::StreamInfo),
     Raid { from: String, to: String },
-    Reconnect,
+    Reconnect { url: String },
     Revoked(String),
     Other,
 }
@@ -64,7 +64,7 @@ pub fn parse(text: &str) -> Option<Event> {
             from: payload["event"]["from_broadcaster_user_login"].as_str()?.to_string(),
             to: payload["event"]["to_broadcaster_user_login"].as_str()?.to_string(),
         },
-        "session_reconnect" => Event::Reconnect,
+        "session_reconnect" => Event::Reconnect { url: payload["session"]["reconnect_url"].as_str()?.to_string() },
         "revocation" => Event::Revoked(payload["subscription"]["status"].as_str().unwrap_or_default().to_string()),
         _ => Event::Other,
     })
@@ -107,13 +107,21 @@ async fn session(s: &St, socket: &str) -> Result<(), BoxErr> {
     let client_id = s.setting("client_id");
     let conduit = conduit(s).await?;
     let mut ws = crate::chat::connect(socket).await?;
+    // the connection Twitch is about to close, on which events come until the one it named instead has its welcome
+    let mut old: Option<crate::chat::Socket> = None;
     let mut keepalive = Duration::from_secs(10);
     let mut changes = s.events.subscribe();
     // counted from Twitch's last message, not from the loop's last turn, which Tapedeck's own changes take too
     let mut heard = tokio::time::Instant::now();
     loop {
+        let next = async {
+            tokio::select! {
+                Some(Ok(text @ Message::Text(_))) = async { old.as_mut()?.next().await } => Some(Ok(text)),
+                msg = ws.next() => msg,
+            }
+        };
         tokio::select! {
-            msg = tokio::time::timeout_at(heard + keepalive + GRACE, ws.next()) => {
+            msg = tokio::time::timeout_at(heard + keepalive + GRACE, next) => {
                 heard = tokio::time::Instant::now();
                 let text = match msg {
                     Err(_) => return Err("no keepalive from Twitch".into()),
@@ -128,6 +136,7 @@ async fn session(s: &St, socket: &str) -> Result<(), BoxErr> {
                         // Twitch closes a session that isn't assigned within 10 s
                         let shards = json!({ "conduit_id": conduit, "shards": [{ "id": "0", "transport": { "method": "websocket", "session_id": session_id } }] });
                         twitch::request(s, Method::PATCH, "eventsub/conduits/shards", &[], Some(&shards)).await?;
+                        old = None;
                         sync(s, &conduit).await?;
                         info!("eventsub: connected");
                     }
@@ -143,8 +152,7 @@ async fn session(s: &St, socket: &str) -> Result<(), BoxErr> {
                         let s = s.clone();
                         tokio::spawn(async move { crate::recorder::check(&s, &login).await });
                     }
-                    // a fresh session gets the shard assigned again, so a plain reconnect is enough
-                    Some(Event::Reconnect) => return Ok(()),
+                    Some(Event::Reconnect { url }) => old = Some(std::mem::replace(&mut ws, crate::chat::connect(&url).await?)),
                     Some(Event::Revoked(why)) => warn!("eventsub: a subscription was revoked ({why})"),
                     _ => {}
                 }
@@ -265,7 +273,9 @@ mod tests {
         let Some(Event::Online(s)) = parse(online) else { panic!("not an online event") };
         assert_eq!((s.id.as_str(), s.user_id.as_str(), s.user_login.as_str()), ("9001", "1337", "cool_user"));
         assert_eq!(parse(r#"{"metadata":{"message_type":"session_keepalive"},"payload":{}}"#), Some(Event::Keepalive));
-        assert_eq!(parse(r#"{"metadata":{"message_type":"session_reconnect"},"payload":{}}"#), Some(Event::Reconnect));
+        let reconnect = r#"{"metadata":{"message_type":"session_reconnect"},"payload":{"session":{"id":"AQoQ","status":"reconnecting",
+            "keepalive_timeout_seconds":null,"reconnect_url":"wss://eventsub.wss.twitch.tv?challenge=x"}}}"#;
+        assert_eq!(parse(reconnect), Some(Event::Reconnect { url: "wss://eventsub.wss.twitch.tv?challenge=x".into() }));
         assert_eq!(parse("not json"), None);
         let raid = r#"{"metadata":{"message_type":"notification","subscription_type":"channel.raid"},
             "payload":{"event":{"from_broadcaster_user_login":"cool_user","to_broadcaster_user_login":"cooler_user","viewers":9001}}}"#;
@@ -320,7 +330,7 @@ mod tests {
                     ('bob', 'always', 'best'), ('yt:UCx', 'always', 'best');
                    INSERT INTO channel_rules(login, rules) VALUES ('alice', '{"raids":true}');"#,
         );
-        let (reconnect, go) = tokio::sync::oneshot::channel::<()>();
+        let (close, go) = tokio::sync::oneshot::channel::<()>();
         let url = socket(|mut ws| async move {
             ws.send(message("session_welcome", json!({ "session": { "id": "sess", "keepalive_timeout_seconds": 10 } }))).await.unwrap();
             let online = json!({ "subscription_type": "stream.online", "event": { "id": "s7", "broadcaster_user_login": "alice" } });
@@ -330,7 +340,7 @@ mod tests {
             ws.send(message("revocation", json!({ "subscription": { "status": "authorization_revoked" } }))).await.unwrap();
             ws.send(Message::Ping(Default::default())).await.unwrap();
             let _ = go.await;
-            ws.send(message("session_reconnect", json!({}))).await.unwrap();
+            ws.close(None).await.unwrap();
             while ws.next().await.is_some() {}
         })
         .await;
@@ -344,8 +354,8 @@ mod tests {
         let raid_lists =
             || log.lock().unwrap().iter().filter(|r| r.starts_with("GET /helix/eventsub/subscriptions?type=channel.raid")).count();
         until(|| raid_lists() == 2).await;
-        reconnect.send(()).unwrap();
-        assert_eq!(session.await.unwrap(), Ok(()));
+        close.send(()).unwrap();
+        assert_eq!(session.await.unwrap(), Err("disconnected".into()));
 
         assert_eq!(s.setting("eventsub_conduit").as_deref(), Some("c1"));
         let log = log.lock().unwrap();
@@ -361,6 +371,50 @@ mod tests {
         assert_eq!(created.len(), 4);
         assert!(created[0].contains(r#""broadcaster_user_id":"1""#) && created[0].contains(r#""type":"stream.online""#));
         assert!(created[1].contains(r#""from_broadcaster_user_id":"1""#) && created[1].contains(r#""type":"channel.raid""#));
+    }
+
+    #[tokio::test]
+    async fn moves_to_the_connection_twitch_names_without_missing_what_the_old_one_still_says() {
+        let (s, log) = mock_app(|req| match req {
+            r if r.contains("/helix/eventsub/conduits") => data(json!([{ "id": "c1" }])),
+            _ => data(json!([])),
+        })
+        .await;
+        let welcome = |id: &str| message("session_welcome", json!({ "session": { "id": id, "keepalive_timeout_seconds": 10 } }));
+        let online = |id: &str, login: &str| {
+            let event = json!({ "id": id, "broadcaster_user_login": login });
+            message("notification", json!({ "subscription_type": "stream.online", "event": event }))
+        };
+        let heard = |login: &str| s.pending_live.lock().unwrap().contains_key(login);
+        let (take_over, wait) = tokio::sync::oneshot::channel::<()>();
+        let new = socket(move |mut ws| async move {
+            wait.await.unwrap();
+            ws.send(welcome("two")).await.unwrap();
+            ws.send(online("s2", "bob")).await.unwrap();
+            while ws.next().await.is_some() {}
+        })
+        .await;
+        let (closed, old_closed) = tokio::sync::oneshot::channel::<()>();
+        let old = socket(move |mut ws| async move {
+            ws.send(welcome("one")).await.unwrap();
+            ws.send(message("session_reconnect", json!({ "session": { "id": "one", "reconnect_url": new } }))).await.unwrap();
+            ws.send(online("s1", "alice")).await.unwrap();
+            while ws.next().await.is_some_and(|m| m.is_ok()) {}
+            closed.send(()).unwrap();
+        })
+        .await;
+        let session = tokio::spawn({
+            let s = s.clone();
+            async move { session(&s, &old).await.map_err(|e| e.to_string()) }
+        });
+        until(|| heard("alice")).await;
+        take_over.send(()).unwrap();
+        until(|| heard("bob")).await;
+        old_closed.await.unwrap();
+        assert!(!session.is_finished());
+        session.abort();
+        let shards: Vec<String> = log.lock().unwrap().iter().filter(|r| r.starts_with("PATCH ")).cloned().collect();
+        assert!(shards.len() == 2 && shards[1].contains(r#""session_id":"two""#), "{shards:?}");
     }
 
     #[tokio::test]

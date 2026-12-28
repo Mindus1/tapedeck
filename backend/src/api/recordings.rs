@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat::Placed;
 use crate::cut::Cut;
 use std::collections::HashMap;
 use tower::ServiceExt;
@@ -656,6 +657,9 @@ pub(super) struct LiveQuery {
     msn: Option<usize>,
     #[serde(rename = "_HLS_part")]
     part: Option<usize>,
+    /// `YES` from a player that has the playlist already: only what is new and a little before it.
+    #[serde(rename = "_HLS_skip")]
+    skip: Option<String>,
 }
 
 /// A recording that isn't joined yet as an HLS playlist (`capture::live_playlist`), so it can be watched from the start
@@ -667,13 +671,18 @@ pub(super) async fn live_playlist(State(s): State<St>, Path(id): Path<i64>, Quer
         let live = read_live(&s, id).await?;
         let segments: usize = live.parts.iter().map(|(_, entries)| entries.len()).sum();
         let parts = live.edge.as_ref().map_or(0, |e| e.open_parts.len());
+        // two past the last one is as far as a player asks (RFC 8216bis, 6.2.5.2): each request waiting for one that is
+        // nowhere near reads the files for 4 s. No segments at all may be a share that doesn't answer.
+        if segments > 0 && q.msn.is_some_and(|msn| msn > segments + 1) {
+            return Err(bad("This recording is nowhere near that segment"));
+        }
         let there = match (q.msn, q.part) {
             (None, _) => true,
             (Some(msn), None) => segments > msn,
             (Some(msn), Some(part)) => segments > msn || (segments == msn && parts > part),
         };
         if there || live.ended || tokio::time::Instant::now() >= give_up {
-            let body = capture::live_playlist(&live.parts, live.edge.as_ref(), live.ended);
+            let body = capture::live_playlist(&live.parts, live.edge.as_ref(), live.ended, q.skip.as_deref() == Some("YES"));
             return Ok(
                 ([(header::CONTENT_TYPE, "application/vnd.apple.mpegurl"), (header::CACHE_CONTROL, "no-store")], body).into_response()
             );
@@ -968,16 +977,13 @@ pub(super) async fn play_segment(
     segment(State(s), Path((t.history_id, part, name)), req).await
 }
 
-/// A recording's chat as `chat::read_chat` gives it.
-type Lines = Vec<(f64, crate::chat::ChatLine)>;
-
 /// What `answer` makes of a recording's chat, its start and its gaps. A chat is read whole, a long stream's takes a lot of
 /// memory, and viewers may ask too: two are read at a time, the others wait their turn.
 // ponytail: reads the whole chat file per request; an index by time if replays of huge chats get slow
 async fn from_chat<T: Send + 'static>(
     s: &St,
     id: i64,
-    answer: impl FnOnce(Lines, i64, &[capture::Gap]) -> T + Send + 'static,
+    answer: impl FnOnce(&[Placed], i64, &[capture::Gap]) -> T + Send + 'static,
 ) -> Result<T, ApiError> {
     static READING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let (file, started_at, gaps) = {
@@ -992,7 +998,8 @@ async fn from_chat<T: Send + 'static>(
     let read = tokio::task::spawn_blocking(move || {
         // kept until the chat is out of memory again, also when nobody waits for the answer any more
         let _turn = turn;
-        answer(crate::chat::read_chat(&crate::chat::chat_file(std::path::Path::new(&file)), started_at, &gaps), started_at, &gaps)
+        let text = crate::chat::text(&crate::chat::chat_file(std::path::Path::new(&file)));
+        answer(&crate::chat::read_chat(&text, started_at, &gaps), started_at, &gaps)
     });
     Ok(read.await?)
 }
@@ -1024,23 +1031,26 @@ pub(super) struct ChatOut {
     line: crate::chat::ChatLine,
 }
 
-/// A recording's chat with each line's `slot`, numbered across the whole chat so that a window or a search gives a
-/// person the same number.
-fn numbered(lines: Lines) -> Vec<ChatOut> {
-    let slots = crate::chat::slots(&lines);
-    lines.into_iter().zip(slots).map(|((at, line), slot)| ChatOut { at, slot, line }).collect()
+/// The messages with each one's `slot`, numbered across the whole chat so that a window or a search gives a person the
+/// same number.
+fn numbered<'a, 'm>(messages: &'a [Placed<'m>]) -> impl Iterator<Item = (&'a Placed<'m>, Option<u32>)> {
+    messages.iter().zip(crate::chat::slots(messages))
+}
+
+fn chat_out((m, slot): (&Placed, Option<u32>)) -> Option<ChatOut> {
+    Some(ChatOut { at: m.at, slot, line: m.whole()? })
 }
 
 /// The chat between two times of the video, at most 1000 messages, after the last `earlier` (at most 1000) before it.
 pub(super) async fn chat_replay(State(s): State<St>, Path(id): Path<i64>, Query(q): Query<ChatQuery>) -> ApiResult<Vec<ChatOut>> {
-    let shown = from_chat(&s, id, move |lines, _, _| {
+    let shown = from_chat(&s, id, move |messages, _, _| {
         // split, not cut at a sorted position: messages in a cut the video leaves out share its second, each with its own
         // milliseconds, so `at` can step back a little
         // a twin's messages, moved earlier to line up with the video, can fall before its start
-        let there = numbered(lines).into_iter().filter(|m| (0.0..q.to).contains(&m.at));
-        let (before, window): (Vec<_>, Vec<_>) = there.partition(|m| m.at < q.from);
+        let there = numbered(messages).filter(|(m, _)| (0.0..q.to).contains(&m.at));
+        let (before, window): (Vec<_>, Vec<_>) = there.partition(|(m, _)| m.at < q.from);
         let skipped = before.len().saturating_sub(q.earlier.min(1000));
-        before.into_iter().skip(skipped).chain(window.into_iter().take(1000)).collect()
+        before.into_iter().skip(skipped).chain(window.into_iter().take(1000)).filter_map(chat_out).collect()
     });
     Ok(Json(shown.await?))
 }
@@ -1050,12 +1060,12 @@ const HEATMAP_BUCKET: f64 = 30.0;
 /// Chat messages per 30 s of video, when Super Chats and stickers were paid for (`[at, amount]`), and the moments chat
 /// was busiest (`chat::highlights`).
 pub(super) async fn chat_heatmap(State(s): State<St>, Path(id): Path<i64>) -> ApiResult<Value> {
-    let heatmap = from_chat(&s, id, |lines, started_at, gaps| {
-        let times: Vec<f64> = lines.iter().map(|(at, _)| *at).collect();
-        let paid: Vec<(f64, &str)> = lines.iter().filter_map(|(at, l)| Some((*at, l.amount.as_deref()?))).collect();
+    let heatmap = from_chat(&s, id, |messages, started_at, gaps| {
+        let times: Vec<f64> = messages.iter().map(|m| m.at).collect();
+        let paid: Vec<(f64, &str)> = messages.iter().filter_map(|m| Some((m.at, m.head.amount.as_deref()?))).collect();
         // what was written while the video has a cut all lands on the cut, which would make it the busiest moment of all
-        let seen: Vec<(f64, &str)> =
-            lines.iter().filter(|(_, l)| !capture::in_cut(l.t / 1000 - started_at, gaps)).map(|(at, l)| (*at, l.user.as_str())).collect();
+        let there = messages.iter().filter(|m| !capture::in_cut(m.head.t / 1000 - started_at, gaps));
+        let seen: Vec<(f64, &str)> = there.map(|m| (m.at, &*m.head.user)).collect();
         json!({
             "bucket": HEATMAP_BUCKET,
             "counts": crate::chat::heatmap(&times, HEATMAP_BUCKET),
@@ -1076,10 +1086,10 @@ pub(super) async fn chat_find(State(s): State<St>, Path(id): Path<i64>, Query(q)
     if words.is_empty() {
         return Ok(Json(Vec::new()));
     }
-    let found = from_chat(&s, id, move |lines, _, _| {
+    let found = from_chat(&s, id, move |messages, _, _| {
         // a twin's messages, moved earlier to line up with the video, can fall before its start
-        let found = numbered(lines).into_iter().filter(|m| m.at >= 0.0 && crate::chat_index::matches(&m.line, &words));
-        found.take(CHAT_FOUND).collect()
+        let there = numbered(messages).filter(|(m, _)| m.at >= 0.0).filter_map(chat_out);
+        there.filter(|m| crate::chat_index::matches(&m.line, &words)).take(CHAT_FOUND).collect()
     });
     Ok(Json(found.await?))
 }
@@ -1135,11 +1145,18 @@ const CHAT_HITS: usize = 5;
 /// isn't saved yet.
 pub(super) async fn search_chat(State(s): State<St>, Query(q): Query<SearchQuery>) -> ApiResult<Vec<ChatHit>> {
     let index = s.clone();
-    let found =
-        tokio::task::spawn_blocking(move || crate::chat_index::search(&index.chat_db.lock().unwrap(), &q.q)).await?.map_err(|e| {
-            warn!("chat search: {e}");
-            bad("Search term not understood")
-        })?;
+    // the index still has their chats, for when they are restored
+    let trashed: std::collections::HashSet<i64> =
+        s.db.lock()
+            .unwrap()
+            .prepare("SELECT id FROM history WHERE deleted_at IS NOT NULL")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+    let found = tokio::task::spawn_blocking(move || crate::chat_index::search(&index.chat_db.lock().unwrap(), &q.q, &trashed));
+    let found = found.await?.map_err(|e| {
+        warn!("chat search: {e}");
+        bad("Search term not understood")
+    })?;
     let db = s.db.lock().unwrap();
     let mut hits: Vec<(i64, ChatHit)> = Vec::new();
     // the index lists them as they were added; a past stream downloaded later belongs where its date puts it
@@ -1572,11 +1589,12 @@ pub(super) async fn make_clip(State(s): State<St>, Path(id): Path<i64>, Json(b):
         if let Some(why) = storage::busy(&db, id)? {
             return Err(conflict(why));
         }
-        // ponytail: two clips cut at once share one progress, and the first to end lets a move to the archive or a cut start
-        // under the second; the clip bar cuts one at a time
         if !s.begin_progress(id, crate::Step::Clipping) {
-            let cutting = s.progress.lock().unwrap().get(&id).is_some_and(|p| p.step == crate::Step::Trimming);
-            return Err(conflict(if cutting { cut::BUSY } else { storage::MOVING }));
+            return Err(conflict(match s.progress.lock().unwrap().get(&id).map(|p| p.step) {
+                Some(crate::Step::Clipping) => storage::CLIPPING,
+                Some(crate::Step::Trimming) => cut::BUSY,
+                _ => storage::MOVING,
+            }));
         }
         video
     };
@@ -2977,10 +2995,41 @@ mod tests {
             std::fs::write(&index, "#EXTM3U\n#EXTINF:6.000,\nseg00000.ts\n#EXTINF:6.000,\nseg00001.ts\n").unwrap();
         });
         let started = std::time::Instant::now();
+        // nor does it wait for one far past the end, which no player asks for
+        let since = std::time::Instant::now();
+        let far = call(&s, "GET", "/history/1/live.m3u8?_HLS_msn=3", None, None).await;
+        assert_eq!((far.status, since.elapsed().as_secs()), (StatusCode::BAD_REQUEST, 0), "{}", far.body);
         let next = call(&s, "GET", "/history/1/live.m3u8?_HLS_msn=1", None, None).await;
         writer.await.unwrap();
         assert!(next.body.contains("segments/p1/seg00001.ts"));
         assert!(started.elapsed().as_millis() >= 300, "it waited for segment 1");
+    }
+
+    #[tokio::test]
+    async fn a_player_that_has_the_playlist_gets_only_the_rest_of_it() {
+        let s = crate::test_state();
+        let dir = test_dir("live-delta");
+        std::fs::create_dir(dir.join("p1")).unwrap();
+        let entries: String = (0..100).map(|n| format!("#EXTINF:6.000,\nseg{n:05}.ts\n")).collect();
+        std::fs::write(dir.join("p1/index.m3u8"), format!("#EXTM3U\n{entries}")).unwrap();
+        seed(
+            &s,
+            &format!(
+                "INSERT INTO history(id, login, started_at, status, file) VALUES (1, 'vexa', 0, 'recording', '{}');
+                 INSERT INTO recording_parts(history_id, idx, dir, started_at) VALUES (1, 1, '{}', 0);",
+                dir.display(),
+                dir.join("p1").display()
+            ),
+        );
+        let ask = async |query: &str| call(&s, "GET", &format!("/history/1/live.m3u8{query}"), None, None).await.body;
+        let rest = ask("?_HLS_msn=99&_HLS_skip=YES").await;
+        assert!(
+            rest.contains("#EXT-X-SKIP:SKIPPED-SEGMENTS=93\n") && rest.contains("seg00093.ts") && !rest.contains("seg00092.ts"),
+            "{rest}"
+        );
+        // a player that knows nothing of it doesn't ask, and gets all of it
+        let whole = ask("").await;
+        assert!(!whole.contains("EXT-X-SKIP") && whole.contains("seg00000.ts") && whole.contains("seg00099.ts"));
     }
 
     #[tokio::test]
@@ -3385,6 +3434,42 @@ mod tests {
         assert_eq!(sso_callback(&s, None).await.header(header::LOCATION), "/");
         assert_eq!(one::<String>(&s, "SELECT role FROM users WHERE id = 'sso:u-1'"), "admin");
         assert!(watched_at().is_some());
+    }
+
+    #[tokio::test]
+    async fn chat_answers_have_their_lines_as_they_were_saved() {
+        let s = crate::test_state();
+        let video = test_dir("chat-lines").join("rec.mp4");
+        saved(&s, 1, "vexa", 1000, &video);
+        let plain = |t: i64, user: &str, color: &str, text: &str| json!({ "t": t, "user": user, "color": color, "text": text, "emotes": "", "badges": "" });
+        // names and texts whose JSON has escapes, a simulcast's Super Chat, one from before the start, and a line cut short
+        let quoted = plain(1_005_000, "Moss \"the\" Beard", "", "a \\ and a \"quote\"\tand 😀");
+        let colored = plain(1_003_000, "vexa", "#FF4500", "first");
+        let paid = json!({ "t": 1_006_000, "user": "@fan\\", "color": "", "text": ":wave:", "emotes": "", "badges": "member/1",
+            "src": "yt", "kind": "superchat", "amount": "CA$10.00", "emoji": { ":wave:": "https://img/wave" },
+            "badge": { "url": "https://img/1", "title": "Member" } });
+        let again = plain(1_007_000, "Moss \"the\" Beard", "", "again");
+        let early = plain(990_000, "early", "", "quote");
+        let text = [&quoted, &colored, &paid, &again, &early].map(|line| line.to_string()).join("\n") + "\n{\"t\":1008000,\"us";
+        std::fs::write(video.with_extension("chat.jsonl"), text).unwrap();
+
+        let shown = |at: f64, slot: Option<u32>, line: &serde_json::Value| {
+            let mut shown = line.clone();
+            shown["at"] = json!(at);
+            if let Some(slot) = slot {
+                shown["slot"] = json!(slot);
+            }
+            shown
+        };
+        let (colored, quoted) = (shown(3.0, None, &colored), shown(5.0, Some(1), &quoted));
+        let (paid, again) = (shown(6.0, Some(2), &paid), shown(7.0, Some(1), &again));
+        let get = async |path: &str| call(&s, "GET", &format!("/history/1/{path}"), None, None).await.json();
+        assert_eq!(get("chat?from=0&to=20").await, json!([colored, quoted, paid, again]));
+        assert_eq!(get("chat?from=6&to=6.5&earlier=1").await, json!([quoted, paid]));
+        assert_eq!(get("chat/search?q=quote").await, json!([quoted]));
+        assert_eq!(get("chat/search?q=the").await, json!([quoted, again])); // in the name
+        let heatmap = get("heatmap").await;
+        assert_eq!((&heatmap["counts"], &heatmap["paid"]), (&json!([4]), &json!([[6.0, "CA$10.00"]])));
     }
 
     #[tokio::test]
@@ -3887,6 +3972,10 @@ mod tests {
         }
         assert!(s.begin_progress(1, crate::Step::Clipping));
         assert_eq!(split().await, busy);
+        // nor another clip: the first to end would let a move or a cut start under the second, and the same range would go
+        // into the same file
+        let second = call(&s, "POST", "/history/1/clips", Some(json!({ "start": 1, "end": 5 })), None).await;
+        assert_eq!((second.status, second.body.as_str()), (StatusCode::CONFLICT, crate::storage::CLIPPING));
         s.end_progress(1, crate::Step::Clipping);
         assert_eq!(split().await.0, StatusCode::NO_CONTENT);
         assert_eq!(split().await, busy); // the cut itself

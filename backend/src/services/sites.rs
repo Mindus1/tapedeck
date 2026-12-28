@@ -55,9 +55,17 @@ pub fn without_secrets(address: &str) -> String {
     if shown.is_empty() { path.to_string() } else { format!("{path}?{}", shown.join("&")) }
 }
 
-/// What a tool said about `address`, as the log and a recording's error may have it.
-pub fn hide_secrets(said: &str, address: &str) -> String {
-    said.replace(address, &without_secrets(address))
+/// What a tool said about `address`, as the log and a recording's error may have it. The tools also name what they make of
+/// it, such as a playlist beside it with the same token, and the path and query alone: each word with a query goes
+/// `without_secrets`. A bracket or comma after an address goes with the secret it ends in, as they may be part of either.
+pub fn hide_secrets(said: &str, address: Option<&str>) -> String {
+    let said = address.map_or_else(|| said.to_string(), |address| said.replace(address, &without_secrets(address)));
+    let ends = |c: char| c.is_whitespace() || "\"'<>".contains(c);
+    let words = said.split_inclusive(ends).map(|word| {
+        let address = word.trim_end_matches(ends);
+        without_secrets(address) + &word[address.len()..]
+    });
+    words.collect()
 }
 
 /// The key's part after `web:`, readable in lists and folders: host, path and query (but no secret in it) in lower
@@ -815,7 +823,7 @@ async fn ask(s: &St, key: &str, slots: &Semaphore) -> (Instant, Answer) {
         stream_of(s, key, name, seen)
     });
     let answer = answer.map_err(|e| match e {
-        Error::Other(said) => Error::Other(hide_secrets(&said, &url)),
+        Error::Other(said) => Error::Other(hide_secrets(&said, Some(&url))),
         e => e,
     });
     (asked, answer)
@@ -1412,9 +1420,25 @@ pub mod tests {
         assert_eq!(without_secrets(address), "https://example.tv/Live?v=AbC");
         assert_eq!(without_secrets("https://example.tv/Live?token=S3cret"), "https://example.tv/Live");
         assert_eq!(
-            hide_secrets(&format!("error: No playable streams found on this URL: {address}"), address),
+            hide_secrets(&format!("error: No playable streams found on this URL: {address}"), Some(address)),
             "error: No playable streams found on this URL: https://example.tv/Live?v=AbC"
         );
+        // what a tool makes of the address: another file beside it, and the path alone, as requests says it
+        let derived = "[stream.hls][error] Unable to open URL: http://host/live/chunklist_b2000000.m3u8?token=S3cret&sid=1 (403 Client Error: \
+                       Forbidden for url: http://host/live/chunklist_b2000000.m3u8?sid=1&token=S3cret)";
+        let refused = "(HTTPConnectionPool(host='host', port=80): Max retries exceeded with url: /live/a.m3u8?list=1,2&token=S3cret (Caused by \
+                       url='http://host/k?key=S3cret', b))";
+        for address in [Some("http://host/live/index.m3u8?token=S3cret"), None] {
+            assert_eq!(
+                hide_secrets(derived, address),
+                "[stream.hls][error] Unable to open URL: http://host/live/chunklist_b2000000.m3u8?sid=1 (403 Client Error: \
+                 Forbidden for url: http://host/live/chunklist_b2000000.m3u8?sid=1"
+            );
+            assert_eq!(
+                hide_secrets(refused, address),
+                "(HTTPConnectionPool(host='host', port=80): Max retries exceeded with url: /live/a.m3u8?list=1,2 (Caused by url='http://host/k', b))"
+            );
+        }
     }
 
     #[tokio::test]

@@ -5,7 +5,7 @@ import { type AiSettings, api, type Extensions, type LogLevel, type NotifyTarget
 import { useT } from "../_lib/i18n";
 import type { Platform } from "../_lib/services";
 import { useActions } from "./actions";
-import { ActionButton, bar, button, Kbd } from "./ui";
+import { ActionButton, Bar, button, Kbd } from "./ui";
 import { loggingOut } from "./unsaved";
 
 // What the forms edit, per endpoint. Secrets start empty: empty keeps the saved one.
@@ -15,7 +15,7 @@ export type Forms = {
     client_secret: string;
     oauth_token: string;
     clear_oauth_token: boolean;
-    interval: number;
+    interval: string;
     unit: number; // 1 or 60: the interval is shown in seconds or minutes
     max_recordings: string; // "" = no limit
     download_rate_mb: string; // "" = no limit
@@ -58,7 +58,7 @@ function forms({ settings: s, ai, storage, notify, extensions }: Server): Forms 
       client_secret: "",
       oauth_token: "",
       clear_oauth_token: false,
-      interval: s.poll_interval_secs / unit,
+      interval: `${s.poll_interval_secs / unit}`,
       unit,
       max_recordings: s.max_recordings?.toString() ?? "",
       download_rate_mb: s.download_rate_mb?.toString() ?? "",
@@ -118,7 +118,7 @@ const SAVE: { [E in Endpoint]: [path: string, body: (f: Forms[E]) => unknown] } 
     "/settings",
     ({ interval, unit, max_recordings, download_rate_mb, ...f }) => ({
       ...f,
-      poll_interval_secs: interval * unit,
+      poll_interval_secs: Number(interval) * unit,
       max_recordings: orNull(max_recordings),
       download_rate_mb: orNull(download_rate_mb),
     }),
@@ -188,7 +188,7 @@ type DraftState = {
   edited: SectionId[];
   discard: () => void;
   forget: (extension: Platform) => void; // its unsaved settings
-  save: () => Promise<void>;
+  save: () => Promise<boolean>;
 };
 const DraftContext = createContext<DraftState | null>(null);
 
@@ -275,10 +275,8 @@ export function SaveBar({ labels }: { labels: Record<SectionId, string> }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [dirty]);
-  if (!dirty) return null;
   return (
-    <div className={bar}>
-      <p className="mr-auto text-sm text-fg-2">{t("Unsaved changes in {sections}", { sections: edited.map((s) => labels[s]).join(", ") })}</p>
+    <Bar text={dirty ? t("Unsaved changes in {sections}", { sections: edited.map((s) => labels[s]).join(", ") }) : null}>
       <button type="button" className={button.secondary} onClick={discard}>
         {t("Discard")}
       </button>
@@ -288,6 +286,6 @@ export function SaveBar({ labels }: { labels: Record<SectionId, string> }) {
           {t("Ctrl S")}
         </Kbd>
       </ActionButton>
-    </div>
+    </Bar>
   );
 }

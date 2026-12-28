@@ -119,6 +119,32 @@
   color-scheme: dark;
 }
 
+/* What covers the page's edges: a phone's top bar and tabs, and the bar at its foot while one is up (--bar, its height; see
+   Bar in ui.tsx). What gets the focus is scrolled clear of them, and the toasts stand above. On a screen too low for all of
+   that (a desktop's at 400 % zoom, a phone held sideways) the top bar scrolls away. */
+:root {
+  --top: 4rem;
+  --tabs: 4rem;
+  /* 1 rem is how far a bar and the toasts stand off the edge */
+  --foot: calc(var(--tabs) + 1rem + var(--bar, 0px));
+  scroll-padding-block: calc(var(--top) + 0.5rem) calc(var(--foot) + 0.5rem);
+}
+#toasts {
+  /* at the page's end a bar comes to rest 2 rem further up, above <main>'s padding */
+  bottom: calc(var(--foot) + min(var(--bar, 0px), 2.5rem));
+}
+@media (max-height: 25rem) {
+  :root {
+    --top: 0rem;
+  }
+}
+@media (width >= 48rem) {
+  :root {
+    --top: 0rem;
+    --tabs: 0rem;
+  }
+}
+
 /* Theater mode on the watch page: the app's navigation (data-nav in shell.tsx) makes way for the video.
    Outside a layer, so it wins over the display utilities on those elements. */
 body:has([data-theater]) [data-nav] {
@@ -137,6 +163,13 @@ body:has([data-theater]) [data-nav] {
   :focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+  /* over a picture of any brightness: white, with a dark edge inside it */
+  [data-controls] > :focus-visible,
+  [data-controls] > div > :focus-visible,
+  [data-volume] > :focus-visible {
+    outline-color: var(--fg);
+    box-shadow: 0 0 0 2px rgb(0 0 0 / 0.75);
   }
   /* headings share their lines evenly, and a paragraph doesn't end on a single word */
   h1,
@@ -189,6 +222,60 @@ body:has([data-theater]) [data-nav] {
    so it follows theater mode's scheme-dark. */
 .own-color {
   color: light-dark(var(--own-light), var(--own-dark));
+}
+
+/* Windows' high contrast and its like paint every background in the page's color and every transparent line in the text's.
+   What says something by its fill alone gets one of the system's colors here: the picked, pressed and current, and shapes
+   without text (switches, progress, seek bar, dots). Outside a layer, to win over the utilities. */
+@media (forced-colors: active) {
+  :is([aria-pressed="true"], [aria-selected="true"], [aria-current]:not([aria-pressed]), [role="radio"][aria-checked="true"], [role="switch"][aria-checked="true"]) {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+    & * {
+      color: inherit;
+      background-color: transparent;
+    }
+    & :is(.bg-accent, .bg-control, .bg-live, .bg-ok, .bg-warn, .bg-danger):empty {
+      background: HighlightText;
+    }
+  }
+  /* today among days to pick, which only looks picked once it is */
+  [aria-current="date"][aria-pressed="false"] {
+    text-decoration: underline;
+  }
+  [role="switch"] {
+    border: 1px solid ButtonText;
+  }
+  [role="switch"] > span {
+    background: ButtonText;
+  }
+  [role="switch"][aria-checked="true"] > span {
+    background: HighlightText;
+  }
+  /* a day that a rule repeats on */
+  .bg-accent-soft {
+    border-color: Highlight;
+  }
+  :is(.bg-control, .bg-live, .bg-ok, .bg-warn, .bg-danger):empty {
+    background: CanvasText;
+  }
+  .bg-accent:empty {
+    background: Highlight;
+  }
+  /* the tracks these fill */
+  .overflow-hidden.rounded-full {
+    outline: 1px solid CanvasText;
+  }
+  /* without the shade, which goes too, the controls would stand on the picture itself */
+  [data-controls] > * {
+    background: Canvas;
+  }
+  /* the outline that is there to fade in (flash) */
+  .outline-transparent:not([data-flash]) {
+    outline-style: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

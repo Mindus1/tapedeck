@@ -85,7 +85,7 @@ function SystemCard({ system, reload }: { system: System; reload: () => Promise<
               {/* Row gives its control all the width it asks for, so the limits leave the name its place: a button's confirm
                   step wraps its text instead */}
               <span className="flex flex-wrap items-center gap-2 text-sm text-fg-2 @xl:max-w-80 @xl:flex-nowrap @2xl:max-w-lg">
-                <span className="flex shrink-0 items-center gap-2">
+                <span className="flex items-center gap-2 wrap-anywhere @xl:shrink-0">
                   <StatusDot tone={tool.installed ? "ok" : tool.name === "whisper-cli" ? "off" : "danger"} />
                   {tool.installed ? (tool.version ?? t("Installed")) : t("Not installed")}
                 </span>
@@ -171,6 +171,8 @@ function Log() {
           <div
             ref={box}
             role="log"
+            // read by going there: said as they come, a screen reader would never be done with them
+            aria-live="off"
             aria-label={t("Latest log lines")}
             tabIndex={0}
             onScroll={(e) => (following.current = atEnd(e.currentTarget))}
@@ -215,6 +217,7 @@ function Log() {
 // LAN setup usually lacks).
 function Backup() {
   const { act } = useActions();
+  const { discard } = useSettingsDraft();
   const { t } = useT();
   const [mode, setMode] = useState<"export" | "import" | null>(null);
   const [password, setPassword] = useState("");
@@ -247,6 +250,8 @@ function Backup() {
         throw new Error(t("That file is not a settings export (no valid JSON)"));
       }
       await api<Settings>("/settings/import", "POST", { file: parsed, password: password || null });
+      // edits from before would be saved over what was imported
+      discard();
       return t("Settings imported");
     });
 
@@ -254,7 +259,9 @@ function Backup() {
   return (
     <div id="backup" className={`space-y-3 ${flash}`}>
       <div className="flex flex-wrap items-center gap-2">
-        <p className="mr-auto text-sm text-muted">{t("All settings as a file, to move them to another install.")}</p>
+        <p className="mr-auto text-sm text-muted">{t(
+          "All settings as a file, to move them to another install. Your channels with their schedules and rules, and the recordings, aren't in it: to keep those, back up the config folder and the recordings.",
+        )}</p>
         <span className="flex gap-2">
           <button type="button" className={button.secondary} aria-expanded={mode === "export"} onClick={() => toggle("export")}>
             {t("Export…")}

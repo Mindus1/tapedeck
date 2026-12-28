@@ -64,6 +64,7 @@ const de: Record<string, string> = {
   Activity: "Aktivität",
   Settings: "Einstellungen",
   Main: "Hauptmenü",
+  "Skip to content": "Zum Inhalt springen",
   Record: "Aufnehmen",
   "Ctrl K": "Strg K",
   "{n} recording": "Laufende Aufnahmen: {n}",
@@ -79,6 +80,9 @@ const de: Record<string, string> = {
   "Recordings take {size}": "Aufnahmen belegen {size}",
   "Trash: {size}": "Papierkorb: {size}",
   "Full in about {n} days at this rate": "In diesem Tempo in etwa {n} Tagen voll",
+  "Full in about a day at this rate": "In diesem Tempo in etwa einem Tag voll",
+  "Page not found": "Seite nicht gefunden",
+  "There is no page at this address.": "Unter dieser Adresse gibt es keine Seite.",
   "Logged in as admin": "Angemeldet als Admin",
   "Logged in as viewer": "Angemeldet als Zuschauer",
   "Logged in as {name}": "Angemeldet als {name}",
@@ -140,6 +144,7 @@ const de: Record<string, string> = {
   "Not watched": "Nicht gesehen",
   "Started watching": "Angefangen",
   "Watched {date}": "Gesehen: {date}",
+  "{percent}% watched": "Zu {percent} % gesehen",
   Watch: "Ansehen",
   Download: "Herunterladen",
   Restore: "Wiederherstellen",
@@ -147,6 +152,8 @@ const de: Record<string, string> = {
   "Remove entry from Tapedeck": "Eintrag aus Tapedeck entfernen",
   "Its chapters, transcript and watch position are removed too. The video file stays on disk.":
     "Kapitel, Transkript und Wiedergabeposition werden ebenfalls entfernt. Die Videodatei bleibt auf der Festplatte.",
+  "Their chapters, transcripts and watch positions are removed too. The video files stay on disk.":
+    "Kapitel, Transkripte und Wiedergabepositionen werden ebenfalls entfernt. Die Videodateien bleiben auf der Festplatte.",
   "Move to trash": "In den Papierkorb",
   "Move to archive": "Ins Archiv verschieben",
   "Queued for the archive folder": "Für den Archivordner eingereiht",
@@ -189,6 +196,7 @@ const de: Record<string, string> = {
   "Resume every stream": "Jeden Stream fortsetzen",
   "Resume planned days": "Geplante Tage fortsetzen",
   "Delete schedule": "Zeitplan löschen",
+  "Its running recording stops and is saved.": "Die laufende Aufnahme stoppt und wird gespeichert.",
   "Delete schedule: this stream": "Zeitplan löschen: dieser Stream",
   "Delete schedule: next stream": "Zeitplan löschen: nächster Stream",
   "Delete schedule: every stream": "Zeitplan löschen: jeder Stream",
@@ -382,6 +390,13 @@ const de: Record<string, string> = {
   "Resume now": "Jetzt fortsetzen",
   "Next: {day}": "Nächster Termin: {day}",
   "No planned day soon": "Demnächst kein geplanter Tag",
+  "Recording stopped, schedule removed": "Aufnahme gestoppt, Zeitplan entfernt",
+  "Recording stopped. “Every stream” and “Planned days” go on after the channel has been offline for 5 minutes.":
+    "Aufnahme gestoppt. „Jeder Stream“ und „Geplante Tage“ gehen weiter, nachdem der Kanal 5 Minuten offline war.",
+  "Not recorded: the rules leave out this category.": "Wird nicht aufgenommen: Die Regeln lassen diese Kategorie aus.",
+  "Not recorded: the title has a word the rules skip.": "Wird nicht aufgenommen: Im Titel steht ein Wort, das die Regeln überspringen.",
+  "Not recorded: it started outside the hours in the rules.": "Wird nicht aufgenommen: Der Stream begann außerhalb der Uhrzeiten in den Regeln.",
+  "Not recorded: today isn't a planned day.": "Wird nicht aufgenommen: Heute ist kein geplanter Tag.",
   "When they go live": "Sobald der Kanal live geht",
 
   // Library
@@ -409,6 +424,7 @@ const de: Record<string, string> = {
   // Channels
   Paused: "Pausiert",
   "Import followed channels": "Gefolgte Kanäle importieren",
+  "Search channels": "Kanäle suchen",
   "Show channels": "Kanäle anzeigen",
   View: "Ansicht",
   List: "Liste",
@@ -686,6 +702,7 @@ const de: Record<string, string> = {
   "Note (optional)": "Notiz (optional)",
   "Edit note": "Notiz bearbeiten",
   "Delete bookmark": "Lesezeichen löschen",
+  "Bookmark deleted": "Lesezeichen gelöscht",
   Delete: "Löschen",
   Gaps: "Lücken",
   "{time} missing": "{time} fehlen",
@@ -782,6 +799,18 @@ const de: Record<string, string> = {
     "Im Konfigurationsordner unter logs/: alle 5 MB eine neue Datei, dazu die drei davor.",
   "Download log": "Protokoll herunterladen",
   "Search settings": "Einstellungen durchsuchen",
+  // other words the settings search finds a setting by, not shown
+  "folder disk": "Ordner Laufwerk Festplatte",
+  "poll interval": "Abfrageintervall Intervall",
+  "limit at once": "Limit gleichzeitig",
+  "subtitles whisper": "Untertitel Whisper",
+  "messenger ntfy Discord Telegram webhook": "Messenger ntfy Discord Telegram Webhook",
+  "dark light mode": "dunkel hell Modus",
+  "export import restore": "exportieren importieren wiederherstellen",
+  "version Streamlink yt-dlp": "Version Streamlink yt-dlp",
+  "debug errors": "Debug Fehler",
+  "title category hours priority wait minimum length chat": "Titel Kategorie Uhrzeit Priorität warten Mindestlänge Chat",
+  "clean up delete old watched trash keep": "löschen alte gesehene Papierkorb behalten",
   "Works without setup": "Funktioniert ohne Einrichtung",
   "Works without setup · 1 channel": "Funktioniert ohne Einrichtung · 1 Kanal",
   "Works without setup · {n} channels": "Funktioniert ohne Einrichtung · {n} Kanäle",
@@ -939,6 +968,9 @@ const de: Record<string, string> = {
   "Disk space": "Speicherplatz",
   "Archive disk": "Archiv-Laufwerk",
   "{size} free · full in about {n} days": "{size} frei · voll in etwa {n} Tagen",
+  "{size} free · full in about a day": "{size} frei · voll in etwa einem Tag",
+  "{service} can't be checked, so its streams may be missed. {reason}":
+    "{service} lässt sich nicht prüfen, Streams können deshalb fehlen. {reason}",
   "Transcripts": "Transkripte",
   "whisper-cli isn't installed": "whisper-cli ist nicht installiert",
   "On this server · {model}": "Auf diesem Server · {model}",
@@ -974,8 +1006,8 @@ const de: Record<string, string> = {
   "Unit": "Einheit",
   "Record at most": "Höchstens aufnehmen",
   "streams at once": "Streams gleichzeitig",
-  "Empty: no limit. With the limit reached, a channel with a higher priority takes the place of the one with the lowest.":
-    "Leer: kein Limit. Ist das Limit erreicht, verdrängt ein Kanal mit höherer Priorität den mit der niedrigsten.",
+  "Empty: no limit. With the limit reached, a channel with a higher priority takes the place of the one with the lowest. Lowering it stops the recordings over it.":
+    "Leer: kein Limit. Ist das Limit erreicht, verdrängt ein Kanal mit höherer Priorität den mit der niedrigsten. Ein niedrigeres Limit stoppt die überzähligen Aufnahmen.",
   "Limit downloads to": "Downloads begrenzen auf",
   "MB/s": "MB/s",
   "For each VOD download and each backfill of missed parts, so several at once can add up. Live recording is never slowed. Empty: no limit.":
@@ -1126,7 +1158,7 @@ const de: Record<string, string> = {
   "Edit": "Bearbeiten",
   "Only for (nothing picked: all channels)": "Nur für (nichts gewählt: alle Kanäle)",
   "All {service} channels": "Alle {service}-Kanäle",
-  "Add a channel": "Kanal hinzufügen",
+  "Pick a channel": "Kanal auswählen",
   "Only {list}": "Nur {list}",
   "Remove {name}": "{name} entfernen",
   "Test sent": "Test gesendet",
@@ -1151,7 +1183,8 @@ const de: Record<string, string> = {
   "The push subscription's keys are not valid": "Die Schlüssel des Push-Abos sind nicht gültig",
   "Too many devices get notifications already": "Es bekommen schon zu viele Geräte Benachrichtigungen",
   "Wrong password": "Falsches Passwort",
-  "Twitch Client ID not set": "Keine Twitch-Client-ID eingetragen",
+  "Twitch isn't set up yet: enter its Client ID and Secret under Settings › Services › Twitch":
+    "Twitch ist noch nicht eingerichtet: Trag Client-ID und Secret unter Einstellungen › Dienste › Twitch ein",
   "Too many wrong passwords. Try again in 10 minutes.": "Zu viele falsche Passwörter. Versuch es in 10 Minuten noch einmal.",
   "This device gets no notifications": "Dieses Gerät bekommt keine Benachrichtigungen",
   "Another tab is still busy with this device's notifications":
@@ -1214,6 +1247,7 @@ const de: Record<string, string> = {
     "Entfernt beide Passwörter. Dann kann wieder jeder die App nutzen, der sie erreicht.",
   "Login turned off": "Anmeldung ausgeschaltet",
   "At least 8 characters": "Mindestens 8 Zeichen",
+  "Show password": "Passwort anzeigen",
   "Single sign-on (OIDC)": "Single Sign-on (OIDC)",
   "Log in through Authentik, Keycloak, Authelia or another OpenID Connect provider. Its groups decide who is admin and who can only watch. The admin password keeps working.":
     "Anmeldung über Authentik, Keycloak, Authelia oder einen anderen OpenID-Connect-Anbieter. Seine Gruppen entscheiden, wer Admin ist und wer nur zuschauen darf. Das Admin-Passwort funktioniert weiterhin.",
@@ -1255,8 +1289,8 @@ const de: Record<string, string> = {
   "Settings exported": "Einstellungen exportiert",
   "That file is not a settings export (no valid JSON)": "Diese Datei ist kein Einstellungs-Export (kein gültiges JSON)",
   "Settings imported": "Einstellungen importiert",
-  "All settings as a file, to move them to another install.":
-    "Alle Einstellungen als Datei, um sie in eine andere Installation zu übernehmen.",
+  "All settings as a file, to move them to another install. Your channels with their schedules and rules, and the recordings, aren't in it: to keep those, back up the config folder and the recordings.":
+    "Alle Einstellungen als Datei, um sie in eine andere Installation zu übernehmen. Deine Kanäle mit Zeitplänen und Regeln und die Aufnahmen sind nicht dabei: Sichere dafür den Konfigurationsordner und die Aufnahmen.",
   "Export…": "Exportieren…",
   "Import…": "Importieren…",
   "Settings file": "Einstellungsdatei",
@@ -1405,6 +1439,9 @@ const de: Record<string, string> = {
   "The extension's program stopped: {error}": "Das Programm der Erweiterung wurde beendet: {error}",
   "The extension's program can't start: {error}": "Das Programm der Erweiterung startet nicht: {error}",
   "{name} didn't answer": "{name} hat nicht geantwortet",
+  "{name} didn't answer: {error}": "{name} hat nicht geantwortet: {error}",
+  "Twitch API error {status}: {body}": "Twitch-API-Fehler {status}: {body}",
+  "Can't reach the server. Try again in a moment.": "Der Server ist nicht erreichbar. Versuch es gleich noch einmal.",
   "{name} can't check this channel": "{name} kann diesen Kanal nicht prüfen",
   "{name} keeps no past streams": "{name} behält keine vergangenen Streams",
   "{name} channels can't be twins": "{name}-Kanäle können nicht Teil eines Simulcasts sein",

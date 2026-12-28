@@ -17,7 +17,7 @@ Every color is a token, set once for both themes with `light-dark()`. The always
 | `bg`, `surface`, `raised` | Page background; cards, dialogs, menus; controls and boxes inside a card |
 | `border`, `border-strong` | Hairlines; a hovered control's border |
 | `fg`, `fg-2`, `muted` | Text: primary, secondary, and hints, meta and placeholders |
-| `control` | Shapes that carry a state: a toggle that's off, a dropdown's arrow, a status dot that's off |
+| `control` | Shapes that carry a state: a toggle that's off, the ring around the picked segment, a dropdown's arrow, a status dot that's off |
 | `image-edge` | A picture's edge against the surface around it (`imageEdge`): black in the light theme, white in the dark one, at 10 % |
 | `accent`, `accent-hover`, `accent-soft`, `accent-text` | The one accent: primary buttons, selection, focus, links. Violet unless picked under Settings › Appearance: `_lib/accent.ts` derives all four from the pick, moving its lightness until the contrast rules hold, and they're set on `<html>` |
 | `live` | A running recording |
@@ -90,28 +90,28 @@ From `ui.tsx`:
 |---|---|
 | `button.primary`, `.secondary`, `.danger`, `.small`, `.smallDanger` | Text buttons, with or without a leading icon. `aria-pressed` turns `secondary` and `small` into a toggle (accent border and tint). `danger` is a dialog's destructive answer |
 | `button.secondaryIcon`, `.smallIcon`, `.icon` | Icon-only buttons: square, as tall as a secondary or small button beside them, or unframed |
-| `ActionButton`, `SubmitButton`, `ConfirmButton`, `Menu` | Run an action (`SubmitButton`: the one its form's `useSubmit` runs) and show it running (see Loading). A confirm step can carry a short note (`confirm`) on what the action brings with it. A disabled menu item says why in a muted line under it (its `title`), once for neighbors with the same reason; it can still be focused, so the keyboard and screen readers get the reason too |
-| `field`, `Select`, `SearchField`, `checkbox`, `Toggle`, `Segmented` | Form controls. `Select` is the native select with the dropdown arrow; its width goes in `className` |
+| `ActionButton`, `SubmitButton`, `ConfirmButton`, `Menu` | Run an action (`SubmitButton`: the one its form's `useSubmit` runs) and show it running (see Loading). A confirm step can carry a short note (`confirm`) on what the action brings with it, and waits for its answer as long as the button has the focus. Where every row of a list has the same button, its `aria-label` adds the row's name ("Rename: First goal"; `ConfirmButton` takes it as `of`). A disabled menu item says why in a muted line under it (its `title`), once for neighbors with the same reason; it can still be focused, so the keyboard and screen readers get the reason too |
+| `field`, `Select`, `SearchField`, `checkbox`, `Toggle`, `Segmented` | Form controls. `Select` is the native select with the dropdown arrow; its width goes in `className`. The picked segment has a `control` ring: its fill alone is too close to the track's |
 | `radioKeys` | The arrow keys of radio buttons that aren't a `Segmented` (the transcription engines, as cards) |
 | `NumberWithUnit` | A number field with what it counts after it, a word or a `Select` of units, always the same width |
 | `Filter`, `MultiFilter`, `ServiceFilter`, `ResetFilters` | A list's filters: one value (a small `Select`), or several (a popover of checkboxes with All and None); `ServiceFilter` is the services one. `ResetFilters` follows them, shown only while they leave something out. More of them than a phone has room for go into a `FilterBar`, which folds them there behind a button that counts the active ones. It has the row under the page's title and buttons to itself and `ResetFilters` the right end of the list's first heading, so nothing moves as filters come and go |
 | `summary`, `disclosureArrow` | A disclosure (`<details className="group">`): its arrow points right and turns down while it's open. `Select` and `MultiFilter` draw a dropdown's arrow, which points down and turns up while the list is open |
-| `Card`, `Section`, `PageTitle`, `Row`, `Label` | Page structure. `PageTitle` names the browser's tab too; a page without one does it with `useTitle`. A `Row` goes by its card's width, not the screen's (`Card` is a container): label and control stand side by side from `@xl`, and a control's own width is written the same way (`@xl:w-56`). So do the rows of the channel list, the jobs and the settings' overview |
+| `Card`, `Section`, `PageTitle`, `Row`, `Label` | Page structure. `PageTitle` names the browser's tab too; a page without one does it with `useTitle`. A `Row` goes by its card's width, not the screen's (`Card` is a container): label and control stand side by side from `@xl`, and a control's own width is written the same way (`@xl:w-56`). So do the rows of the channel list, the jobs and the settings' overview. A `Row`'s label is its control's name, its hint the description |
 | `flash` | What the settings search outlines for a moment: `Row` has it, anything else with an `id` in the search's list adds it |
 | `Stat` | A number that sums something up, in a `<dl>`: its label, the number, and optionally a line under it that puts it in proportion |
 | `panel` | A card's frame, for lists and cards that aren't a `Card` |
 | `rows` | The hairlines between a list's rows |
 | `inset` | A box inside a card: a form that opens in place, help, the log |
 | `floating` | Menus and tooltips; anchored ones add `menu` |
-| `bar` | What rises at the foot of a page while something waits on the user: the settings' unsaved changes, recordings or channels picked |
+| `Bar` | What rises at the foot of a page while something waits on the user: the settings' unsaved changes, recordings or channels picked. The toasts stand above it |
 | `SelectBox`, `SelectionBar`, `useSelection` (selection.tsx) | Picking several items to act on all (admins): a checkbox per item, shown on hover or focus, while something is picked and where there is no hover; Shift picks a range, Escape lets go. The bar says how many, offers what fits at least one and says how many it did and left out. On a phone its actions scroll sideways in one row |
 | `Dialog` | Every modal dialog, which adds its own width, padding and margin. Escape, Cancel and a click on the backdrop close it; a press that starts or ends inside it doesn't. One holding changed input (`dirty`) asks "Discard your changes?" before a backdrop click drops it. It focuses what is marked `data-autofocus` (a player, so Space plays) instead of its first button. One without a Cancel has `DialogClose` in its header's corner |
 | `useUnsaved`, `UnsavedNote`, `useLeave` (unsaved.tsx) | A form with a Save button of its own. `useUnsaved` has the app ask before its edits are lost, whichever way the page is left; `UnsavedNote` stands beside Save while there are any and takes them back. Code that navigates by itself goes through `useLeave`; links need nothing |
-| Toasts (`act` and `toast` from `useActions`, actions.tsx) | What an action has to say once it is done: a message goes by itself, an error stays until it is closed. While a dialog is open they go into it, since nothing outside it can be reached |
-| `link`, `ExternalLink` | Text links; one opening another site shows the external icon |
+| Toasts (`act` and `toast` from `useActions`, actions.tsx) | What an action has to say once it is done: a message goes by itself (not from under the pointer or the focus), an error stays until it is closed, and the same words again replace the ones before. While a dialog is open they go into it, since nothing outside it can be reached |
+| `link`, `ExternalLink` | Text links, underlined inside a paragraph, where the color alone wouldn't tell them from the words around them; one opening another site shows the external icon |
 | `CopyButton` | Copies a text (a link, a snippet) and says "Copied" on itself for a moment; a refusal goes to its `onError` |
 | `Avatar`, `ChannelLink`, `ServiceIcons` | A channel: its picture (with its service's mark in the corner unless it is on Twitch), its name as a link to its page, and the marks of its service and its simulcast twins (`size-3.5`, each named for screen readers and in a tooltip). Where `ServiceIcons` sits next to the name, the avatar goes without its mark |
-| `badge`, `overlay`, `statusStyle`, `LiveBadge` | Chips; `overlay` for chips over a picture or video, 20 px tall |
+| `badge`, `overlay`, `statusStyle`, `LiveBadge` | Chips; `overlay` for chips over a picture or video, 20 px tall. What a chip explains in a tooltip stands in words on the page it is about (`EntryNotes` on a recording's), as a phone shows no tooltips |
 | `caption` | Small headings over a group |
 | `marked` | The words a search found, in the text it found them in (`<mark>`): Ctrl K's results, a chat's search |
 | `imageEdge` | The outline of a picture that stands on its own (an avatar, a thumbnail in a row), so a dark frame doesn't run into a dark surface. A card's thumbnail has the card's border |
@@ -161,9 +161,15 @@ In a player narrower than 640 px (a phone's, or a tablet's beside the sidebar) t
 
 **Align by eye.** Center what looks centered, not its box. The play triangle sits right of its box's middle; a leading icon's side of a button has 2 px less padding, as its glyph is inset; an icon beside the first line of a text block sits on that line, not on the block's middle. Every such nudge has a comment saying what it corrects.
 
-**Loading.** Whatever waits for data shows a skeleton in the shape of what comes, never a blank area, an empty box or an empty-state text that flashes. Skeletons appear only after 200 ms, so a quick answer shows nothing in between, and the content fades in once in their place. A reload for a changed filter keeps the old content, dimmed. A control shows its action running: `ActionButton` and its relatives disable themselves and, after 150 ms, put a spinner over the label, which stays in place so the button keeps its width and name.
+**Loading.** Whatever waits for data shows a skeleton in the shape of what comes, never a blank area, an empty box or an empty-state text that flashes. Skeletons appear only after 200 ms, so a quick answer shows nothing in between, and the content fades in once in their place. A reload for a changed filter keeps the old content, dimmed. A control shows its action running: `ActionButton` and its relatives ignore every further press (`aria-disabled`, as `disabled` would take the focus from them) and, after 150 ms, put a spinner over the label, which stays in place so the button keeps its width and name.
 
 **Motion as feedback.** Motion shows what changed: a menu opened, a button took the press, a progress bar moved. Nothing moves for its own sake.
+
+**The focus is never lost or hidden.** A control that goes away with what it did hands the keyboard's focus to what is nearest (`_lib/keep-focus.ts`, for every page); code that knows a better place focuses it. What sticks to the page's edges is in the scroll padding (`globals.css`), so Tab stops clear of it.
+
+**What changes is said.** A result that comes without the focus going to it is in a `role="status"`, an error in a `role="alert"`. A status that comes and goes keeps its element in the page and changes the text. What streams by (the chat, the log) isn't announced.
+
+**High contrast.** Windows' contrast themes drop every fill, so a state that is a fill, or a shape without text, gets a system color in the `forced-colors` block of `globals.css`. Its selectors go by ARIA states and the fills' tokens: a new control that sets its state in ARIA is covered.
 
 ## Charts
 

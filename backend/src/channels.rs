@@ -1,7 +1,7 @@
 //! What a channel is recorded under beyond its schedules: rules and options, the streams it announces, raids it sends
 //! viewers on to, and when it is usually live.
 
-use crate::{Platform, St, api, db, now, twitch};
+use crate::{Platform, St, api, db, now, plan::Plan, twitch};
 use jiff::{ZonedDateTime, civil::Date};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -68,6 +68,11 @@ pub struct Rules {
     pub transcode_same: Option<bool>,
 }
 
+/// A rule's minutes, 5 where it has none, in seconds: a year at most, so that a time they are added to can't overflow.
+fn wait_secs(minutes: Option<i64>) -> i64 {
+    minutes.unwrap_or(5).min(365 * 24 * 60) * 60
+}
+
 impl Rules {
     pub fn records_from_start(&self, login: &str) -> bool {
         self.from_start.unwrap_or(Platform::of(login).from_start())
@@ -86,7 +91,7 @@ impl Rules {
     }
 
     pub fn resume_secs(&self) -> i64 {
-        self.resume_minutes.unwrap_or(5) * 60
+        wait_secs(self.resume_minutes)
     }
 
     pub fn rank(&self) -> i64 {
@@ -98,7 +103,7 @@ impl Rules {
     }
 
     pub fn pause_secs(&self) -> i64 {
-        self.pause_minutes.unwrap_or(5) * 60
+        wait_secs(self.pause_minutes)
     }
 
     /// These rules with what they leave unset taken from `defaults`; categories and twins are the
@@ -176,12 +181,56 @@ pub fn valid_hours((from, to): (u32, u32)) -> bool {
     from <= 23 && to <= 24 && from != to
 }
 
-/// Whether a stream in `game` titled `title` that started in local `hour` (`start_hour`) may start a recording. A
-/// stream announced by EventSub has no game yet, so a category rule waits for the next poll.
+/// Whether a plan has the day it is `seen` on, or the day a stream began on when it is first seen after midnight.
+/// `announced`: the days the channel announced streams for.
+pub fn plan_has(plan: &Plan, announced: &[Date], started_at: &str, seen: &ZonedDateTime) -> bool {
+    let days = [Some(seen.date()), start_day(started_at, seen)];
+    days.iter().flatten().any(|day| plan.matches(*day) || (plan.announced && announced.contains(day)))
+}
+
+/// Which of a channel's rules, or its plan, leaves a stream out.
+#[derive(Serialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum LeftOut {
+    Category,
+    Title,
+    Hours,
+    Day,
+}
+
+/// The rule that keeps a stream in `game` titled `title` that started in local `hour` (`start_hour`) from starting a
+/// recording. A stream announced by EventSub has no game yet, so a category rule waits for the next poll.
+fn left_out_by_rules(r: &Rules, game: &str, title: &str, hour: u32) -> Option<LeftOut> {
+    if !r.games.is_empty() && !r.games.iter().any(|g| category_matches(g, game)) {
+        Some(LeftOut::Category)
+    } else if skip_word(r, title).is_some() {
+        Some(LeftOut::Title)
+    } else {
+        r.hours.filter(|h| !in_hours(hour, *h)).map(|_| LeftOut::Hours)
+    }
+}
+
 pub fn allows(r: &Rules, game: &str, title: &str, hour: u32) -> bool {
-    let game_ok = r.games.is_empty() || r.games.iter().any(|g| category_matches(g, game));
-    let hours_ok = r.hours.is_none_or(|h| in_hours(hour, h));
-    game_ok && skip_word(r, title).is_none() && hours_ok
+    left_out_by_rules(r, game, title, hour).is_none()
+}
+
+/// Why none of a channel's schedules starts a recording of its `stream`, as the recorder decides it (`recorder::step`): for
+/// its page, which shows the stream as live. None where one records whatever the rules say, or the user stopped it.
+pub fn left_out(
+    schedules: &[db::Schedule],
+    r: &Rules,
+    announced: &[Date],
+    stream: &twitch::StreamInfo,
+    seen: &ZonedDateTime,
+) -> Option<LeftOut> {
+    if schedules.is_empty() || schedules.iter().any(|sch| sch.once() || sch.paused()) {
+        return None;
+    }
+    let planned = |plan: &Plan| plan_has(plan, announced, &stream.started_at, seen);
+    if schedules.iter().all(|sch| sch.kind == "planned" && !sch.plan.as_ref().is_some_and(planned)) {
+        return Some(LeftOut::Day);
+    }
+    left_out_by_rules(r, &stream.game_name, &stream.title, start_hour(&stream.started_at, seen))
 }
 
 /// `*` in an entry stands for any text; without one the whole name has to match. Case is ignored for every letter.
@@ -540,6 +589,9 @@ mod tests {
         assert_eq!((r.exclude.clone(), r.min_minutes, r.chat(), r.resume_secs()), (vec!["rerun".to_string()], Some(5), false, 600));
         assert_eq!((r.pauses(), r.pause_secs()), (true, 120));
         assert_eq!((Rules::default().pauses(), Rules::default().pause_secs()), (false, 300));
+        // far more than anything goes on for: a year, which still adds up with a time
+        let endless = Rules { resume_minutes: Some(153_722_867_280_912_931), pause_minutes: Some(i64::MAX), ..Default::default() };
+        assert_eq!((endless.resume_secs(), endless.pause_secs()), (365 * 86400, 365 * 86400));
         assert!(r.track_titles() && !Rules::default().track_titles());
         assert_eq!(r.games, vec!["Chess".to_string()]); // categories are the channel's own
         assert_eq!((r.transcode, Rules { transcode: Some(true), ..Default::default() }.or(&defaults).transcode), (Some(false), Some(true)));
@@ -565,10 +617,13 @@ mod tests {
         };
         assert!(allows(&r, "elden ring", "Day 4, blind", 20));
         assert!(allows(&r, "Elden Ring", "late night", 1)); // the window wraps midnight
+        // the reason is what the channel's page says
+        let why = |game: &str, title: &str, hour| left_out_by_rules(&r, game, title, hour);
+        assert_eq!(why("Just Chatting", "Day 4", 20), Some(LeftOut::Category));
+        assert_eq!(why("Elden Ring", "RERUN of day 3", 20), Some(LeftOut::Title));
+        assert_eq!(why("Elden Ring", "Day 4", 12), Some(LeftOut::Hours));
+        assert_eq!(why("", "Day 4", 20), Some(LeftOut::Category)); // game not known yet: wait for the poll
         assert!(!allows(&r, "Just Chatting", "Day 4", 20));
-        assert!(!allows(&r, "Elden Ring", "RERUN of day 3", 20));
-        assert!(!allows(&r, "Elden Ring", "Day 4", 12));
-        assert!(!allows(&r, "", "Day 4", 20)); // game not known yet: wait for the poll
         assert_eq!(skip_word(&r, "RERUN of day 3"), Some("rerun"));
         // a running recording pauses for one only where the rules say so
         assert_eq!(pausing_word(&r, "RERUN of day 3"), None);

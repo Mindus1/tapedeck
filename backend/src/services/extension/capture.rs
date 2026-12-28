@@ -1,7 +1,7 @@
 //! An extension's program as `program capture`: one process for each part of a recording, its video on stdout as yt-dlp's.
 //! What it needs comes in over stdin, which stays open: closed, it ends the capture.
 
-use super::Program;
+use super::{Program, process::Seen};
 use crate::{St, logs::Logged, recorder};
 use serde_json::json;
 use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
@@ -104,28 +104,68 @@ pub async fn end(s: &St, key: &str, capture: &mut Child) {
 /// Whether a line of a capture's log asks for a new address instead, which is then on its way.
 pub fn asks_to_renew(s: &St, key: &str, line: &str) -> bool {
     let asks = line.starts_with('{') && serde_json::from_str::<serde_json::Value>(line).is_ok_and(|v| v["renew"] == true);
-    let first = |running: &mut Running| !std::mem::replace(&mut running.renewing, true);
-    if asks && s.extensions.captures.lock().unwrap().get_mut(key).is_some_and(first) {
+    let first = |running: &mut Running| (!std::mem::replace(&mut running.renewing, true)).then(|| running.tell.clone());
+    let asked = if asks { s.extensions.captures.lock().unwrap().get_mut(key).and_then(first) } else { None };
+    if let Some(asked) = asked {
         let (s, key) = (s.clone(), key.to_string());
         tokio::spawn(async move {
             // the one that is installed now, which an update may have changed
-            let renewed = match s.extensions.of_key(&key) {
+            let seen = match s.extensions.of_key(&key) {
                 Some(program) => program.renew(&s, &key).await,
                 None => None,
             };
-            if let Some(running) = s.extensions.captures.lock().unwrap().get_mut(&key) {
-                running.renewing = false;
-                let _ = running.tell.send(Control::Renewed(renewed));
-            }
+            renewed(&s, &key, &asked, seen);
         });
     }
     asks
 }
 
+/// Tells the capture that `asked` for a new address what came of it, if it still runs: the channel's next one may run by
+/// now, and would take an address it didn't ask for as the answer to its own request.
+fn renewed(s: &St, key: &str, asked: &mpsc::UnboundedSender<Control>, seen: Option<Seen>) {
+    let mut captures = s.extensions.captures.lock().unwrap();
+    let Some(running) = captures.get_mut(key).filter(|running| running.tell.same_channel(asked)) else { return };
+    running.renewing = false;
+    let address = match seen {
+        Some(Seen::Missing) => {
+            drop(captures);
+            return close(s, key);
+        }
+        Some(Seen::Live(_, capture)) => Some(capture),
+        _ => None,
+    };
+    let _ = running.tell.send(Control::Renewed(address));
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::{one, seed, services::extension::tests::scripted, until};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
+
+    #[tokio::test]
+    async fn an_address_reaches_only_the_capture_that_asked_for_it() {
+        let s = crate::test_state();
+        let live = |capture: &str| Some(Seen::Live(Default::default(), capture.into()));
+        let begin = || {
+            let (tell, told) = mpsc::unbounded_channel();
+            let running = Running { tell: tell.clone(), told: watch::Sender::new(false), renewing: true };
+            s.extensions.captures.lock().unwrap().insert("demo:a".into(), running);
+            (tell, told)
+        };
+        let (first, _told) = begin();
+        // it ended while its answer was on the way, and the channel's next capture has asked for an address of its own
+        let (second, mut told) = begin();
+        renewed(&s, "demo:a", &first, live("old"));
+        assert!(told.try_recv().is_err());
+        renewed(&s, "demo:a", &first, Some(Seen::Missing));
+        assert!(told.try_recv().is_err());
+        renewed(&s, "demo:a", &second, live("new"));
+        assert!(matches!(told.try_recv(), Ok(Control::Renewed(Some(address))) if address == "new"));
+        assert!(!s.extensions.captures.lock().unwrap()["demo:a"].renewing);
+        renewed(&s, "demo:a", &second, Some(Seen::Missing));
+        assert!(matches!(told.try_recv(), Ok(Control::Close)));
+    }
 
     /// A channel of `id` that is live, whose capture runs `code`; its recording's part folder.
     async fn recording(s: &crate::St, id: &str, code: &str) -> std::sync::Arc<super::Program> {

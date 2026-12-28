@@ -106,42 +106,60 @@ pub fn note(db: &rusqlite::Connection, job: &Job, arg: &impl serde::Serialize) -
 /// Queues a job unless one of the same kind for the same recording is already waiting or running; a transcode
 /// asked for by hand stands for the scheduled one too. A recording in the trash gets none.
 pub fn enqueue(s: &St, kind: &str, history_id: i64) -> rusqlite::Result<()> {
-    let added = s.db.lock().unwrap().execute(
-        "INSERT INTO jobs(kind, history_id, created_at, updated_at)
-         SELECT ?1, ?2, ?3, ?3 WHERE NOT EXISTS(
+    enqueue_all(s, kind, &[history_id])
+}
+
+/// `enqueue` for each of these recordings.
+pub fn enqueue_all(s: &St, kind: &str, history_ids: &[i64]) -> rusqlite::Result<()> {
+    let insert = "INSERT INTO jobs(kind, history_id, arg, created_at, updated_at)
+         SELECT ?1, ?2, ?3, ?4, ?4 WHERE NOT EXISTS(
             SELECT 1 FROM jobs WHERE (kind = ?1 OR (?1 = 'transcode' AND kind = 'transcode_now'))
               AND history_id = ?2 AND state IN ('queued', 'running'))
-         AND NOT EXISTS(SELECT 1 FROM history WHERE id = ?2 AND deleted_at IS NOT NULL)",
-        params![kind, history_id, now()],
-    )?;
-    if added > 0 {
-        queued(s, kind, history_id);
-    }
-    Ok(())
+         AND NOT EXISTS(SELECT 1 FROM history WHERE id = ?2 AND deleted_at IS NOT NULL)";
+    add(s, kind, history_ids, None, insert).map(drop)
 }
 
 /// Queues a job with an `arg` for a recording that has no other waiting or running, and says whether it did: what it is
 /// told (a position in the video) may not hold after another one.
 pub fn enqueue_with(s: &St, kind: &str, history_id: i64, arg: &str) -> rusqlite::Result<bool> {
-    let added = s.db.lock().unwrap().execute(
-        concat!(
-            "INSERT INTO jobs(kind, history_id, arg, created_at, updated_at)
-             SELECT ?1, ?2, ?3, ?4, ?4 WHERE NOT EXISTS(SELECT 1 FROM jobs WHERE history_id = ?2 AND state IN ('queued', 'running'))
-               AND NOT EXISTS(SELECT 1 FROM history WHERE id = ?2 AND deleted_at IS NOT NULL) AND NOT ",
-            cut_pending!("?2")
-        ),
-        params![kind, history_id, arg, now()],
-    )?;
-    if added > 0 {
-        queued(s, kind, history_id);
-    }
-    Ok(added > 0)
+    Ok(enqueue_all_with(s, kind, &[history_id], arg)? == 1)
 }
 
-fn queued(s: &St, kind: &str, history_id: i64) {
-    info!("queued {kind} for recording {history_id}");
+/// `enqueue_with` for each of these recordings; how many of them got the job.
+pub fn enqueue_all_with(s: &St, kind: &str, history_ids: &[i64], arg: &str) -> rusqlite::Result<usize> {
+    let insert = concat!(
+        "INSERT INTO jobs(kind, history_id, arg, created_at, updated_at)
+         SELECT ?1, ?2, ?3, ?4, ?4 WHERE NOT EXISTS(SELECT 1 FROM jobs WHERE history_id = ?2 AND state IN ('queued', 'running'))
+           AND NOT EXISTS(SELECT 1 FROM history WHERE id = ?2 AND deleted_at IS NOT NULL) AND NOT ",
+        cut_pending!("?2")
+    );
+    add(s, kind, history_ids, Some(arg), insert)
+}
+
+/// Runs `insert` for each recording in one commit, as each commit waits for the disk with the database locked: a whole
+/// Library's, one by one, took minutes. How many jobs that added.
+fn add(s: &St, kind: &str, history_ids: &[i64], arg: Option<&str>, insert: &str) -> rusqlite::Result<usize> {
+    let mut added = Vec::new();
+    {
+        let db = s.db.lock().unwrap();
+        let tx = db.unchecked_transaction()?;
+        let mut insert = tx.prepare_cached(insert)?;
+        for id in history_ids {
+            if insert.execute(params![kind, id, arg, now()])? > 0 {
+                added.push(id);
+            }
+        }
+        drop(insert);
+        tx.commit()?;
+    }
+    match added[..] {
+        [] => return Ok(0),
+        [id] => info!("queued {kind} for recording {id}"),
+        _ => info!("queued {kind} for {} recordings", added.len()),
+    }
     s.changed("jobs");
     s.jobs_wake.notify_waiters();
+    Ok(added.len())
 }
 
 /// A recording going to the trash takes its jobs along: the waiting and failed ones go (what they cost stays booked,
@@ -436,6 +454,23 @@ mod tests {
     }
 
     #[test]
+    fn queues_many_with_one_change() {
+        let s = crate::test_state();
+        crate::seed(&s, "INSERT INTO history(id, login, started_at, status, deleted_at) VALUES (4, 'chan', 0, 'done', 1)");
+        enqueue(&s, "previews", 2).unwrap();
+        let mut events = s.events.subscribe();
+        // one that has it, one named twice and one in the trash
+        super::enqueue_all(&s, "previews", &[1, 2, 3, 3, 4]).unwrap();
+        assert_eq!(crate::all::<i64>(&s, "SELECT history_id FROM jobs ORDER BY id"), [2, 1, 3]);
+        assert_eq!((events.try_recv().is_ok(), events.try_recv().is_err()), (true, true));
+        // none of them is free for a job that wants its recording to itself, and that changes nothing
+        assert_eq!(super::enqueue_all_with(&s, "relayout", &[1, 2, 5], "{}").unwrap(), 1);
+        events = s.events.subscribe();
+        assert_eq!(super::enqueue_all_with(&s, "relayout", &[1, 2, 5], "{}").unwrap(), 0);
+        assert!(events.try_recv().is_err());
+    }
+
+    #[test]
     fn claims_each_job_once_and_requeues_interrupted_ones() {
         let s = crate::test_state();
         enqueue(&s, "previews", 1).unwrap();
@@ -532,14 +567,7 @@ mod tests {
 
     #[test]
     fn looks_for_a_job_without_going_through_all_of_them_for_each() {
-        let db = crate::db::test_db();
-        let plan: Vec<String> = db
-            .prepare(&format!("EXPLAIN QUERY PLAN {}", super::CLAIMABLE))
-            .unwrap()
-            .query_map([], |r| r.get("detail"))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
+        let plan = crate::plan_of(&crate::db::test_db(), super::CLAIMABLE);
         assert!(plan.iter().any(|step| step.contains("SUBQUERY")) && !plan.iter().any(|step| step.contains("CORRELATED")), "{plan:#?}");
     }
 
@@ -602,7 +630,7 @@ mod tests {
 
         run(&s, Job { id: 2, ..crate::job("redownload", 1) }).await;
         let (state, attempts, error, not_before) = job_row(&s, 2);
-        assert_eq!((state.as_str(), attempts, error.as_deref()), ("queued", 1, Some("Twitch Client ID not set")));
+        assert_eq!((state.as_str(), attempts, error.as_deref()), ("queued", 1, Some(crate::twitch::NOT_SET_UP)));
         assert!(not_before >= crate::now() + retry_delay(1) - 5);
         crate::seed(&s, "UPDATE jobs SET attempts = 4 WHERE id = 2");
         run(&s, Job { id: 2, ..crate::job("redownload", 1) }).await;

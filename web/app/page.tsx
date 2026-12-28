@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, type ReactNode, useCallback, useEffect, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect } from "react";
 import { useActions } from "./_components/actions";
 import { ActivityList, ActivitySkeleton } from "./_components/activity-list";
 import { cardGrid, CardsSkeleton, EntryThumbnail, entryMenu, RecordingCard, runningEntry, skipFetch, stopRecording, videoCard } from "./_components/entry";
 import { PlayIcon, PlusIcon } from "./_components/icons";
 import { type ChannelGroup, groupSchedules, resumeSchedule, ScheduleChip } from "./_components/schedules";
+import { FailingServices } from "./_components/settings-overview";
 import { Setup } from "./_components/setup";
 import { useShell } from "./_components/shell";
 import { ActionButton, Avatar, button, ChannelLink, Empty, link, LiveDot, Menu, Notice, PageTitle, panel, rows, RowsSkeleton, Section, Skeleton } from "./_components/ui";
@@ -14,20 +15,20 @@ import { type Activity, type Announced, api, type HistoryEntry, type NowLayout, 
 import { announcedText, channelHref, clock, dayLabel, duration, isoDate, liveHref, size, usualText, watchHref } from "./_lib/format";
 import { useT } from "./_lib/i18n";
 import { arrange, type NowSection } from "./_lib/now-layout";
-import { useLive, useNow } from "./_lib/use-live";
+import { useKept, useLive, useNow } from "./_lib/use-live";
 
 export default function NowPage() {
   const { settings, me, openRecord } = useShell();
   const { t } = useT();
-  const [recordings, setRecordings] = useState<Recording[]>([]);
-  const [schedules, setSchedules] = useState<Schedule[]>([]);
-  const [recent, setRecent] = useState<HistoryEntry[]>([]);
-  const [watching, setWatching] = useState<HistoryEntry[]>([]);
+  const [recordings, setRecordings] = useKept<Recording[]>("now.recordings", []);
+  const [schedules, setSchedules] = useKept<Schedule[]>("now.schedules", []);
+  const [recent, setRecent] = useKept<HistoryEntry[]>("now.recent", []);
+  const [watching, setWatching] = useKept<HistoryEntry[]>("now.watching", []);
   // null until they are in, so Up next doesn't say "When they go live" first
-  const [hints, setHints] = useState<Hints | null>(null);
-  const [activity, setActivity] = useState<Activity[]>([]);
-  const [layout, setLayout] = useState<NowLayout | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [hints, setHints] = useKept<Hints | null>("now.hints", null);
+  const [activity, setActivity] = useKept<Activity[]>("now.activity", []);
+  const [layout, setLayout] = useKept<NowLayout | null>("now.layout", null);
+  const [loaded, setLoaded] = useKept("now.loaded", false);
 
   const load = useCallback(async () => {
     const [r, c, h, a, w, l] = await Promise.all([
@@ -49,9 +50,11 @@ export default function NowPage() {
     setActivity(a.slice(0, 8));
     setLayout(l);
     setLoaded(true);
-  }, []);
-  // file sizes grow without events, so poll a little more often here
-  const error = useLive(load, ["recordings", "history", "schedules", "activity", "layout"], 5_000);
+  }, [setRecordings, setSchedules, setRecent, setWatching, setHints, setActivity, setLayout, setLoaded]);
+  const error = useLive(load, ["recordings", "history", "schedules", "activity", "layout"]);
+  // the running recordings' sizes grow without events, so these are asked for more often
+  const loadRunning = useCallback(async () => setRecordings(await api<Recording[]>("/recordings")), [setRecordings]);
+  useLive(loadRunning, [], 5_000);
   const waiting = groupSchedules(schedules.filter((s) => !s.recording));
   // a fresh install: no credentials yet, or nothing scheduled or recorded so far
   const fresh = settings && loaded && schedules.length === 0 && recent.length === 0;
@@ -160,6 +163,7 @@ export default function NowPage() {
     <>
       <PageTitle>{t("Now")}</PageTitle>
       {error && <Notice ok={false} text={error} />}
+      <FailingServices />
       {fresh && me?.role === "admin" && openRecord && <Setup settings={settings} onRecord={openRecord} />}
       {order
         .filter((section) => !hidden.includes(section))
@@ -174,15 +178,17 @@ export default function NowPage() {
 // more are plain cards.
 function LiveCard({ r }: { r: Recording }) {
   const { act } = useActions();
-  const admin = useShell().me?.role !== "viewer";
+  const { admin } = useShell();
   const { t, lang } = useT();
-  const stop = (remove = false) => act(() => stopRecording(r.login, remove));
+  const stop = (remove = false) => act(() => stopRecording(r.login, t, remove));
   // the server leaves out a start it can't trust (a stream running for days, another site's)
   const startDelay = r.stream_started_at != null ? r.started_at - r.stream_started_at : null;
   return (
     // only its thumbnail is a link, so its border doesn't change on hover
     <article className={`animate-fade ${videoCard} border-border lg:flex-row`}>
-      <Link href={liveHref(r.history_id)} aria-label={t("Watch {name} live", { name: r.display_name })} className="lg:w-1/2">
+      <Link href={liveHref(r.history_id)} className="lg:w-1/2">
+        {/* before the chips on the picture, which say its state */}
+        <span className="sr-only">{t("Watch {name} live", { name: r.display_name })}</span>
         <EntryThumbnail h={runningEntry(r)} />
       </Link>
       {/* min-w-0: a long title, kept on one line, would otherwise squeeze the preview beside it */}
@@ -280,7 +286,7 @@ type Hints = { usual: Record<string, Usual>; announced: Record<string, Announced
 // they usually go live.
 function UpNext({ groups, hints }: { groups: ChannelGroup[]; hints: Hints | null }) {
   const { act } = useActions();
-  const admin = useShell().me?.role !== "viewer";
+  const { admin } = useShell();
   const { t, lang } = useT();
   const nextDays = useNextPlannedDays(groups);
   const resume = (s: Schedule) =>
@@ -295,6 +301,8 @@ function UpNext({ groups, hints }: { groups: ChannelGroup[]; hints: Hints | null
         const planned = nextDays?.[g.login];
         const announced = hints?.announced[g.login]?.[0];
         const usual = hints?.usual[g.login];
+        // when it usually streams says nothing where only planned days are recorded and none is left
+        const idle = planned === null && g.schedules.every((s) => s.kind === "planned");
         return (
           <li key={g.login} className="flex items-center gap-3 px-4 py-3">
             <Avatar src={g.profile_image_url} name={g.display_name} login={g.login} className="size-9 text-sm" />
@@ -309,7 +317,7 @@ function UpNext({ groups, hints }: { groups: ChannelGroup[]; hints: Hints | null
                 </div>
               </div>
               {paused && admin ? (
-                <ActionButton className={button.small} onClick={() => resume(paused)}>
+                <ActionButton className={button.small} aria-label={`${t("Resume now")}: ${g.display_name}`} onClick={() => resume(paused)}>
                   {t("Resume now")}
                 </ActionButton>
               ) : (
@@ -318,12 +326,12 @@ function UpNext({ groups, hints }: { groups: ChannelGroup[]; hints: Hints | null
                   <span className="text-sm text-muted">
                     {planned
                       ? t("Next: {day}", { day: planned })
-                      : announced
-                        ? announcedText(announced, t, lang)
-                        : usual
-                          ? usualText(usual, t)
-                          : planned === null
-                            ? t("No planned day soon")
+                      : idle
+                        ? t("No planned day soon")
+                        : announced
+                          ? announcedText(announced, t, lang)
+                          : usual
+                            ? usualText(usual, t)
                             : t("When they go live")}
                   </span>
                 )
@@ -340,7 +348,7 @@ function UpNext({ groups, hints }: { groups: ChannelGroup[]; hints: Hints | null
 function useNextPlannedDays(groups: ChannelGroup[]) {
   const { t, lang } = useT();
   // null until the first answer
-  const [days, setDays] = useState<Record<string, string | null> | null>(null);
+  const [days, setDays] = useKept<Record<string, string | null> | null>("now.days", null);
   const plans = JSON.stringify(groups.flatMap((g) => g.schedules.filter((s) => s.plan && !s.paused).map((s) => [s.login, s.plan])));
   // asked again on a page still open the next day
   const from = isoDate(new Date(useNow(60_000) * 1000));
@@ -357,20 +365,20 @@ function useNextPlannedDays(groups: ChannelGroup[]) {
     return () => {
       current = false;
     };
-  }, [plans, from, t, lang]);
+  }, [plans, from, t, lang, setDays]);
   return days;
 }
 
 // A row of video cards; running ones count their length by the second.
 function Cards({ entries }: { entries: HistoryEntry[] }) {
   const { act } = useActions();
-  const { me } = useShell();
+  const { admin } = useShell();
   const { t } = useT();
   return (
-    <div className={`animate-fade ${cardGrid}`}>
+    <ul className={`animate-fade ${cardGrid}`}>
       {entries.map((h) => (
-        <RecordingCard key={h.id} h={h} menu={entryMenu(h, act, t, me?.role !== "viewer")} />
+        <RecordingCard key={h.id} h={h} menu={entryMenu(h, act, t, admin)} />
       ))}
-    </div>
+    </ul>
   );
 }

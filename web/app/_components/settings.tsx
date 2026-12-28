@@ -80,7 +80,7 @@ export function RecordingSection({ settings }: { settings: Settings }) {
               min={f.unit === 60 ? 1 : 10}
               max={86400 / f.unit}
               value={f.interval}
-              onChange={(e) => patch("settings", { interval: Number(e.target.value) })}
+              onChange={(e) => patch("settings", { interval: e.target.value })}
               unit={
                 <Select aria-label={t("Unit")} value={f.unit} onChange={(e) => patch("settings", { unit: Number(e.target.value) })}>
                   <option value={1}>{t("seconds")}</option>
@@ -92,7 +92,7 @@ export function RecordingSection({ settings }: { settings: Settings }) {
           <Row
             id="max_recordings"
             label={t("Record at most")}
-            hint={t("Empty: no limit. With the limit reached, a channel with a higher priority takes the place of the one with the lowest.")}
+            hint={t("Empty: no limit. With the limit reached, a channel with a higher priority takes the place of the one with the lowest. Lowering it stops the recordings over it.")}
           >
             <NumberWithUnit
               min={1}

@@ -56,6 +56,8 @@ function Connect({ settings }: { settings: Settings }) {
   const [clientId, setClientId] = useState(settings.client_id);
   const [secret, setSecret] = useState("");
   const [path, setPath] = useState(settings.download_path);
+  // the folder alone, for whoever records from another service
+  const folder = !clientId.trim() && !secret.trim() && path !== settings.download_path;
   const save = () =>
     act(async () => {
       await api("/settings", "PUT", {
@@ -65,7 +67,7 @@ function Connect({ settings }: { settings: Settings }) {
         poll_interval_secs: settings.poll_interval_secs,
         download_path: path,
       });
-      return t("Twitch connected");
+      return folder ? t("Settings saved") : t("Twitch connected");
     });
   const [saving, onSubmit] = useSubmit(() => save());
   return (
@@ -76,8 +78,8 @@ function Connect({ settings }: { settings: Settings }) {
           <FolderField label={t("Save recordings in")} required value={path} onChange={setPath} />
         </Row>
       </div>
-      <SubmitButton className={`${button.primary} mt-4`} running={saving} disabled={!clientId.trim() || (!secret.trim() && !settings.client_secret_set)}>
-        {t("Connect")}
+      <SubmitButton className={`${button.primary} mt-4`} running={saving} disabled={!folder && (!clientId.trim() || (!secret.trim() && !settings.client_secret_set))}>
+        {folder ? t("Save") : t("Connect")}
       </SubmitButton>
     </form>
   );

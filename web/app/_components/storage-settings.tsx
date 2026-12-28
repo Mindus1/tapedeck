@@ -87,7 +87,7 @@ export function LibrarySection({ storage }: { storage: StorageSettings }) {
             </Select>
           </Row>
           {f.transcode_when === "night" && (
-            <Row id="transcode_hours" label={t("Between")} hint={t("Local time. A window like 22 to 6 runs past midnight.")}>
+            <Row id="transcode_hours" group label={t("Between")} hint={t("Local time. A window like 22 to 6 runs past midnight.")}>
               <div className="flex items-center gap-2 @xl:w-56">
                 <input
                   className={field}
@@ -132,7 +132,6 @@ export function LibrarySection({ storage }: { storage: StorageSettings }) {
                 >
                   <input
                     className={`${field} font-mono`}
-                    aria-label={t("Quality arguments for ffmpeg")}
                     placeholder={storage.encoder_args[picked]}
                     value={f.transcode_args}
                     onChange={(e) => patch("storage", { transcode_args: e.target.value })}

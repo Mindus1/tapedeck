@@ -13,10 +13,10 @@ Without an action, a menu. Actions:
                     one (v1.2.3), or to main, the development version, and follow it.
                     An older version doesn't open a newer one's database
   logs      follow the log (Ctrl+C to stop)
-  restart   restart the service
+  restart   restart the service; --yes also while something is recorded
   settings  port and timezone
   backup    copy the database to /root
-  uninstall remove Tapedeck from this container
+  uninstall remove Tapedeck from this container; --yes doesn't ask and keeps the database
 
 Recordings (ids from list):
   list                       what is being recorded or saved, and the latest saved recordings
@@ -55,6 +55,9 @@ recordings() {
   . "$conf"
   exec "$dir/backend/target/release/$service" "$@"
 }
+
+# supervise-daemon counts as started even while the server under it keeps crashing, so this asks the server
+answers() { (recordings list) >/dev/null 2>&1; }
 
 # the branch it follows, or the tag it stays on
 on() { git -C "$dir" branch --show-current | grep . || git -C "$dir" describe --tags --exact-match 2>/dev/null || true; }
@@ -105,7 +108,9 @@ manage() {
 }
 
 status() {
-  if rc-service $service status >/dev/null 2>&1; then state="${green}running${reset}"; else state="${red}stopped${reset}"; fi
+  if answers; then state="${green}running${reset}"
+  elif rc-service $service status >/dev/null 2>&1; then state="${red}not answering${reset}, see tapedeck logs"
+  else state="${red}stopped${reset}"; fi
   recordings=$(query "SELECT value FROM settings WHERE key = 'download_path'")
   # the folder appears with the first recording; until then its disk is the parent's
   disk=${recordings:-/}
@@ -125,6 +130,15 @@ restart() {
     return
   fi
   run "Restarting Tapedeck" rc-service $service restart
+  tries=60
+  until answers; do
+    tries=$((tries - 1))
+    [ "$tries" -gt 0 ] || {
+      tail -n 15 /var/log/$service.log >&2
+      fail "$service did not start, see /var/log/$service.log"
+    }
+    sleep 1
+  done
   ok "restarted"
 }
 
@@ -146,8 +160,7 @@ backup() {
 settings() {
   bind=$(setting BIND)
   port=$(ask "Port of the web UI" "${bind##*:}")
-  case $port in '' | *[!0-9]*) fail "$port is not a port" ;; esac
-  if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then fail "$port is not a port"; fi
+  is_port "$port" || fail "$port is not a port"
   zone=$(ask "Timezone (names recordings, sets the night for transcodes)" "$(cat /etc/timezone 2>/dev/null || echo UTC)")
   [ -f "/usr/share/zoneinfo/$zone" ] || fail "$zone is not a timezone, try one like Europe/Berlin"
   sed -i "s|^export BIND=.*|export BIND=${bind%:*}:$port|" "$conf"
@@ -161,7 +174,8 @@ uninstall() {
   confirm "Remove Tapedeck from this container? Recordings stay where they are." || return 0
   config=$(setting CONFIG_DIR)
   keep_db=yes
-  if confirm "Also delete the database (settings, schedules, history) in $config?"; then keep_db=; fi
+  # --yes is for the removal, not for losing what can't be put back
+  if [ -z "${yes:-}" ] && confirm "Also delete the database (settings, schedules, history) in $config?"; then keep_db=; fi
   rc-service $service stop >/dev/null 2>&1 || true
   rc-update del $service default >/dev/null 2>&1 || true
   rm -f /etc/init.d/$service /etc/conf.d/$service /etc/logrotate.d/$service /var/log/$service.log* /usr/bin/$service
@@ -182,7 +196,7 @@ menu() {
       Recordings) manage ;;
       Update) (choose_update) || true ;;
       Logs) logs ;;
-      Restart) restart ;;
+      Restart) (restart) || true ;;
       Settings) (settings) || true ;;
       "Back up the database") backup ;;
       Uninstall) uninstall ;;
@@ -194,6 +208,7 @@ menu() {
   done
 }
 
+case ${2:-} in -y | --yes) yes=1 ;; esac
 case ${1:-} in
   "") menu ;;
   status) status ;;

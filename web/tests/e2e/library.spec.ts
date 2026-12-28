@@ -662,3 +662,11 @@ test("on a phone the bar over picked recordings leaves the list in view", async 
   expect(armed.x).toBeGreaterThanOrEqual(edge.x + 16);
   expect(armed.x + armed.width).toBeLessThanOrEqual(edge.x + edge.width - 16);
 });
+
+test("removing the entries of several recordings speaks of all of them", async ({ page }) => {
+  for (const title of ["Plural one", "Plural two"]) seedRecording({ title });
+  await page.goto("/library?q=Plural");
+  for (const title of ["Plural one", "Plural two"]) await page.getByRole("checkbox", { name: `Select ${title}` }).check();
+  await page.getByRole("region", { name: "Selection" }).getByRole("button", { name: "Remove entry from Tapedeck" }).click();
+  await expect(page.getByText(/^Their chapters, transcripts and watch positions are removed too\. The video files stay on disk\./)).toBeVisible();
+});

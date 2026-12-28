@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useRef, useState } from "react";
 import { api, type ChannelResult, type Policy, type Retention, type Rules, type RulesWithDefaults, type StorageSettings, type Transcoding } from "../_lib/api";
 import { serverText, twinInput } from "../_lib/format";
 import { type T, useT } from "../_lib/i18n";
-import { useLive } from "../_lib/use-live";
+import { useKept, useLive } from "../_lib/use-live";
 import { can, channelUrlText, type Platform, platformOf, serviceName } from "../_lib/services";
 import { useActions } from "./actions";
 import { ChevronIcon, SearchIcon } from "./icons";
@@ -10,7 +10,7 @@ import { ChannelOption } from "./record-dialog";
 import { useShell } from "./shell";
 import { UnsavedNote, useUnsaved } from "./unsaved";
 import { CODECS } from "./storage-settings";
-import { ActionButton, button, Card, disclosureArrow, field, Label, Notice, panel, Select, Skeleton, SubmitButton, summary, useSubmit } from "./ui";
+import { ActionButton, button, Card, disclosureArrow, field, flash, Label, Notice, panel, Select, Skeleton, SubmitButton, summary, useSubmit } from "./ui";
 
 const list = (text: string) =>
   text
@@ -21,11 +21,11 @@ const list = (text: string) =>
 // When an every-stream or planned schedule of the channel may start a recording, and what comes with it.
 export function ChannelRules({ login, name }: { login: string; name: string }) {
   const path = `/channels/${encodeURIComponent(login)}/rules`;
-  const [loaded, setLoaded] = useState<[RulesWithDefaults, StorageSettings] | null>(null);
+  const [loaded, setLoaded] = useKept<[RulesWithDefaults, StorageSettings] | null>(path, null);
   // this server's encoders
   const load = useCallback(
     async () => setLoaded(await Promise.all([api<RulesWithDefaults>(path), api<StorageSettings>("/storage/settings")])),
-    [path],
+    [path, setLoaded],
   );
   const error = useLive(load, ["schedules", "settings"]);
   const [open, setOpen] = useState<string[]>([]);
@@ -53,13 +53,13 @@ export function ChannelRules({ login, name }: { login: string; name: string }) {
 
 // A service's defaults for what its channels' rules and cleanup rules leave unset.
 export function ServiceDefaults({ platform }: { platform: Platform }) {
-  const [loaded, setLoaded] = useState<[Rules, Policy, StorageSettings] | null>(null);
+  const [loaded, setLoaded] = useState<[Rules, Policy & { expired_now: number }, StorageSettings] | null>(null);
   const load = useCallback(
     async () =>
       setLoaded(
         await Promise.all([
           api<Rules>(`/services/${platform}/rules`),
-          api<Policy>(`/services/${platform}/retention`),
+          api<Policy & { expired_now: number }>(`/services/${platform}/retention`),
           api<StorageSettings>("/storage/settings"),
         ]),
       ),
@@ -68,39 +68,49 @@ export function ServiceDefaults({ platform }: { platform: Platform }) {
   const error = useLive(load, ["schedules", "settings"]);
   const [open, setOpen] = useState<string[]>([]);
   const { t } = useT();
+  // the settings search scrolls to either before they are in
   if (!loaded)
     return error ? (
       <Notice text={error} />
     ) : (
       <>
-        <CardSkeleton rows={5} />
-        <CardSkeleton rows={1} />
+        <div id="default_rules" className={flash}>
+          <CardSkeleton rows={5} />
+        </div>
+        <div id="default_cleanup" className={flash}>
+          <CardSkeleton rows={1} />
+        </div>
       </>
     );
   const [rules, policy, storage] = loaded;
   return (
     <>
-      <Card title={t("Default rules")}>
-        <p className="-mt-2 mb-4 text-sm text-muted">{t("For every channel of this service that leaves a rule unset on its page.")}</p>
-        <RulesForm
-          key={JSON.stringify(rules)}
-          platform={platform}
-          path={`/services/${platform}/rules`}
-          initial={rules}
-          above={{
-            codec: storage.transcode_codec,
-            encoder: storage.transcode_encoder,
-            args: storage.transcode_args,
-            same: storage.transcode_same,
-          }}
-          storage={storage}
-          open={open}
-          onOpen={setOpen}
-        />
-      </Card>
-      <Card title={t("Default cleanup")}>
-        <CleanupForm key={JSON.stringify(policy)} path={`/services/${platform}/retention`} initial={policy} />
-      </Card>
+      <div id="default_rules" className={flash}>
+        <Card title={t("Default rules")}>
+          <p className="-mt-2 mb-4 text-sm text-muted">{t("For every channel of this service that leaves a rule unset on its page.")}</p>
+          <RulesForm
+            key={JSON.stringify(rules)}
+            platform={platform}
+            path={`/services/${platform}/rules`}
+            initial={rules}
+            above={{
+              codec: storage.transcode_codec,
+              encoder: storage.transcode_encoder,
+              args: storage.transcode_args,
+              same: storage.transcode_same,
+            }}
+            storage={storage}
+            open={open}
+            onOpen={setOpen}
+          />
+        </Card>
+      </div>
+      <div id="default_cleanup" className={flash}>
+        <Card title={t("Default cleanup")}>
+          {/* as on a channel's page, not remounted for tonight's count */}
+          <CleanupForm key={JSON.stringify({ ...policy, expired_now: 0 })} path={`/services/${platform}/retention`} initial={policy} />
+        </Card>
+      </div>
     </>
   );
 }
@@ -264,24 +274,24 @@ function TwinField({
       {found && (
         <div className="animate-fade rounded-xl border border-border p-1 @xl:col-span-2">
           {found.error ? (
-            <p className="px-2 py-1.5 text-xs text-danger">{t("Search failed: {error}", { error: serverText(found.error, t) })}</p>
+            <p role="alert" className="px-2 py-1.5 text-xs text-danger">{t("Search failed: {error}", { error: serverText(found.error, t) })}</p>
           ) : found.list.length === 0 ? (
-            <p className="px-2 py-1.5 text-sm text-muted">{t("Nothing found")}</p>
+            <p role="status" className="px-2 py-1.5 text-sm text-muted">{t("Nothing found")}</p>
           ) : (
-            <div role="listbox" aria-label={t("Channels")} className="space-y-0.5">
+            <ul aria-label={t("Channels")} className="space-y-0.5">
               {found.list.map((c) => (
-                <ChannelOption
-                  key={c.broadcaster_login}
-                  c={c}
-                  selected={false}
-                  onClick={() => {
-                    // as a saved twin shows, and the server reads it back without a lookup
-                    onChange(channelUrlText(c.broadcaster_login, ""));
-                    setFound(null);
-                  }}
-                />
+                <li key={c.broadcaster_login}>
+                  <ChannelOption
+                    c={c}
+                    onClick={() => {
+                      // as a saved twin shows, and the server reads it back without a lookup
+                      onChange(channelUrlText(c.broadcaster_login, ""));
+                      setFound(null);
+                    }}
+                  />
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </div>
       )}
@@ -422,9 +432,8 @@ function RulesForm({
     );
   const codecName = (c: string) => t(CODECS.find(([v]) => v === c)?.[1] ?? "Off");
 
-  const save = async () => {
-    let done = false;
-    await act(async () => {
+  const save = () =>
+    act(async () => {
       const rules: Rules = {
         games: list(form.games),
         exclude: list(form.exclude),
@@ -446,12 +455,9 @@ function RulesForm({
         priority: number(form.priority),
       };
       await api(path, "PUT", rules);
-      done = true;
       setSaved(form);
       return t("Rules saved");
     });
-    return done;
-  };
   const [saving, onSubmit] = useSubmit(() => save());
   useUnsaved(channel ? t("Rules") : t("Default rules"), dirty, save);
 
@@ -459,6 +465,11 @@ function RulesForm({
     <form
       className="space-y-4"
       onSubmit={onSubmit}
+      // the browser can't point at a field in a folded group, and the button would seem to do nothing
+      onInvalidCapture={(e) => {
+        const group = (e.target as Element).closest("details");
+        if (group) group.open = true;
+      }}
     >
       <p className="text-xs text-muted">
         {t("These apply to “Every stream” and “Planned days”. “This stream” and “Next stream” always record.")}
@@ -743,7 +754,7 @@ const LIMITS: [keyof Policy, string, string][] = [
 
 // Cleanup rules of a channel (`initial` carries its service's defaults then) or a service's defaults: each
 // night, recordings they let go move to the trash. Starred ones are always kept.
-export function CleanupForm({ path, initial }: { path: string; initial: Policy | Retention }) {
+export function CleanupForm({ path, initial }: { path: string; initial: (Policy & { expired_now: number }) | Retention }) {
   const { act } = useActions();
   const { t } = useT();
   const [saved, setSaved] = useState(() => Object.fromEntries(LIMITS.map(([key]) => [key, initial[key]?.toString() ?? ""])));
@@ -752,19 +763,15 @@ export function CleanupForm({ path, initial }: { path: string; initial: Policy |
   const defaults = "defaults" in initial ? initial.defaults : null;
   // a channel's limit of 0 is "off": none, whatever its service sets
   const isOff = (key: keyof Policy) => defaults != null && form[key] === "0";
-  const expired = "expired_now" in initial ? initial.expired_now : 0;
-  const save = async () => {
-    let done = false;
-    await act(async () => {
+  const expired = initial.expired_now;
+  const save = () =>
+    act(async () => {
       const policy = Object.fromEntries(LIMITS.map(([key]) => [key, form[key].trim() === "" ? null : Number(form[key])]));
-      const { expired_now: tonight } = await api<Partial<Retention>>(path, "PUT", policy);
-      done = true;
+      const { expired_now: tonight } = await api<{ expired_now: number }>(path, "PUT", policy);
       setSaved(form);
       if (!tonight) return t("Cleanup rules saved");
       return tonight === 1 ? t("Saved. Tonight 1 recording moves to the trash.") : t("Saved. Tonight {n} recordings move to the trash.", { n: tonight });
     });
-    return done;
-  };
   const [saving, onSubmit] = useSubmit(() => save());
   useUnsaved(defaults ? t("Cleanup") : t("Default cleanup"), dirty, save);
   return (

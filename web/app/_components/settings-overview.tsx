@@ -1,12 +1,13 @@
 import Link from "next/link";
 import type { AiSettings, Extensions, Me, NotifyTarget, Schedule, Service, Settings, Storage, System } from "../_lib/api";
 import { diskNames, duration, relativeDate, serverText, size, usd } from "../_lib/format";
-import type { Locale, T } from "../_lib/i18n";
+import { type Locale, type T, useT } from "../_lib/i18n";
 import { type Platform, platformOf, textIn } from "../_lib/services";
 import { missingText } from "./extensions";
 import { ChevronIcon } from "./icons";
 import type { SectionId } from "./settings-draft";
-import { panel, rows, StatusDot, type Tone } from "./ui";
+import { useShell } from "./shell";
+import { link, Notice, panel, rows, StatusDot, type Tone } from "./ui";
 
 type Health = {
   settings: Settings;
@@ -22,8 +23,9 @@ type Health = {
   // scheduled channels per platform
   channels: Record<Platform, number>;
 };
-// One line of the overview: what it is about, how it stands, and the section that changes it.
-export type Check = { section: SectionId; label: string; tone: Tone; text: string };
+// One line of the overview: what it is about, how it stands, and the section that changes it. `failing`: a service whose
+// channels can't be checked.
+export type Check = { section: SectionId; label: string; tone: Tone; text: string; failing?: boolean };
 
 const GB = 1024 ** 3;
 const RANK: Tone[] = ["off", "ok", "warn", "danger"];
@@ -45,9 +47,12 @@ export function channelCounts(schedules: Schedule[]) {
 export function serviceChecks(s: Settings, services: Service[], channels: Record<Platform, number>, t: T, lang: Locale): Check[] {
   const every = duration(s.poll_interval_secs);
   const out: Check[] = [];
-  const add = (section: SectionId, label: string, tone: Tone, text: string) => out.push({ section, label, tone, text });
+  const add = (section: SectionId, label: string, tone: Tone, text: string, failing = false) => out.push({ section, label, tone, text, failing });
 
-  if (!s.client_id) add("twitch", "Twitch", "danger", t("Not set up"));
+  // nothing is wrong with it where no channel needs it
+  if (!s.client_id) add("twitch", "Twitch", channels.twitch ? "danger" : "off", t("Not set up"), true);
+  else if (!s.client_secret_set && !s.twitch_account) add("twitch", "Twitch", "danger", t("The Client Secret is missing"), true);
+  else if (s.twitch_error) add("twitch", "Twitch", "warn", serverText(s.twitch_error, t), true);
   else if (s.client_secret_set)
     add(
       "twitch",
@@ -57,12 +62,12 @@ export function serviceChecks(s: Settings, services: Service[], channels: Record
         ? t("Connected as {name} · notices stream starts instantly", { name: s.twitch_account })
         : t("Connected · notices stream starts instantly"),
     );
-  else if (s.twitch_account) add("twitch", "Twitch", "ok", t("Connected as {name} · checked every {interval}", { name: s.twitch_account, interval: every }));
-  else add("twitch", "Twitch", "danger", t("The Client Secret is missing"));
+  else add("twitch", "Twitch", "ok", t("Connected as {name} · checked every {interval}", { name: s.twitch_account!, interval: every }));
 
   const expires = s.youtube_cookies?.expires;
   const week = Date.now() / 1000 + 7 * 86400;
-  if (expires != null && expires < week)
+  if (s.youtube_error) add("youtube", "YouTube", "warn", serverText(s.youtube_error, t), true);
+  else if (expires != null && expires < week)
     add(
       "youtube",
       "YouTube",
@@ -74,13 +79,13 @@ export function serviceChecks(s: Settings, services: Service[], channels: Record
   else
     add("youtube", "YouTube", "ok", withoutSetup(channels.youtube, t) + (s.youtube_cookies ? ` · ${t("members-only too")}` : ""));
 
-  if (s.kick_error) add("kick", "Kick", "warn", serverText(s.kick_error, t));
+  if (s.kick_error) add("kick", "Kick", "warn", serverText(s.kick_error, t), true);
   else add("kick", "Kick", "ok", withoutSetup(channels.kick, t) + (s.kick_token_set ? ` · ${t("account token set")}` : ""));
   // whether streamlink and yt-dlp are there is the system's check
   add("other", t("Other sites"), "ok", withoutSetup(channels.other, t));
   for (const { id, name, problem } of services.filter((service) => !service.built_in && service.id !== "missing")) {
     const n = channels[id] ?? 0;
-    if (problem) add(id, name, "warn", serverText(textIn(problem, lang), t));
+    if (problem) add(id, name, "warn", serverText(textIn(problem, lang), t), true);
     else add(id, name, "ok", n === 0 ? t("Installed") : n === 1 ? t("Installed · 1 channel") : t("Installed · {n} channels", { n }));
   }
   if (channels.missing) add("extensions", t("Extensions"), "warn", missingText(channels.missing, t));
@@ -101,7 +106,13 @@ export function checks({ settings: s, services, ai, notify, extensions, thisDevi
   for (const [i, d] of disks.entries()) {
     if (d.free == null) continue;
     const forecast = d.days_left != null && d.days_left < 90 ? Math.max(1, Math.round(d.days_left)) : null;
-    const text = forecast ? t("{size} free · full in about {n} days", { size: size(d.free, lang), n: forecast }) : t("{size} free", { size: size(d.free, lang) });
+    const free = size(d.free, lang);
+    const text =
+      forecast == null
+        ? t("{size} free", { size: free })
+        : forecast === 1
+          ? t("{size} free · full in about a day", { size: free })
+          : t("{size} free · full in about {n} days", { size: free, n: forecast });
     const tone = d.free < 2 * GB ? "danger" : d.free < 20 * GB || (forecast ?? 99) < 14 ? "warn" : "ok";
     add("library", d.kind === "archive" ? t("Archive disk") : t("Disk space"), tone, names[i] ? `${names[i]} · ${text}` : text);
   }
@@ -139,6 +150,23 @@ export function checks({ settings: s, services, ai, notify, extensions, thisDevi
     else add("system", t("Backup"), Date.now() / 1000 - exported > 30 * 86400 ? "warn" : "ok", t("Last exported {when}", { when: relativeDate(exported, t, lang, true) }));
   }
   return out;
+}
+
+// The services that can't check their scheduled channels, on the pages that say what is recorded next: a phone has no
+// sidebar to say it. For admins, who can do something about it.
+export function FailingServices() {
+  const { settings, me, services, channels } = useShell();
+  const { t, lang } = useT();
+  if (me?.role !== "admin" || !settings || !channels) return null;
+  return serviceChecks(settings, services, channels, t, lang)
+    .filter((c) => c.failing && channels[c.section])
+    .map((c) => (
+      <Notice key={c.section} warn text={t("{service} can't be checked, so its streams may be missed. {reason}", { service: c.label, reason: c.text })}>
+        <Link href={`/settings?section=${c.section}`} className={link}>
+          {t("Settings")}
+        </Link>
+      </Notice>
+    ));
 }
 
 // Everything at a glance; each line leads to the section that changes it.

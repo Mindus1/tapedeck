@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, Suspense, useCallback, useEffect, useState } from "react";
+import { type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AiSection } from "../_components/ai-settings";
 import { AppearanceSection } from "../_components/appearance";
 import { SystemSection } from "../_components/backup";
@@ -29,7 +29,7 @@ import { type OwnSection, SaveBar, type SectionId, type Server, settingName, Set
 import { type Check, checks as healthChecks, Overview, worst } from "../_components/settings-overview";
 import { LogOut, useShell } from "../_components/shell";
 import { LibrarySection } from "../_components/storage-settings";
-import { disclosureArrow, link, menuItem, Notice, PageTitle, SearchField, Skeleton, StatusDot, summary, UnsavedDot } from "../_components/ui";
+import { disclosureArrow, link, menuItem, Notice, PageTitle, SearchField, Skeleton, StatusDot, summary, UnsavedDot, useTitle } from "../_components/ui";
 import { useLeave } from "../_components/unsaved";
 import { type AiSettings, api, type Extensions, type Me, type NotifyTarget, pushState, type Settings, type Storage, type StorageSettings, type System } from "../_lib/api";
 import { type T, useT } from "../_lib/i18n";
@@ -60,12 +60,13 @@ const ICONS: Record<OwnSection, typeof ChevronIcon> = {
   system: ServerIcon,
 };
 
-// What the search finds: a setting's label and the id of its row (see Row).
-const searchIndex = (t: T): [SectionId, string, string][] => [
-  ["recording", t("Download path"), "download_path"],
+// What the search finds: a setting's label, the id of its row (see Row), and other words people look for it by.
+type Found = [section: SectionId, label: string, row: string, words?: string];
+const searchIndex = (t: T): Found[] => [
+  ["recording", t("Download path"), "download_path", t("folder disk")],
   ["recording", t("More root folders"), "root_folders"],
-  ["recording", t("Check live status every"), "interval"],
-  ["recording", t("Record at most"), "max_recordings"],
+  ["recording", t("Check live status every"), "interval", t("poll interval")],
+  ["recording", t("Record at most"), "max_recordings", t("limit at once")],
   ["recording", t("Limit downloads to"), "download_rate_mb"],
   ["recording", t("File names"), "filename_template"],
   ["recording", t("Folders"), "folder_templates"],
@@ -86,28 +87,33 @@ const searchIndex = (t: T): [SectionId, string, string][] => [
   ["library", t("Large previews"), "previews_hq"],
   ["library", t("Archive folder (optional)"), "archive_path"],
   ["library", t("Search across all chats"), "chat_search"],
-  ["ai", t("Transcription"), "engine"],
+  ["ai", t("Transcription"), "engine", t("subtitles whisper")],
   ["ai", t("Whisper model"), "whisper_model"],
   ["ai", t("Transcribe every new recording"), "ai_auto"],
   ["ai", t("API key"), "ai_api_key"],
   ["ai", t("Summary model (optional)"), "ai_chat_model"],
   ["ai", t("Monthly budget in USD (optional)"), "ai_budget"],
   ["notifications", t("Notify on this device"), "this_device"],
-  ["notifications", t("Add a notification"), "notify_targets"],
+  ["notifications", t("Add a notification"), "notify_targets", t("messenger ntfy Discord Telegram webhook")],
   ["access", t("Admin password"), "admin_password"],
   ["access", t("Viewer password"), "viewer_password"],
   ["access", t("Single sign-on (OIDC)"), "oidc_issuer"],
   ["access", t("Sign out other browsers"), "sessions"],
-  ["appearance", t("Theme"), "theme"],
+  ["appearance", t("Theme"), "theme", t("dark light mode")],
   ["appearance", t("Accent color"), "accent"],
   ["appearance", t("Language"), "language"],
   ["appearance", t("Length shown"), "length"],
   ["appearance", t("Allow volume above 100%"), "volume_boost"],
   ["appearance", t("Letter and number shortcuts in the player"), "player_keys"],
   ["appearance", t("Now page"), "now_layout"],
-  ["system", t("Backup"), "backup"],
-  ["system", t("Check for updates"), "tools"],
-  ["system", t("Log level"), "log_level"],
+  ["system", t("Backup"), "backup", t("export import restore")],
+  ["system", t("Check for updates"), "tools", t("version Streamlink yt-dlp")],
+  ["system", t("Log level"), "log_level", t("debug errors")],
+];
+// What every service has.
+const defaultsIndex = (id: SectionId, t: T): Found[] => [
+  [id, t("Default rules"), "default_rules", t("title category hours priority wait minimum length chat")],
+  [id, t("Default cleanup"), "default_cleanup", t("clean up delete old watched trash keep")],
 ];
 
 // The settings that show only once another one is set, or set so: the search leads to that one while they aren't there.
@@ -179,8 +185,11 @@ function SettingsView() {
   const [disk, setDisk] = useState<Storage | null>(null);
   const [thisDevice, setThisDevice] = useState(false);
   const picked = useSearchParams().has("section");
+  // counts loads and saves: an answer that something newer overtook has old values, which the next save would write back
+  const latest = useRef(0);
   const load = useCallback(async () => {
     if (!admin) return;
+    const own = ++latest.current;
     const [settings, ai, storage, notify, extensions, sys, dk] = await Promise.all([
       api<Settings>("/settings"),
       api<AiSettings>("/ai/settings"),
@@ -190,6 +199,7 @@ function SettingsView() {
       api<System>("/system"),
       api<Storage>("/storage"),
     ]);
+    if (own !== latest.current) return;
     setServer({ settings, ai, storage, notify, extensions });
     setSystem(sys);
     setDisk(dk);
@@ -224,7 +234,13 @@ function SettingsView() {
       <PageTitle>{t("Settings")}</PageTitle>
       {error && <Notice text={error} />}
       {server ? (
-        <SettingsDraft server={server} onSaved={(saved) => setServer((s) => s && { ...s, ...saved })}>
+        <SettingsDraft
+          server={server}
+          onSaved={(saved) => {
+            latest.current++;
+            setServer((s) => s && { ...s, ...saved });
+          }}
+        >
           <Layout server={server} checks={healthChecks({ ...server, services, thisDevice, system, disk, me, channels: channels ?? NO_CHANNELS }, t, lang)} system={system} reload={load} onThisDevice={setThisDevice} />
         </SettingsDraft>
       ) : (
@@ -270,17 +286,21 @@ function Layout({
     ...SECTIONS.map(([id, label]) => [id, t(label)]),
     ...services.map((id) => [id, serviceName(id, t)]),
   ]);
+  // PageTitle's, until a section is picked
+  useTitle(picked ? `${labels[picked]} · ${t("Settings")}` : t("Settings"));
   const [query, setQuery] = useState("");
   const [flash, setFlash] = useState<string | null>(null);
   // open while one of its sections shows, until toggled
   const [servicesOpen, setServicesOpen] = useState<boolean | null>(null);
 
-  // a search pick: once its section shows, scroll to the setting and light it up briefly
+  // a search pick: once its section shows, scroll to the setting, light it up briefly and give it the focus, which was on
+  // the result
   useEffect(() => {
     const row = settingRow(flash ?? undefined);
     if (!row) return;
     row.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     row.dataset.flash = "";
+    row.querySelector<HTMLElement>(":is(input, select, button):not([tabindex='-1'])")?.focus({ preventScroll: true });
     const timer = setTimeout(() => {
       delete row.dataset.flash;
       setFlash(null);
@@ -288,10 +308,19 @@ function Layout({
     return () => clearTimeout(timer);
   }, [flash, section]);
 
+  // without room for both, the list and a section take turns: what had the focus is hidden with the one that goes
+  const both = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const shows = (el: Element) => el.getClientRects().length > 0;
+    const lost = document.activeElement;
+    if (lost && both.current?.contains(lost) && !shows(lost)) [...both.current.querySelectorAll("a")].find(shows)?.focus();
+  }, [picked]);
+
   const words = query.trim().toLowerCase();
-  const added = server.extensions.installed.flatMap(({ id, settings }) => settings.map((s): [SectionId, string, string] => [id, textIn(s.label, lang), settingName(id, s.key)]));
-  const hits = words ? [...searchIndex(t), ...added].filter(([id, label]) => `${label} ${labels[id]}`.toLowerCase().includes(words)) : [];
-  const pick = ([id, , row]: [SectionId, string, string]) => {
+  const added = server.extensions.installed.flatMap(({ id, settings }) => settings.map((s): Found => [id, textIn(s.label, lang), settingName(id, s.key)]));
+  const index = words ? [...searchIndex(t), ...services.flatMap((id) => defaultsIndex(id, t)), ...added] : [];
+  const hits = index.filter(([id, label, , more]) => `${label} ${labels[id]} ${more ?? ""}`.toLowerCase().includes(words));
+  const pick = ([id, , row]: Found) => {
     const go = () => {
       setQuery("");
       setFlash(row);
@@ -337,7 +366,7 @@ function Layout({
   const servicesTone = worst(services.flatMap(sectionChecks));
 
   return (
-    <div className="grid animate-fade grid-cols-1 gap-8 lg:grid-cols-[14rem_minmax(0,1fr)]">
+    <div ref={both} className="grid animate-fade grid-cols-1 gap-8 lg:grid-cols-[14rem_minmax(0,1fr)]">
       {/* phones and tablets: the list of sections, or one section; wider screens show both */}
       <nav aria-label={t("Settings")} className={`space-y-3 lg:sticky lg:top-7 lg:self-start ${picked ? "hidden lg:block" : ""}`}>
         <SearchField
@@ -356,9 +385,13 @@ function Layout({
         />
         {words ? (
           <ul className="space-y-0.5 text-sm">
-            {hits.length === 0 && <li className="px-3 py-2 text-muted">{t("Nothing found")}</li>}
+            {hits.length === 0 && (
+              <li className="px-3 py-2 text-muted">
+                <p role="status">{t("Nothing found")}</p>
+              </li>
+            )}
             {hits.map((hit) => (
-              <li key={hit[2]}>
+              <li key={`${hit[0]} ${hit[2]}`}>
                 <button type="button" className={menuItem} onClick={() => pick(hit)}>
                   <span>
                     <span className="block">{hit[1]}</span>
@@ -418,7 +451,7 @@ function Layout({
         {section === "youtube" && <YouTubeSection settings={server.settings} />}
         {section === "kick" && <KickSection settings={server.settings} />}
         {section === "other" && <OtherSitesSection />}
-        {extension && <ExtensionSection extension={extension} />}
+        {extension && <ExtensionSection key={extension.id} extension={extension} />}
         {section === "extensions" && <ExtensionsSection extensions={server.extensions} />}
         {section === "library" && <LibrarySection storage={server.storage} />}
         {section === "ai" && <AiSection ai={server.ai} />}

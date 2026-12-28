@@ -163,9 +163,9 @@ pub(super) async fn job_counts(State(s): State<St>) -> ApiResult<JobCounts> {
 }
 
 /// Cancels a job that hasn't started, or removes a finished one from the list. A VOD download is cancelled while it
-/// runs too, and its recording goes with it: one that never finished downloading has nothing to keep. A cut whose files
-/// still have to be swapped counts as running, also between two attempts. The audio a transcription left beside the video
-/// goes with the last job that could go on from it.
+/// runs too, and its recording goes with it, unless it got done after all: one that never finished downloading has nothing
+/// to keep. A cut whose files still have to be swapped counts as running, also between two attempts. The audio a
+/// transcription left beside the video goes with the last job that could go on from it.
 pub(super) async fn delete_job(State(s): State<St>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
     let download: Option<(i64, Option<String>)> =
         s.db.lock()
@@ -180,10 +180,14 @@ pub(super) async fn delete_job(State(s): State<St>, Path(id): Path<i64>) -> Resu
     if let Some((history_id, dir)) = download {
         // stops streamlink and ffmpeg with the task
         jobs::cancel(&s, history_id).await;
-        storage::forget(&s, history_id).map_err(storage_error)?;
-        if let Some(dir) = dir.map(std::path::PathBuf::from) {
-            finalize::remove_parts(&dir).await;
-            let _ = std::fs::remove_file(naming::beside(&dir, "mp4"));
+        let saved = "SELECT EXISTS(SELECT 1 FROM history WHERE id = ?1 AND status = 'done')";
+        let saved: bool = s.db.lock().unwrap().query_row(saved, [history_id], |r| r.get(0))?;
+        if !saved {
+            storage::forget(&s, history_id).map_err(storage_error)?;
+            if let Some(dir) = dir.map(std::path::PathBuf::from) {
+                finalize::remove_parts(&dir).await;
+                let _ = std::fs::remove_file(naming::beside(&dir, "mp4"));
+            }
         }
         s.changed("history");
         return Ok(StatusCode::NO_CONTENT);
@@ -969,6 +973,28 @@ mod tests {
         assert_eq!(call(&s, "DELETE", "/jobs/99", None, None).await.status, StatusCode::NOT_FOUND);
         assert_eq!(call(&s, "POST", "/jobs/99/retry", None, None).await.status, StatusCode::NOT_FOUND);
         assert_eq!(call(&s, "POST", "/jobs/3/retry", None, None).await.status, StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn a_download_that_ends_while_it_is_cancelled_stays() {
+        let s = crate::test_state();
+        let dir = test_dir("cancelled-late");
+        let video = dir.join("rec.mp4");
+        std::fs::write(&video, "x").unwrap();
+        saved(&s, 1, "vexa", 0, &dir.join("rec"));
+        // it is saved between the look at it and its job's end
+        seed(
+            &s,
+            &format!(
+                "UPDATE history SET status = 'processing';
+                 INSERT INTO jobs(id, kind, history_id, state, created_at, updated_at) VALUES (1, 'vod', 1, 'running', 0, 0);
+                 CREATE TRIGGER saved AFTER DELETE ON jobs BEGIN UPDATE history SET status = 'done', file = '{}'; END",
+                video.display()
+            ),
+        );
+        assert_eq!(call(&s, "DELETE", "/jobs/1", None, None).await.status, StatusCode::NO_CONTENT);
+        assert!(video.exists());
+        assert_eq!(one::<String>(&s, "SELECT status FROM history"), "done");
     }
 
     // /dev/shm is a tmpfs, so a disk of its own

@@ -75,7 +75,7 @@ pub fn expired(p: &Policy, recordings: &[Candidate], now: i64) -> Vec<i64> {
     // a limit of 0 is none: taken as a number, it would let go of everything
     let set = |limit: Option<i64>| limit.filter(|n| *n > 0);
     let (keep_last, max_gb) = (set(p.keep_last), p.max_gb.filter(|gb| *gb > 0.0));
-    let older_than = |days: Option<i64>, at: Option<i64>| set(days).zip(at).is_some_and(|(d, at)| now - at > d * 86400);
+    let older_than = |days: Option<i64>, at: Option<i64>| set(days).zip(at).is_some_and(|(d, at)| now - at > d.saturating_mul(86400));
     let (mut count, mut bytes) = (0, 0);
     let mut over_limit = false;
     let mut out = Vec::new();
@@ -187,6 +187,25 @@ impl Folders {
     /// The roots, then the archive folder.
     fn all(&self) -> Vec<PathBuf> {
         self.roots.iter().chain(&self.archive).cloned().collect()
+    }
+
+    /// Whether one of these folders is there to move recordings into. The mount point of a disk that isn't mounted is a
+    /// folder too, and what went into it would be on the disk below, out of sight once the right one is back: so one that
+    /// has recordings by the tables counts only while any of them is there. Reads the disk.
+    // ponytail: a disk that is away before anything went onto it isn't noticed; a marker file in each folder would tell
+    pub fn there(&self, s: &St, folder: &Path) -> bool {
+        let files: Vec<String> =
+            s.db.lock()
+                .unwrap()
+                .prepare(
+                    "SELECT file FROM history
+                     WHERE file IS NOT NULL AND status IN ('done', 'failed') AND deleted_at IS NULL ORDER BY id DESC",
+                )
+                .and_then(|mut st| st.query_map([], |r| r.get(0))?.collect())
+                .unwrap_or_default();
+        let all = self.all();
+        let mut inside = files.iter().map(Path::new).filter(|f| root_of(f, &all).is_some_and(|i| all[i] == folder)).peekable();
+        folder.is_dir() && (inside.peek().is_none() || inside.any(Path::exists))
     }
 
     /// Whether `file` is in the archive folder, and not in a root inside it; None while none is set.
@@ -984,7 +1003,7 @@ fn archive(s: &St) {
     let folders = Folders::read(s);
     let days = s.setting("archive_after_days").and_then(|d| d.parse::<i64>().ok()).filter(|d| *d > 0);
     let (Some(root), Some(days)) = (&folders.archive, days) else { return };
-    let there = root.is_dir();
+    let there = folders.there(s, root);
     if there {
         // as Retry does, for each that failed only because it wasn't
         let again = "UPDATE jobs SET state = 'queued', attempts = 0, not_before = 0, error = NULL
@@ -1000,17 +1019,16 @@ fn archive(s: &St) {
                  WHERE status = 'done' AND deleted_at IS NULL AND file IS NOT NULL AND COALESCE(downloaded_at, started_at) < ?1
                    AND NOT EXISTS(SELECT 1 FROM jobs WHERE history_id = history.id AND kind = 'archive' AND state = 'failed')",
             )
-            .and_then(|mut st| st.query_map([now() - days * 86400], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect())
+            .and_then(|mut st| {
+                st.query_map([now() - days.saturating_mul(86400)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect()
+            })
             .unwrap_or_default();
-    for (id, file, login, name) in rows {
-        if folders.archived(Some(Path::new(&file))) == Some(false) {
-            if !there {
-                // the next daily run finds them all again, where their jobs would each fail
-                return archive_failed(s, &login, &name, id, ARCHIVE_AWAY);
-            }
-            let _ = jobs::enqueue(s, "archive", id);
-        }
+    let mut due = rows.iter().filter(|(_, file, ..)| folders.archived(Some(Path::new(file))) == Some(false)).peekable();
+    if !there && let Some((id, _, login, name)) = due.peek() {
+        // the next daily run finds them all again, where their jobs would each fail
+        return archive_failed(s, login, name, *id, ARCHIVE_AWAY);
     }
+    let _ = jobs::enqueue_all(s, "archive", &due.map(|(id, ..)| *id).collect::<Vec<_>>());
 }
 
 /// Where a recording's files go below the archive folder: the folders below its root come along
@@ -1035,7 +1053,7 @@ pub async fn archive_one(s: &St, job: &Job) -> Result<(), JobError> {
         return Ok(());
     }
     // Saving the setting made it, so its disk isn't mounted: made again, it would be on the one below, and the original gone.
-    if !root.is_dir() {
+    if !folders.there(s, root) {
         archive_failed(s, &login, &name, id, ARCHIVE_AWAY);
         return Err(JobError::Retry(ARCHIVE_AWAY.into()));
     }
@@ -1196,15 +1214,12 @@ fn queue_checks(s: &St) {
                 .unwrap_or_default(),
         )
     };
-    for (id, login) in transcode {
-        if !crate::transcode::options(s, &login).codec.is_empty() && crate::transcode::automatic(s, &login) {
-            let _ = jobs::enqueue(s, "transcode", id);
-        }
-    }
+    let automatic = |login: &str| !crate::transcode::options(s, login).codec.is_empty() && crate::transcode::automatic(s, login);
+    let transcode: Vec<i64> = transcode.iter().filter(|(_, login)| automatic(login)).map(|(id, _)| *id).collect();
+    let _ = jobs::enqueue_all(s, "transcode", &transcode);
     // one whose file isn't there can't be judged (its disk may be away), nor may it keep the others' places
-    for (id, _) in verify.iter().filter(|(_, file)| Path::new(file).exists()).take(10) {
-        let _ = jobs::enqueue(s, "verify", *id);
-    }
+    let verify: Vec<i64> = verify.iter().filter(|(_, file)| Path::new(file).exists()).take(10).map(|(id, _)| *id).collect();
+    let _ = jobs::enqueue_all(s, "verify", &verify);
 }
 
 #[cfg(test)]
@@ -1619,6 +1634,67 @@ mod tests {
         }
         super::archive(&s);
         assert_eq!(one::<String>(&s, "SELECT group_concat(history_id || state) FROM jobs"), "1queued,2failed");
+    }
+
+    #[tokio::test]
+    async fn an_empty_mount_point_isnt_taken_for_the_archive_folder() {
+        let (s, root, archive) = archiving();
+        let old = recording(&s, &root, 1, "old", 5);
+        recording(&s, &archive, 2, "archived", 9);
+        // the archive folder is the mount point itself, which stays when its disk goes
+        let disk = crate::test_path("archive-unmounted");
+        std::fs::rename(&archive, &disk).unwrap();
+        std::fs::create_dir(&archive).unwrap();
+
+        super::archive(&s);
+        assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM jobs"), 0);
+        let Err(crate::jobs::JobError::Retry(why)) = super::archive_one(&s, &crate::job("archive", 1)).await else { panic!("moved") };
+        assert_eq!(why, super::ARCHIVE_AWAY);
+        assert!(old.exists() && std::fs::read_dir(&archive).unwrap().next().is_none());
+
+        // back, and it goes on by itself
+        std::fs::remove_dir(&archive).unwrap();
+        std::fs::rename(&disk, &archive).unwrap();
+        super::archive(&s);
+        run_archive_jobs(&s).await;
+        assert!(!old.exists() && archive.join("Chan/old.mp4").exists());
+    }
+
+    #[test]
+    fn a_folder_is_there_with_its_recordings() {
+        let s = crate::test_state();
+        let [first, second, nested] = three_roots(&s, "roots-there");
+        let there = || {
+            let folders = super::Folders::read(&s);
+            [&first, &second, &nested].map(|root| folders.there(&s, root))
+        };
+        assert_eq!(there(), [false; 3]);
+        for root in [&second, &nested] {
+            std::fs::create_dir_all(root).unwrap();
+        }
+        assert_eq!(there(), [true; 3], "new ones, with nothing in them yet");
+        let video = recording(&s, &nested, 1, "rec", 1);
+        recording(&s, &second, 2, "other", 1);
+        assert_eq!(there(), [true; 3]);
+        // what is in the trash, or a stream still being recorded, says nothing; nor does a nested root's for the one around it
+        std::fs::remove_file(&video).unwrap();
+        assert_eq!(there(), [true, true, false]);
+        for nothing in ["deleted_at = 1", "deleted_at = NULL, status = 'recording'"] {
+            crate::seed(&s, &format!("UPDATE history SET {nothing} WHERE id = 1"));
+            assert_eq!(there(), [true; 3], "{nothing}");
+        }
+    }
+
+    #[test]
+    fn an_archive_age_past_any_recordings_moves_none() {
+        let (s, root, _) = archiving();
+        recording(&s, &root, 1, "old", 5);
+        // times 86400 that is 2^64, which would come to 0 days
+        for days in ["144115188075855872", "9223372036854775807"] {
+            s.set_setting("archive_after_days", days).unwrap();
+            super::archive(&s);
+            assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM jobs"), 0, "{days}");
+        }
     }
 
     #[tokio::test]
@@ -2049,6 +2125,7 @@ mod tests {
         for (why, policy, recordings, gone) in [
             ("no rules", none, four(), &[][..]),
             ("older than 30 days", Policy { keep_days: Some(30), ..none }, four(), &[4]),
+            ("older than anything is", Policy { keep_days: Some(106_751_991_167_301), watched_days: Some(i64::MAX), ..none }, four(), &[]),
             ("all but the last two", Policy { keep_last: Some(2), ..none }, four(), &[3, 4]),
             ("over 12 GB", Policy { max_gb: Some(12.0), ..none }, four(), &[3, 4]),
             ("watched a week ago", watched, four(), &[2]),

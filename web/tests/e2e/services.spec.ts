@@ -2,8 +2,8 @@
 import { answerWith, expect, forgetChannel, menuOf, recordingAs, saveSettings, schedule, seedRecording, stubChannels, test } from "./fixtures";
 import type { Page } from "@playwright/test";
 
-// The server's own services and one more, an extension that records and nothing else.
-async function withDemo(page: Page, more: object = {}) {
+// The server's own services and one more, an extension that records and nothing else; `others`: the same again under these names.
+async function withDemo(page: Page, more: object = {}, others: string[] = []) {
   await page.route("**/api/services", async (route) => {
     const response = await route.fetch();
     const demo = {
@@ -11,7 +11,8 @@ async function withDemo(page: Page, more: object = {}) {
       built_in: false, chat: false, vods: false, search: false, announced: false, from_start: false, categories: false,
       held: { break: { en: "On a break", de: "In der Pause" } }, problem: null, ...more,
     };
-    await route.fulfill({ response, json: [...(await response.json()), demo] });
+    const again = others.map((name) => ({ ...demo, id: name.toLowerCase(), name, prefix: `${name.toLowerCase()}:` }));
+    await route.fulfill({ response, json: [...(await response.json()), demo, ...again] });
   });
   const setting = (key: string, type: string, label: string, value: string | null, set: boolean) => ({ key, type, label: { en: label }, hint: null, value, set });
   const extension = {
@@ -19,10 +20,11 @@ async function withDemo(page: Page, more: object = {}) {
     settings: [setting("server", "text", "Server", "http://nas:9000", true), setting("token", "secret", "Access token", null, true)],
   };
   const saved: object[] = [];
-  await page.route("**/api/extensions", (route) => route.fulfill({ json: { installed: [extension], broken: [], catalogs: [] } }));
+  const installed = [extension, ...others.map((name) => ({ ...extension, id: name.toLowerCase(), name }))];
+  await page.route("**/api/extensions", (route) => route.fulfill({ json: { installed, broken: [], catalogs: [] } }));
   await page.route("**/api/extensions/settings", (route) => {
     saved.push(route.request().postDataJSON());
-    return route.fulfill({ json: { installed: [extension], broken: [], catalogs: [] } });
+    return route.fulfill({ json: { installed, broken: [], catalogs: [] } });
   });
   await answerWith(page, "**/api/settings", { folder_templates: { demo: "{service}/{channel}" } });
   await page.route("**/api/services/demo/*", (route) => route.fulfill({ json: { games: [], exclude: [], twins: [] } }));
@@ -99,7 +101,7 @@ test("until the services are known a page keeps its skeleton, and what needs the
   // the rules hold a channel's twins by their services: built without the list, they would be saved without the twins
   answer = "no";
   await page.reload();
-  await expect(page.locator("main").getByText("Failed to fetch").first()).toBeVisible();
+  await expect(page.locator("main").getByText("Can't reach the server. Try again in a moment.").first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Save rules" })).toHaveCount(0);
   await expect(page.getByText("isn't installed")).toHaveCount(0);
 
@@ -126,6 +128,18 @@ test("an extension's settings are edited and saved like Tapedeck's own", async (
   // its folders are with the other services'
   await page.goto("/settings?section=recording");
   await expect(page.getByRole("textbox", { name: "Demo folders" })).toHaveValue("{service}/{channel}");
+});
+
+test("an extension's section never shows another one's rules, also when its own can't be read", async ({ page }) => {
+  await withDemo(page, {}, ["Second"]);
+  await page.route("**/api/services/demo/retention", (route) => route.fulfill({ json: { days: null, max_gb: 5, watched_days: null } }));
+  await page.route("**/api/services/second/*", (route) => route.fulfill({ status: 500, body: "database is locked" }));
+  await page.goto("/settings?section=demo");
+  await expect(page.getByRole("spinbutton").and(page.locator('[value="5"]'))).toBeVisible();
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Second" }).click();
+  await expect(page.getByRole("heading", { name: "Second", level: 2 })).toBeVisible();
+  await expect(page.getByText("database is locked")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save cleanup rules" })).toHaveCount(0);
 });
 
 test("a stream that is on but can't be recorded is called what its service calls it", async ({ page }) => {

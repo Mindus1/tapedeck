@@ -37,8 +37,10 @@ struct Token {
     expires_in: u64,
 }
 
+pub const NOT_SET_UP: &str = "Twitch isn't set up yet: enter its Client ID and Secret under Settings › Services › Twitch";
+
 fn client_id(s: &St) -> Result<String, String> {
-    s.setting("client_id").filter(|id| !id.is_empty()).ok_or_else(|| "Twitch Client ID not set".into())
+    s.setting("client_id").filter(|id| !id.is_empty()).ok_or_else(|| NOT_SET_UP.into())
 }
 
 fn secret(s: &St) -> Option<String> {
@@ -146,7 +148,7 @@ pub async fn device_poll(s: &St, device_code: &str) -> Result<Option<String>, St
 async fn send(s: &St, request: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
     let answer = request.send().await;
     crate::sites::heard(s, answer.is_ok());
-    answer.map_err(|e| e.to_string())
+    answer.map_err(|e| format!("Twitch didn't answer: {}", crate::cause(e)))
 }
 
 /// App access token (client credentials), cached until shortly before it expires.
@@ -655,7 +657,7 @@ pub(crate) mod tests {
         })
         .await;
         set(&s, &[("client_id", "")]);
-        assert_eq!(user(&s, "vexa").await.err().unwrap(), "Twitch Client ID not set");
+        assert_eq!(user(&s, "vexa").await.err().unwrap(), super::NOT_SET_UP);
         set(&s, &[("client_id", "cid")]);
         assert_eq!(device_start(&s).await.unwrap_err(), "Twitch refused the login (400 Bad Request): \"invalid client\"");
         assert_eq!(user(&s, "vexa").await.err().unwrap(), "Twitch Client Secret not set, and no Twitch account connected");

@@ -32,6 +32,36 @@ test("signing out the other browsers takes the linked devices off the list", asy
   await expect(page.getByText("No device is linked.")).toBeVisible();
 });
 
+test("a password that is saved leaves what was typed for the other one", async ({ page }) => {
+  await meAs(page, { protected: true });
+  await page.route("**/api/security/passwords", (route) => route.fulfill({ status: 204 }));
+  await page.goto("/settings?section=access");
+  const [admin, viewer] = ["New admin password", "Viewer password"].map((name) => page.getByRole("textbox", { name, exact: true }));
+  await viewer.fill("for the viewers");
+  await admin.fill("for the admin");
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(page.getByText("Admin password changed")).toBeVisible();
+  await expect(admin).toHaveValue("");
+  await expect(viewer).toHaveValue("for the viewers");
+});
+
+test("turning single sign-on off saves none of the edits beside it", async ({ page }) => {
+  await meAs(page, { protected: true });
+  const saved = { issuer: "https://auth.example", client_id: "tapedeck", client_secret_set: true, name: "SSO", groups_claim: "groups", admin_group: "admins", viewer_group: "" };
+  const sent: object[] = [];
+  await page.route("**/api/security/oidc", (route) => {
+    if (route.request().method() === "PUT") sent.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ...saved, ...sent.at(-1) } });
+  });
+  await page.goto("/settings?section=access");
+  await page.getByRole("textbox", { name: "Admin group" }).fill("everyone");
+  const off = page.getByRole("button", { name: "Turn off single sign-on" });
+  await off.click();
+  await confirm(page.getByRole("button", { name: "Confirm?" }));
+  await expect(page.getByText("Single sign-on turned off")).toBeVisible();
+  expect(sent).toEqual([{ ...saved, issuer: "", client_secret: "" }]);
+});
+
 test("the login page offers single sign-on and shows why it failed", async ({ page }) => {
   await page.route("**/api/auth/me", (route) =>
     route.fulfill({ json: { role: null, protected: true, viewer_password_set: false, oidc: "Authentik" } }),
@@ -292,12 +322,34 @@ test("only an admin shares and cuts a recording, and nobody one in the trash", a
     await page.goto(`/watch?id=${id}`);
     await expect(page.getByText(`Clip of ${title}`)).toBeVisible();
     await expect(page.getByText(/^(Share…$|Trim start to |Trim end from |Split at )/)).toHaveCount(entries);
-    await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(entries ? 1 : 0); // the clip's
+    await expect(page.getByRole("button", { name: /^Share: Clip of/ })).toHaveCount(entries ? 1 : 0); // the clip's
   };
   await offers(saved, 4);
   await offers(recording("Trashed for all", true), 0);
   await meAs(page, { role: "viewer" });
   await offers(saved, 0);
+});
+
+test("until the server says who is logged in, nothing is offered that only an admin may do", async ({ page }) => {
+  seedRecording({ title: "Trashed for whom", trashed: true });
+  let answer: "never" | "no" | "nobody" = "never";
+  await page.route("**/api/auth/me", (route) => {
+    if (answer === "no") return route.fulfill({ status: 502 });
+    if (answer === "nobody") return route.fulfill({ json: { role: null, protected: true, viewer_password_set: false, oidc: null, name: null } });
+  });
+  const empty = page.getByRole("button", { name: "Empty trash" });
+  await page.goto("/library?trash=true");
+  await expect(page.getByText("Trashed for whom")).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  answer = "nobody";
+  await page.reload();
+  await expect(page.getByText("Trashed for whom")).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  await expect(page.getByText("Logged in as admin")).toHaveCount(0);
+  // it can't say: the server decides anyway
+  answer = "no";
+  await page.reload();
+  await expect(empty).toBeVisible();
 });
 
 test("viewers get no controls that change anything", async ({ page }) => {
@@ -326,4 +378,14 @@ test("viewers get no controls that change anything", async ({ page }) => {
   await page.goto("/library?trash=true");
   await expect(page.getByText("Trashed for a viewer")).toBeVisible();
   await expect(page.getByRole("button", { name: "Empty trash" })).toHaveCount(0);
+});
+
+test("a new password can be shown before it counts", async ({ page }) => {
+  await page.goto("/settings?section=access");
+  const password = page.getByRole("textbox", { name: "Admin password" });
+  await password.fill("correct horse");
+  await expect(password).toHaveAttribute("type", "password");
+  await page.getByRole("checkbox", { name: "Show password" }).check();
+  await expect(password).toHaveAttribute("type", "text");
+  await expect(password).toHaveValue("correct horse");
 });

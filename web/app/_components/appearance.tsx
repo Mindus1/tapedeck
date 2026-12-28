@@ -1,4 +1,4 @@
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { ACCENT_VARS, accentVars, parseColor } from "../_lib/accent";
 import { api, type NowLayout } from "../_lib/api";
 import { setLang, useLangChoice, useT } from "../_lib/i18n";
@@ -6,7 +6,7 @@ import { arrange, move, type NowSection } from "../_lib/now-layout";
 import { useLive } from "../_lib/use-live";
 import { useActions } from "./actions";
 import { ChevronIcon } from "./icons";
-import { button, Card, field, Row, rows, Segmented, Skeleton, Toggle } from "./ui";
+import { button, Card, field, Notice, Row, rows, Segmented, Skeleton, Toggle } from "./ui";
 
 type Theme = "system" | "light" | "dark";
 
@@ -90,8 +90,15 @@ function NowLayoutRow() {
   const { t } = useT();
   const { act } = useActions();
   const [layout, setLayout] = useState<NowLayout | null>(null);
-  const load = useCallback(async () => setLayout(await api<NowLayout>("/now/layout")), []);
-  useLive(load, ["layout"]);
+  // the last change sent, and how many aren't through yet
+  const sent = useRef<Promise<unknown>>(Promise.resolve());
+  const open = useRef(0);
+  const load = useCallback(async () => {
+    const saved = await api<NowLayout>("/now/layout");
+    // a change on its way is newer
+    if (open.current === 0) setLayout(saved);
+  }, []);
+  const error = useLive(load, ["layout"]);
   const { order, hidden } = arrange(layout);
   const names: Record<NowSection, string> = {
     recording: t("Recording now"),
@@ -101,15 +108,17 @@ function NowLayoutRow() {
   };
   const save = (next: { order: NowSection[]; hidden: NowSection[] }) => {
     setLayout(next);
+    open.current++;
+    // one after the other: of two at once, the older could get there last and stay
+    const saving = sent.current.then(() => api("/now/layout", "PUT", next)).finally(() => open.current--);
+    sent.current = saving.catch(() => {});
     // a layout the server didn't take goes back to the one it has
-    act(async () => {
-      try {
-        await api("/now/layout", "PUT", next);
-      } catch (e) {
+    act(() =>
+      saving.catch(async (e) => {
         await load();
         throw e;
-      }
-    });
+      }),
+    );
   };
   return (
     <Row id="now_layout" wide group label={t("Now page")} hint={t("The order of its sections and which ones show. Saved on the server: the same in every browser.")}>
@@ -146,6 +155,8 @@ function NowLayoutRow() {
             </li>
           ))}
         </ol>
+      ) : error ? (
+        <Notice text={error} />
       ) : (
         <Skeleton className="h-43 w-full rounded-xl @xl:w-120" />
       )}
