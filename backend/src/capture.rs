@@ -513,6 +513,31 @@ pub fn has_video(dir: &Path) -> bool {
     }
 }
 
+/// The file in a part's folder with the number of its last YouTube segment (`note_last_segment`).
+const LAST_SEGMENT: &str = "last_seq";
+
+/// Its length: as many digits for each number, so the next one goes over it whole.
+const LAST_SEGMENT_LEN: usize = 19;
+
+/// Notes that a part's capture came to segment `n`, for the gap after it (`last_segment`). In a file, as in the database each
+/// would be a commit that waits for the disk with everything else waiting for the database. Only the first one waits, so
+/// that there is a number at all after a power cut. The later ones are then about as old as the video beside them, which
+/// isn't waited for either: what is fetched goes on about where that ends.
+pub fn note_last_segment(part: &Path, n: i64) -> std::io::Result<()> {
+    use std::io::Write;
+    let path = part.join(LAST_SEGMENT);
+    let new = !path.exists();
+    // never emptied first, which a power cut could leave it as
+    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path)?;
+    file.write_all(format!("{n:0LAST_SEGMENT_LEN$}").as_bytes())?;
+    if new { file.sync_all() } else { Ok(()) }
+}
+
+/// The number of a part's last segment as far as it was noted. None where that isn't whole: part of a number is a wrong one.
+pub fn last_segment(part: &Path) -> Option<i64> {
+    std::fs::read_to_string(part.join(LAST_SEGMENT)).ok().filter(|n| n.len() == LAST_SEGMENT_LEN)?.parse().ok()
+}
+
 /// The size of a recording folder so far (its part folders' files).
 pub fn folder_size(dir: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
@@ -882,6 +907,24 @@ mod tests {
             file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at)).unwrap();
         }
         assert_eq!(last_write(&part), Some(200));
+    }
+
+    #[test]
+    fn notes_a_parts_last_segment_beside_its_video() {
+        let part = crate::test_dir("last-segment");
+        assert_eq!(last_segment(&part), None);
+        for n in [9, 10, 12_345] {
+            note_last_segment(&part, n).unwrap();
+            assert_eq!(last_segment(&part), Some(n));
+        }
+        // it is no video, and isn't joined
+        assert!(!has_video(&part) && last_write(&part).is_none());
+        assert_eq!(segments(&[(part.clone(), 0, false)], 0.0).unwrap(), []);
+        // what a power cut can leave: nothing in it, zeros where it was to go, and less than a number
+        for left in ["", "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", "00000000000000"] {
+            std::fs::write(part.join(LAST_SEGMENT), left).unwrap();
+            assert_eq!(last_segment(&part), None, "{left:?}");
+        }
     }
 
     #[test]

@@ -1218,15 +1218,20 @@ fn first_segment(s: &St, history_id: i64, part_dir: &Path, n: i64) {
             db.query_row("SELECT started_at FROM recording_parts WHERE history_id = ?1 AND dir = ?2", params![history_id, dir], |r| {
                 r.get(0)
             })?;
-        let (previous, previous_end): (Option<i64>, Option<i64>) = db
+        let previous: Option<(String, Option<i64>, Option<i64>)> = db
             .query_row(
-                "SELECT last_seq, ended_at FROM recording_parts WHERE history_id = ?1 AND from_vod = 0 AND started_at < ?2
+                "SELECT dir, last_seq, ended_at FROM recording_parts WHERE history_id = ?1 AND from_vod = 0 AND started_at < ?2
                  ORDER BY idx DESC LIMIT 1",
                 params![history_id, started_at],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
-            .optional()?
-            .unwrap_or_default();
+            .optional()?;
+        // a network share takes its time to answer
+        drop(db);
+        // up to 0.2.0 a capture saved the number in the database: a part that has one there got no file
+        let (last, previous_end) =
+            previous.map_or((None, None), |(dir, saved, end)| (saved.or_else(|| capture::last_segment(Path::new(&dir))), end));
+        let db = s.db.lock().unwrap();
         // Where nothing was recorded before this part (the captures before it got no video), the missed start runs up to it.
         // Not over a pause, which isn't wanted.
         let tx = db.unchecked_transaction()?;
@@ -1249,7 +1254,7 @@ fn first_segment(s: &St, history_id: i64, part_dir: &Path, n: i64) {
             "UPDATE gaps SET from_seq = CASE cause WHEN 'head' THEN 0 ELSE ?3 END, to_seq = ?4
              WHERE history_id = ?1 AND to_at = ?2 AND filled = 0 AND cause IN ('head', 'interrupted', 'limit')
              AND (cause = 'head' OR from_at = ?5)",
-            params![history_id, started_at, previous.map(|last| last + 1), n, previous_end],
+            params![history_id, started_at, last.map(|last| last + 1), n, previous_end],
         )
     })();
     match marked {
@@ -1817,10 +1822,8 @@ async fn run(
                     }
                     // each as it comes: a server that is stopped or killed never sees the capture end, and the gap after the
                     // part is only fetched when this says where it begins
-                    let _ = state.db.lock().unwrap().execute(
-                        "UPDATE recording_parts SET last_seq = ?3 WHERE history_id = ?1 AND dir = ?2",
-                        params![history_id, dir.to_string_lossy(), n],
-                    );
+                    let part = dir.clone();
+                    let _ = tokio::task::spawn_blocking(move || capture::note_last_segment(&part, n)).await;
                 }
                 Some(capture::LogEvent::AdStart) => *seen.ad_since.lock().unwrap() = Some(now()),
                 Some(capture::LogEvent::AdEnd) => {
@@ -3329,6 +3332,78 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_gap_begins_where_the_part_before_it_noted_its_last_segment() {
+        let whole = |n: i64| format!("{n:019}");
+        // what its folder has, what the database has, and the gap after it
+        for (why, noted, saved, expected) in [
+            ("ended or killed", Some(whole(41)), "NULL", "42-50"),
+            ("after a power cut, older than the video: some of it twice, none left out", Some(whole(35)), "NULL", "36-50"),
+            ("recorded by 0.2.0", None, "41", "42-50"),
+            ("recorded by an older version in the folder of a part that was dropped", Some(whole(35)), "41", "42-50"),
+            ("lost", None, "NULL", "unknown"),
+            ("empty", Some(String::new()), "NULL", "unknown"),
+            ("half of it", Some("0000000000".into()), "NULL", "unknown"),
+        ] {
+            let s = crate::test_state();
+            let dir = crate::test_dir("noted");
+            let _ = std::fs::remove_dir_all(dir.join("p1"));
+            std::fs::create_dir_all(dir.join("p1")).unwrap();
+            if let Some(noted) = noted {
+                std::fs::write(dir.join("p1/last_seq"), noted).unwrap();
+            }
+            // no video id: the fetch this sets off gives up at once instead of asking YouTube
+            seed(
+                &s,
+                &format!(
+                    "INSERT INTO history(id, login, started_at, status) VALUES (1, 'yt:UCSJ4gkVC6NrvII8umztf0Ow', 100, 'recording');
+                     INSERT INTO recording_parts(history_id, idx, dir, started_at, ended_at, first_seq, last_seq)
+                        VALUES (1, 1, '{d}/p1', 100, 200, 10, {saved}), (1, 2, '{d}/p2', 260, NULL, NULL, NULL);
+                     INSERT INTO gaps(history_id, from_at, to_at, cause) VALUES (1, 200, 260, 'interrupted');",
+                    d = dir.display()
+                ),
+            );
+            first_segment(&s, 1, Path::new(&format!("{}/p2", dir.display())), 50);
+            assert_eq!(one::<String>(&s, "SELECT COALESCE(from_seq || '-' || to_seq, 'unknown') FROM gaps"), expected, "{why}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_killed_server_finds_the_last_segment_once_the_drive_is_there() {
+        for mounted in [true, false] {
+            let s = crate::test_state();
+            let (dir, away) = (crate::test_path("killed").join("rec"), crate::test_path("killed").join("away"));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("p1")).unwrap();
+            std::fs::write(dir.join("p1/seg00000.ts"), "x").unwrap();
+            capture::note_last_segment(&dir.join("p1"), 41).unwrap();
+            // no video id: the fetch this sets off gives up at once instead of asking YouTube
+            seed(
+                &s,
+                &format!(
+                    "INSERT INTO history(id, login, file, started_at, status) VALUES (1, 'yt:UCSJ4gkVC6NrvII8umztf0Ow', '{d}', 100, 'recording');
+                     INSERT INTO recording_parts(history_id, idx, dir, started_at, first_seq) VALUES (1, 1, '{d}/p1', 100, 10);",
+                    d = dir.display()
+                ),
+            );
+            if !mounted {
+                std::fs::rename(&dir, &away).unwrap();
+            }
+            crate::finalize::leftovers(&s);
+            if !mounted {
+                std::fs::rename(&away, &dir).unwrap();
+            }
+            seed(
+                &s,
+                "INSERT INTO gaps(history_id, from_at, to_at, cause) SELECT 1, ended_at, ended_at + 60, 'interrupted' FROM recording_parts;
+                 INSERT INTO recording_parts(history_id, idx, dir, started_at) SELECT 1, 2, 'p2', ended_at + 60 FROM recording_parts",
+            );
+            first_segment(&s, 1, Path::new("p2"), 50);
+            let gap = one::<String>(&s, "SELECT COALESCE(from_seq || '-' || to_seq, 'unknown') FROM gaps");
+            assert_eq!(gap, "42-50", "mounted: {mounted}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_missed_start_runs_on_past_a_first_part_that_got_no_video() {
         // the part that got none (100 to 130), and the one after it: once with the first having had video, but not known to
         // which segment
@@ -4162,7 +4237,9 @@ pub(crate) mod pipeline_test {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
         assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM gaps"), 1);
-        assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM recording_parts WHERE first_seq = 0 AND last_seq = 5"), 2);
+        assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM recording_parts WHERE first_seq = 0 AND last_seq IS NULL"), 2);
+        let dirs = crate::all::<String>(&s, "SELECT dir FROM recording_parts");
+        assert_eq!(dirs.iter().map(|dir| crate::capture::last_segment(dir.as_ref())).collect::<Vec<_>>(), [Some(5); 2]);
 
         // a third part, stopped by the user right away: the recording is joined without waiting for the poller
         let opened = open(&s, &download);
@@ -4200,8 +4277,7 @@ pub(crate) mod pipeline_test {
         let (streamlink, ffmpeg) = spawn_capture(&s, &format!("hls://{base}/index.m3u8"), "best", &args, &part, None, None).unwrap();
         let (_kill, kill_rx) = tokio::sync::oneshot::channel();
         let running = tokio::spawn(run(s.clone(), "chan".into(), id, part.clone(), streamlink, ffmpeg, kill_rx, false));
-        let last = "SELECT last_seq FROM recording_parts";
-        crate::until(|| one::<Option<i64>>(&s, last) == Some(5) && crate::capture::has_video(&part)).await;
+        crate::until(|| crate::capture::last_segment(&part) == Some(5) && crate::capture::has_video(&part)).await;
         running.abort();
         let _ = running.await;
         crate::finalize::leftovers(&s);
