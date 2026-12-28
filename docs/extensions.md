@@ -468,7 +468,7 @@ Whatever your program sends is checked like any other input from outside, and it
 | The program ends | the next check starts it again, after 5 seconds at the earliest, then after 10, 20 … up to 5 minutes; a finished check sets that back |
 | `urgent`, `resolve`, `renew` | 20 seconds, then only that request fails |
 | An answer about a channel | counts for a little over 2 minutes, longer if your checks take longer; then the channel is `unknown` |
-| The environment | only `PATH`, `HOME` (your `data` folder), the time zone, the language and the temporary folder. Settings come over stdin, never as variables or arguments. |
+| The environment | only `PATH`, `HOME` (on Windows also `USERPROFILE`; your `data` folder), the time zone, the language and the temporary folder. Settings come over stdin, never as variables or arguments. |
 
 ## What extensions can't do yet
 
