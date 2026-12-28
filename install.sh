@@ -105,6 +105,11 @@ fi
 for cmd in git pnpm python3 ffmpeg curl sudo systemctl; do
   command -v "$cmd" >/dev/null || { printf '  %s✗ %s not found%s\n' "$red" "$cmd" "$reset"; missing="$missing $cmd"; }
 done
+# from 10 on, pnpm gets the version web/package.json names by itself
+if command -v pnpm >/dev/null && pnpm=$(pnpm --version) && [ "${pnpm%%.*}" -lt 10 ]; then
+  printf '  %s✗ pnpm %s is older than 10, update it: npm install --global pnpm%s\n' "$red" "$pnpm" "$reset"
+  missing="$missing pnpm"
+fi
 [ -z "$missing" ] || fail "install first:$missing"
 ok "git, pnpm, Python, ffmpeg, curl and systemd"
 

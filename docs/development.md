@@ -4,7 +4,7 @@
 
 [CONTRIBUTING.md](../CONTRIBUTING.md) says how a change gets in. [AGENTS.md](../AGENTS.md) has the conventions and a tour of every backend file; [How it works](architecture.md) the bigger picture; [Design system](design.md) the UI's tokens, shared pieces and rules.
 
-**Requirements:** Rust 1.89+ installed with [rustup](https://rustup.rs), Node.js with pnpm, [Streamlink](https://streamlink.github.io/install.html), [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) (past YouTube streams and other sites), [ffmpeg](https://ffmpeg.org/download.html) and curl (for Kick; Windows has it) on your `PATH`.
+**Requirements:** Rust 1.89+ installed with [rustup](https://rustup.rs), Node.js with pnpm 10 or newer, [Streamlink](https://streamlink.github.io/install.html), [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) (past YouTube streams and other sites), [ffmpeg](https://ffmpeg.org/download.html) and curl (for Kick; Windows has it) on your `PATH`.
 
 ```bash
 # terminal 1: API on http://127.0.0.1:8080

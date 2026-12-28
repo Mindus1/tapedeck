@@ -107,7 +107,7 @@ Environment variables replace the defaults: `CTID`, `CT_HOSTNAME`, `BRIDGE`, `IP
 
 ## Without Docker
 
-**Linux (systemd):** needs git, Rust 1.89+ installed with [rustup](https://rustup.rs) (distribution packages are usually too old), Node.js with pnpm, Python 3 with `venv` (`python3-venv` on Debian/Ubuntu), ffmpeg, curl and sudo. `install.sh` installs Streamlink and yt-dlp into `venv/` itself, in the versions the Docker image has.
+**Linux (systemd):** needs git, Rust 1.89+ installed with [rustup](https://rustup.rs) (distribution packages are usually too old), Node.js with pnpm 10 or newer, Python 3 with `venv` (`python3-venv` on Debian/Ubuntu), ffmpeg, curl and sudo. `install.sh` installs Streamlink and yt-dlp into `venv/` itself, in the versions the Docker image has.
 
 ```bash
 git clone https://github.com/Mindus1/tapedeck.git ~/tapedeck
@@ -138,7 +138,7 @@ Other changes go into `/etc/systemd/system/tapedeck.service`; apply them with `s
 <details>
 <summary><b>Windows</b></summary>
 
-Install Rust 1.89+ with [rustup](https://rustup.rs) (`winget install Rustlang.Rustup`), Node.js with pnpm, Streamlink with the [Windows installer](https://streamlink.github.io/install.html#windows), yt-dlp for past YouTube streams and other sites (`winget install yt-dlp`) and ffmpeg (for example `winget install ffmpeg`). Then build and run from PowerShell:
+Install Rust 1.89+ with [rustup](https://rustup.rs) (`winget install Rustlang.Rustup`), Node.js with pnpm 10 or newer, Streamlink with the [Windows installer](https://streamlink.github.io/install.html#windows), yt-dlp for past YouTube streams and other sites (`winget install yt-dlp`) and ffmpeg (for example `winget install ffmpeg`). Then build and run from PowerShell:
 
 ```powershell
 git clone https://github.com/Mindus1/tapedeck.git C:\tapedeck
