@@ -1,13 +1,18 @@
 //! Services that aren't built in: a program and a manifest in `CONFIG_DIR/extensions/<id>/`, written by anyone in any
 //! language (docs/extensions.md). `process` talks to the program that knows which channels are live, `capture` runs the one
-//! that sends a stream's video. Both run with Tapedeck's rights, so what they send is checked like any other input.
+//! that sends a stream's video, `chat` the one that sends what is written beside it. All run with Tapedeck's rights, so what
+//! they send is checked like any other input.
 
 mod capture;
+mod chat;
 mod process;
 pub mod store;
 
 use capture::Running;
 pub use capture::{asks_to_renew, end, overdue, spawn, told_to_end};
+pub use chat::chat_loop;
+#[cfg(fuzzing)]
+pub use chat::parse_message;
 pub use process::{Program, hide, status};
 
 use crate::St;
@@ -117,6 +122,9 @@ pub struct Manifest {
     pub qualities: Vec<String>,
     #[serde(default)]
     pub categories: bool,
+    /// Whether its program reads the chat (`program chat`).
+    #[serde(default)]
+    pub chat: bool,
     /// The title a stream has while its service doesn't tell one, with `{channel}`.
     #[serde(default)]
     pub placeholder_title: Option<String>,
@@ -581,9 +589,9 @@ pub(crate) mod tests {
         install(s, id, &json!({ "version": "1.0.0", "manifest": named(id, change) }), b"")
     }
 
-    /// Has the channels with the prefix `id` be those of a service like the example, for tests without a server.
-    pub(crate) fn registered(id: &str) {
-        let mut manifest: Manifest = serde_json::from_value(named(id, json!({}))).unwrap();
+    /// Has the channels with the prefix `id` be those of a service like the example but for `change`, for tests without a server.
+    pub(crate) fn registered(id: &str, change: Value) {
+        let mut manifest: Manifest = serde_json::from_value(named(id, change)).unwrap();
         manifest.key_prefix = format!("{id}:");
         crate::services::register(Box::leak(Box::new(manifest)));
     }
@@ -592,7 +600,7 @@ pub(crate) mod tests {
     /// requests; `sys.argv[1]` tells how it runs.
     pub(crate) fn scripted(s: &St, id: &str, code: &str) -> Arc<Program> {
         let installed = json!({ "version": "1.0.0", "manifest": {
-            "api": 1, "id": id, "prefix": id, "name": id, "qualities": ["best"],
+            "api": 1, "id": id, "prefix": id, "name": id, "qualities": ["best"], "chat": true,
         }});
         let head = "#!/usr/bin/env python3\nimport json, os, sys, time\n\
                     def say(**answer): print(json.dumps(answer), flush=True)\n\
@@ -600,7 +608,7 @@ pub(crate) mod tests {
         install(s, id, &installed, format!("{head}{code}").as_bytes())
     }
 
-    /// A server for the example's channels: what each one's file says, by its name.
+    /// A server for the example's channels: what each one's file says, by its name, and what is in its chat, by `<name>.chat`.
     pub(crate) async fn channels(files: Value) -> (String, Arc<Mutex<Value>>) {
         use axum::{extract::Path, http::StatusCode, response::IntoResponse, routing::get};
         let files = Arc::new(Mutex::new(files));
@@ -611,6 +619,7 @@ pub(crate) mod tests {
             match &files[name.trim_end_matches(".json")] {
                 Value::Null => StatusCode::NOT_FOUND.into_response(),
                 Value::Number(status) => StatusCode::from_u16(status.as_u64().unwrap() as u16).unwrap().into_response(),
+                Value::String(chat) => chat.clone().into_response(),
                 file => axum::Json(file.clone()).into_response(),
             }
         });

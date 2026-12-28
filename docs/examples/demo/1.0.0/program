@@ -5,7 +5,10 @@ The service is any web server with one file per channel, <server>/<channel>.json
 
     {"live": true, "id": "42", "title": "Morning show", "category": "Music", "video": "https://example.com/live.m3u8"}
 
-"live" is true, false, or a reason why the stream can't be recorded right now, such as "break".
+"live" is true, false, or a reason why the stream can't be recorded right now, such as "break". What is written in the
+chat is in <server>/<channel>.chat, a line for each message:
+
+    {"user": "Mia", "text": "Good morning!"}
 """
 
 import json
@@ -31,14 +34,14 @@ def log(text):
     print(text, file=sys.stderr, flush=True)
 
 
-def fetch(settings, channel):
-    """What the server says about a channel, or None if it doesn't know the channel."""
-    request = urllib.request.Request(f"{settings['server'].rstrip('/')}/{urllib.parse.quote(channel)}.json")
+def fetch(settings, file):
+    """One of the server's files, or None if there is no such file."""
+    request = urllib.request.Request(f"{settings['server'].rstrip('/')}/{urllib.parse.quote(file)}")
     if settings["token"]:
         request.add_header("Authorization", f"Bearer {settings['token']}")
     try:
         with urllib.request.urlopen(request, timeout=15) as answer:
-            return json.load(answer)
+            return answer.read()
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return None
@@ -51,7 +54,8 @@ def check(settings, channel):
     if not settings["server"]:
         return {**unknown, "error": "No server is set"}
     try:
-        return state(channel, fetch(settings, channel))
+        found = fetch(settings, f"{channel}.json")
+        return state(channel, found and json.loads(found))
     except urllib.error.HTTPError as error:
         return {**unknown, "error": f"The server answered {error.code}"}
     except OSError as error:
@@ -133,5 +137,23 @@ def capture():
     return ffmpeg.wait()
 
 
+def chat():
+    """Sends what is written in a channel's chat until Tapedeck closes our input."""
+    job = json.loads(sys.stdin.readline())
+    over = threading.Event()
+    threading.Thread(target=lambda: (sys.stdin.read(), over.set()), daemon=True).start()
+
+    def messages():
+        return (fetch(job["settings"], f"{job['channel']}.chat") or b"").splitlines()
+
+    # only what is new from here on: the file doesn't tell when the messages before were written
+    seen = len(messages())
+    while not over.wait(1):
+        written = messages()
+        for message in written[seen:]:
+            send(json.loads(message))
+        seen = len(written)
+
+
 if __name__ == "__main__":
-    sys.exit(capture() if sys.argv[1:] == ["capture"] else serve())
+    sys.exit({"serve": serve, "capture": capture, "chat": chat}[sys.argv[1]]())

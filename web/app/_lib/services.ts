@@ -56,6 +56,19 @@ export function channelUrlText(login: string, name: string, url?: string | null)
   return platformOf(login) === "other" ? text : text.replace(/^www\./, "").replace(/\/$/, "");
 }
 
+// Where a saved chat line came from: its `src` is what its service's keys start with, without the colon (Platform::chat_src
+// on the server); Twitch's lines have none.
+export const chatPlatform = (src?: string): Platform => platformOf(src ? `${src}:` : "");
+
+// A simulcast twin's field as the server reads channel inputs, which take a bare name for a Twitch login; and what the field
+// shows of a saved twin. An extension's is its key, which the server knows without asking the extension.
+export function twinInput(platform: Platform, text: string) {
+  const input = text.trim();
+  if (!/^[\w.-]+$/.test(input)) return input;
+  return `${platform === "youtube" ? "@" : (serviceOf(platform)?.prefix ?? "")}${input}`;
+}
+export const twinText = (key: string) => (serviceOf(platformOf(key))?.built_in ? channelUrlText(key, "") : key);
+
 // Whether a text is the address of another site, which Streamlink or yt-dlp are asked about (the server runs them, so
 // nothing else is). The services' own links go to the channel search, which would only search the address by name; the
 // server knows them by the same domains (Platform::hosts).

@@ -1459,7 +1459,7 @@ else:\n    import subprocess\n    sys.stdin.readline()\n\
         assert!(folder(&s.config_dir).join("quebec2/1.0.0").exists());
         crate::recorder::tick(&s, None).await.unwrap();
         // the new version answers, and the capture of the old one goes on
-        until(|| s.extensions.of("quebec2").unwrap().capture("quebec2:anna").is_some()).await;
+        until(|| s.extensions.of("quebec2").unwrap().live("quebec2:anna").is_some()).await;
         assert_eq!(s.recordings.lock().unwrap().len(), 1);
         assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM recording_parts WHERE ended_at IS NULL"), 1);
 

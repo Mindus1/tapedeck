@@ -698,6 +698,7 @@ pub async fn run() {
     tokio::spawn(chat::chat_loop(state.clone()));
     tokio::spawn(youtube::chat::chat_loop(state.clone()));
     tokio::spawn(kick::chat_loop(state.clone()));
+    tokio::spawn(services::extension::chat_loop(state.clone()));
     tokio::spawn(twitch::eventsub::eventsub_loop(state.clone()));
     jobs::recover(&state);
     tokio::spawn(storage::maintenance_loop(state.clone()));

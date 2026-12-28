@@ -29,8 +29,8 @@ use tokio::{
 
 /// The longest line it may send.
 const LINE: u64 = 1024 * 1024;
-/// What it wants back when a capture starts, at most.
-const CAPTURE: usize = 8 * 1024;
+/// What it wants back when a capture or a chat starts, at most.
+const BACK: usize = 8 * 1024;
 /// How long someone waits for one answer.
 const PATIENCE: Duration = Duration::from_secs(20);
 /// It counts as stuck once it was asked something and has said nothing at all for this long.
@@ -48,11 +48,17 @@ const JUST_ASKED: Duration = Duration::from_secs(5);
 /// Channels whose last answer is kept: a lookup can name any.
 const KEPT: usize = 1000;
 
+/// What it wants back when a stream's capture or its chat starts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Back {
+    pub capture: String,
+    pub chat: String,
+}
+
 /// What it said about a channel.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Seen {
-    /// With what it wants back when the capture starts.
-    Live(Box<StreamInfo>, String),
+    Live(Box<StreamInfo>, Back),
     Offline,
     /// On, but not to be recorded, and why.
     Held(String),
@@ -86,12 +92,17 @@ impl Line {
 }
 
 /// A text, also where a number stands for one; nothing for anything else.
-fn text(value: &Value) -> String {
+pub(super) fn text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Number(number) => number.to_string(),
         _ => String::new(),
     }
+}
+
+/// The address of a page or a picture.
+pub(super) fn https(value: &Value) -> Option<String> {
+    Some(text(value)).filter(|url| url.starts_with("https://") && url.len() <= 2000 && !url.contains(char::is_control))
 }
 
 /// A whole number, also one written with a point.
@@ -120,11 +131,8 @@ impl Line {
         let channel = Some(text(&said["channel"])).filter(|c| super::valid_channel(c));
         let channel = channel.ok_or("a channel is missing or has characters it can't have")?;
         let name = Some(clean(&text(&said["name"]), 100)).filter(|name| !name.is_empty()).unwrap_or_else(|| channel.clone());
-        let address = |value: &Value| {
-            Some(text(value)).filter(|url| url.starts_with("https://") && url.len() <= 2000 && !url.contains(char::is_control))
-        };
         // the interface links to it and files carry it: only the service's own domains, and without what may be a token
-        let page = address(&said["page"]).filter(|url| manifest.owns(url)).map(|url| sites::without_secrets(&url));
+        let page = https(&said["page"]).filter(|url| manifest.owns(url)).map(|url| sites::without_secrets(&url));
         let seen = match said["state"].as_str() {
             Some("offline") => Seen::Offline,
             Some("missing") => Seen::Missing,
@@ -132,12 +140,15 @@ impl Line {
             Some("unknown") => Seen::Unknown(clean(&text(&said["error"]), 500)),
             Some("live") => {
                 let stream = &said["stream"];
-                let (id, capture) = (clean(&text(&stream["id"]), 200), text(&stream["capture"]));
+                let id = clean(&text(&stream["id"]), 200);
+                let back = Back { capture: text(&stream["capture"]), chat: text(&stream["chat"]) };
                 if id.is_empty() {
                     return Err(format!("{channel} is live, but its stream has no id"));
                 }
-                if capture.len() > CAPTURE {
-                    return Err(format!("{channel}: \"capture\" is longer than 8 KB"));
+                for (name, value) in [("capture", &back.capture), ("chat", &back.chat)] {
+                    if value.len() > BACK {
+                        return Err(format!("{channel}: \"{name}\" is longer than 8 KB"));
+                    }
                 }
                 let started = whole(&stream["started_at"]).and_then(|at| jiff::Timestamp::from_second(at).ok());
                 let info = StreamInfo {
@@ -151,11 +162,11 @@ impl Line {
                     started_at: started.map(|at| at.to_string()).unwrap_or_default(),
                     language: clean(&text(&stream["language"]), 20),
                 };
-                Seen::Live(Box::new(info), capture)
+                Seen::Live(Box::new(info), back)
             }
             _ => return Err(format!("{channel}: \"state\" has to be live, offline, held, missing or unknown")),
         };
-        Ok((channel, Answer { seen, name, picture: address(&said["picture"]).unwrap_or_default(), page }))
+        Ok((channel, Answer { seen, name, picture: https(&said["picture"]).unwrap_or_default(), page }))
     }
 }
 
@@ -275,7 +286,7 @@ impl Program {
         };
         self.stop();
         // only once it is over is it known why it stopped, and does Windows let go of its file
-        self.asks.closed().await;
+        self.over().await;
         let silent = || Err(self.problem().map_or(format!("{} didn't answer", self.manifest.name), |why| why.english().to_string()));
         answered.ok_or(Stopped::CalledOff)?.unwrap_or_else(silent).map_err(Stopped::Broken)
     }
@@ -428,12 +439,17 @@ impl Program {
         }
     }
 
-    /// What the last check wants back when a capture of `key` starts.
-    pub(super) fn capture(&self, key: &str) -> Option<String> {
+    /// The stream of `key` as of the last check, and what that wants back for it.
+    pub(super) fn live(&self, key: &str) -> Option<(Box<StreamInfo>, Back)> {
         match self.answered(self.channel(key), self.usable())?.seen {
-            Seen::Live(_, capture) => Some(capture),
+            Seen::Live(stream, back) => Some((stream, back)),
             _ => None,
         }
+    }
+
+    /// Ready once the extension was updated or removed.
+    pub(super) async fn over(&self) {
+        self.asks.closed().await;
     }
 
     /// Why a channel can't be recorded though it is on, as of the last check.
@@ -700,7 +716,7 @@ async fn session(
 }
 
 /// Its log lines, into Tapedeck's.
-async fn log(s: St, manifest: &'static Manifest, stderr: impl AsyncRead + Unpin) {
+pub(super) async fn log(s: St, manifest: &'static Manifest, stderr: impl AsyncRead + Unpin) {
     let (mut from, mut line) = (BufReader::new(stderr), Vec::new());
     while let Ok(true) = next_line(&mut from, &mut line, 64 * 1024).await {
         info!("extension {}: {}", manifest.name, hide(&s, manifest, &clean(&String::from_utf8_lossy(&line), 2000)));
@@ -726,12 +742,12 @@ mod tests {
     #[test]
     fn reads_what_a_program_says_about_a_channel() {
         let (channel, live) = read(json!({ "id": 1, "channel": "anna", "state": "live", "name": "Anna", "picture": "https://x.test/a.jpg", "new": 1,
-            "stream": { "id": "42", "title": " A\nB ", "category": "Music", "started_at": 1793548800, "viewers": 7, "capture": "https://x.test/live" } }))
+            "stream": { "id": "42", "title": " A\nB ", "category": "Music", "started_at": 1793548800, "viewers": 7, "capture": "https://x.test/live", "chat": 7 } }))
         .unwrap();
-        let Seen::Live(stream, capture) = live.seen else { panic!() };
+        let Seen::Live(stream, back) = live.seen else { panic!() };
         assert_eq!(
-            (channel.as_str(), live.name.as_str(), live.picture.as_str(), capture.as_str()),
-            ("anna", "Anna", "https://x.test/a.jpg", "https://x.test/live")
+            (channel.as_str(), live.name.as_str(), live.picture.as_str(), back.capture.as_str(), back.chat.as_str()),
+            ("anna", "Anna", "https://x.test/a.jpg", "https://x.test/live", "7")
         );
         assert_eq!((stream.user_login.as_str(), stream.id.as_str(), stream.title.as_str()), ("demo:anna", "42", "A B"));
         assert_eq!((stream.game_name.as_str(), stream.viewer_count, stream.live_since()), ("Music", 7, Some(1793548800)));
@@ -750,12 +766,12 @@ mod tests {
             read(json!({ "id": 1, "channel": "a", "state": "live", "name": null, "stream": { "id": 42, "title": null, "category": null,
             "viewers": 12.0, "started_at": 1793548800.5, "language": ["en"], "capture": null } }))
             .unwrap();
-        let Seen::Live(stream, capture) = odd.seen else { panic!() };
+        let Seen::Live(stream, back) = odd.seen else { panic!() };
         assert_eq!(
             (stream.id.as_str(), stream.game_name.as_str(), stream.viewer_count, stream.live_since()),
             ("42", "", 12, Some(1793548800))
         );
-        assert_eq!((stream.language.as_str(), capture.as_str()), ("", ""));
+        assert_eq!((stream.language.as_str(), back), ("", Back::default()));
         // a picture that isn't an https address is none
         assert_eq!(read(json!({ "id": 1, "channel": "a", "state": "offline", "picture": "javascript:x" })).unwrap().1.picture, "");
     }

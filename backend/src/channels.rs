@@ -135,16 +135,14 @@ impl Rules {
 
 /// Whether `login` and its `twins` can be one simulcast: one channel per platform, no other site or service
 /// without a chat, and schedules on at most one of them (named in `scheduled`), which records it while
-/// the others are sources of chat.
+/// the others are sources of chat. One whose service isn't installed stays in it for when it is again.
 pub fn group_ok(login: &str, twins: &[String], scheduled: &[String]) -> Result<(), String> {
     let platforms: Vec<Platform> = std::iter::once(login).chain(twins.iter().map(String::as_str)).map(Platform::of).collect();
     if twins.is_empty() {
         Ok(())
     } else if platforms.contains(&Platform::Other) {
         Err("Other sites can't be twins".into())
-    } else if platforms.iter().any(|p| matches!(p, Platform::Missing(_))) {
-        Err("This service isn't installed".into())
-    } else if let Some(p) = platforms.iter().find(|p| !p.has_chat()) {
+    } else if let Some(p) = platforms.iter().find(|p| !p.has_chat() && !matches!(p, Platform::Missing(_))) {
         Err(format!("{} channels can't be twins", p.name()))
     } else if platforms[1..].contains(&platforms[0]) {
         Err("A twin has to be on another platform".into())
@@ -725,6 +723,12 @@ mod tests {
         assert_eq!(ok("vexaplays", &["web:example.tv-vexa"], &[]), Err("Other sites can't be twins".into()));
         assert_eq!(ok("web:example.tv-vexa", &["vexaplays"], &[]), Err("Other sites can't be twins".into()));
         assert!(ok(yt, &["vexaplays", "kick:vexa"], &["VexaPlays"]).is_ok()); // one of them records
+        // an extension's, if it saves the chat
+        crate::services::extension::tests::registered("hotel3", serde_json::json!({}));
+        crate::services::extension::tests::registered("india3", serde_json::json!({ "chat": false }));
+        assert!(ok("vexaplays", &["hotel3:vexa"], &["VexaPlays"]).is_ok());
+        assert_eq!(ok("vexaplays", &["hotel3:vexa", "hotel3:moss"], &[]), Err("One twin per platform".into()));
+        assert_eq!(ok("vexaplays", &["india3:vexa"], &[]), Err("Demo channels can't be twins".into()));
         assert!(ok(yt, &["vexaplays"], &["VexaPlays", "Vexa"]).unwrap_err().starts_with("VexaPlays and Vexa both have schedules"));
     }
 

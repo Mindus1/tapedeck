@@ -360,7 +360,7 @@ mod tests {
         let found = services.as_array().unwrap().iter().find(|p| p["id"] == "romeo2").unwrap();
         assert_eq!(
             (&found["prefix"], &found["built_in"], &found["chat"], &found["held"]),
-            (&json!("romeo2:"), &json!(false), &json!(false), &json!({}))
+            (&json!("romeo2:"), &json!(false), &json!(true), &json!({}))
         );
         assert_eq!(call(&s, "PUT", "/services/romeo2/rules", Some(json!({ "min_minutes": 5 })), None).await.status, StatusCode::OK);
         assert_eq!(crate::channels::rules(&s.db.lock().unwrap(), "romeo2:anna").min_minutes, Some(5));

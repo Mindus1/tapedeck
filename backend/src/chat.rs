@@ -22,9 +22,10 @@ pub struct ChatLine {
     pub text: String,
     /// Twitch's own emotes as `id:start-end,…/…`; third-party emotes are matched by name when shown.
     pub emotes: String,
-    /// `name/version,…` as Twitch sends them; YouTube's are `broadcaster`, `moderator`, `verified`, `member`.
+    /// `name/version,…` as Twitch sends them; YouTube's are `broadcaster`, `moderator`, `verified`, `member`, and an
+    /// extension's are those the web knows (`BADGES` there).
     pub badges: String,
-    /// Where it came from: `yt` for YouTube, `kick` for Kick (`Platform::chat_src`); Twitch's lines have none.
+    /// Where it came from: `yt` for YouTube, `kick` for Kick, an extension's prefix (`Platform::chat_src`); Twitch's lines have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub src: Option<String>,
     /// `superchat`, `sticker`, `member` or `gift`; a plain message has none.

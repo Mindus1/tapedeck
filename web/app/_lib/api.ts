@@ -333,9 +333,9 @@ export type Heatmap = { bucket: number; counts: number[]; paid: [number, string]
 // A moment of a recording a viewer marked, `at` seconds into the video, with their note (may be empty).
 export type Bookmark = { id: number; at: number; note: string };
 
-// A chat message at `at` seconds into the video; `emotes` is Twitch's "id:start-end,…/…" tag. YouTube's
-// messages have `src`, Super Chats and the like a `kind`, custom emoji an image per `:name:` in `emoji`, and a member's
-// badge its channel's picture in `badge`.
+// A chat message at `at` seconds into the video; `emotes` is Twitch's "id:start-end,…/…" tag. All but Twitch's messages
+// have `src` (chatPlatform), Super Chats and the like a `kind`, custom emoji an image per `:name:` in `emoji`, and a YouTube
+// member's badge its channel's picture in `badge`.
 export type ChatMessage = {
   at: number;
   t: number;
@@ -344,7 +344,7 @@ export type ChatMessage = {
   text: string;
   emotes: string;
   badges: string;
-  src?: "yt" | "kick";
+  src?: string;
   slot?: number; // its author's number in the recording, for a name without a color of its own
   kind?: "superchat" | "sticker" | "member" | "gift";
   amount?: string;

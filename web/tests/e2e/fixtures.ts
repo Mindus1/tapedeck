@@ -214,8 +214,8 @@ type ChatLine = {
   text: string;
   badges?: string;
   badge?: { url: string; title: string };
-  src?: "yt";
-  kind?: "superchat";
+  src?: "yt" | "demo";
+  kind?: "superchat" | "gift";
   amount?: string;
 };
 

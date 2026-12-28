@@ -1727,7 +1727,7 @@ mod tests {
 
     #[test]
     fn lists_the_titles_a_stream_had() {
-        crate::services::extension::tests::registered("uniform3");
+        crate::services::extension::tests::registered("uniform3", serde_json::json!({}));
         let db = crate::db::test_db();
         db.execute_batch(
             "INSERT INTO stream_events(history_id, at, title) VALUES

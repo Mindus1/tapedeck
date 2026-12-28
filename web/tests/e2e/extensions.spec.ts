@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { answerWith, confirm, expect, meAs, panelOf, schedule, setSetting, stubChannels, test } from "./fixtures";
+import { answerWith, confirm, expect, meAs, panelOf, saveRules, schedule, seedRecording, setSetting, stubChannels, test } from "./fixtures";
 
 const DEMO = join(process.cwd(), "..", "docs", "examples", "demo");
 const { manifest } = JSON.parse(readFileSync(join(DEMO, "installed.json"), "utf8"));
@@ -107,6 +107,49 @@ test("an extension is installed from a catalog, updated and removed", async ({ p
   await expect(installed.getByText("No extensions installed.")).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Demo" })).toHaveCount(0);
   expect(errors).toEqual([]);
+  shop.close();
+});
+
+test("an extension's chat is replayed and its channels can be simulcast twins, which outlasts its removal", async ({ page }) => {
+  const shop = await catalog();
+  shop.publish("1.0.0");
+  await page.request.post("/api/extensions/catalogs", { data: { address: shop.address } });
+  await page.request.post("/api/extensions", { data: { catalog: shop.address, id: "demo" } });
+  const id = seedRecording({
+    login: "demo:anna",
+    name: "Anna",
+    title: "Chatted elsewhere",
+    chat: [
+      { at: 0, user: "mia", text: "good morning", src: "demo", badges: "moderator" },
+      { at: 0.1, user: "bo", text: "", src: "demo", kind: "gift", amount: "5 €" },
+    ],
+  });
+  await page.goto(`/watch?id=${id}&t=2`);
+  const chat = panelOf(page, "Chat replay");
+  await expect(chat.getByRole("listitem")).toHaveText([/Moderatormia: good morning$/, /bo5 €$/]);
+  await chat.getByLabel("Show").selectOption({ label: "Paid messages" });
+  await expect(chat.getByRole("listitem")).toHaveCount(1);
+
+  // a twin by its name, which the extension reads
+  await stubChannels(page);
+  await page.goto("/channel?name=twinned");
+  await page.getByText("Chat", { exact: true }).click();
+  const twin = page.getByLabel("Same streams on Demo (simulcast)");
+  await twin.fill("Anna");
+  await saveRules(page);
+  await page.reload();
+  await expect(twin).toHaveValue("demo:anna");
+
+  await page.request.delete("/api/extensions/demo");
+  await page.reload();
+  await page.getByText("Chat", { exact: true }).click();
+  await expect(twin).toHaveCount(0);
+  await page.getByLabel("Same streams on Kick (simulcast)").fill("twinned");
+  await saveRules(page);
+  const rules = await (await page.request.get("/api/channels/twinned/rules")).json();
+  expect(rules.twins.toSorted()).toEqual(["demo:anna", "kick:twinned"]);
+  await page.goto(`/watch?id=${id}&t=2`);
+  await expect(chat.getByRole("listitem")).toHaveCount(2);
   shop.close();
 });
 

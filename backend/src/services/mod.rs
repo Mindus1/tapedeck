@@ -334,16 +334,19 @@ impl Platform {
     pub fn has_chat(self) -> bool {
         match self {
             Platform::Twitch | Platform::YouTube | Platform::Kick => true,
-            Platform::Other | Platform::Extension(_) | Platform::Missing(_) => false,
+            Platform::Extension(manifest) => manifest.chat,
+            Platform::Other | Platform::Missing(_) => false,
         }
     }
 
-    /// What a saved chat line from this platform is marked with (`ChatLine::src`); Twitch's lines are not marked.
+    /// What a saved chat line from this platform is marked with (`ChatLine::src`): what its keys start with, without the
+    /// colon. Twitch's lines are not marked.
     pub fn chat_src(self) -> Option<&'static str> {
         match self {
             Platform::YouTube => Some("yt"),
             Platform::Kick => Some("kick"),
-            Platform::Twitch | Platform::Other | Platform::Extension(_) | Platform::Missing(_) => None,
+            Platform::Extension(manifest) => Some(&manifest.prefix),
+            Platform::Twitch | Platform::Other | Platform::Missing(_) => None,
         }
     }
 
