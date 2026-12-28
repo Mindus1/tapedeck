@@ -26,7 +26,7 @@ RUN python3 /third-party.py crates > /licenses.txt
 
 # whisper.cpp for local transcripts, built on the runtime's base so its C++ library matches. ggml optimizes for the
 # CPU it is built on; PORTABLE=1 builds for others too: any x86 since about 2013 (x86-64-v3, AVX2), any 64-bit ARM.
-FROM python:3.15-alpine3.25@sha256:ea999940db7b53a00bca06859e4f9e029f432f6c9a30a5138ef3a6e74925d568 AS whisper
+FROM python:3.15-alpine3.25@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b AS whisper
 ARG TARGETARCH
 ARG PORTABLE=""
 RUN apk add --no-cache build-base cmake git
@@ -42,7 +42,7 @@ RUN if [ -n "$PORTABLE" ]; then set -- -DGGML_NATIVE=OFF; fi \
 # The Alpine release is pinned: it brings ffmpeg (9.1 in 3.25), whose changes Tapedeck's files depend on. Dependabot
 # proposes the next one as a pull request, which the image's smoke test then checks. Base images are pinned by digest,
 # which Dependabot keeps current too.
-FROM python:3.15-alpine3.25@sha256:ea999940db7b53a00bca06859e4f9e029f432f6c9a30a5138ef3a6e74925d568
+FROM python:3.15-alpine3.25@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 ARG TARGETARCH
 # curl reaches Kick, which turns away Tapedeck's own HTTP client; yt-dlp downloads past YouTube
