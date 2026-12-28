@@ -126,7 +126,10 @@ test("a share page keeps to the link in its address and says when it has ended",
   const { promise: held, resolve: release } = Promise.withResolvers<void>();
   await stranger.route(`**/api/play/${first}/info`, async (route) => (await held, route.continue()));
   const late = stranger.waitForResponse(`**/api/play/${first}/info`);
+  // Next.js writes the address it started with back once it takes over the page, so the change comes after that
+  const asked = stranger.waitForRequest(`**/api/play/${first}/info`);
   await stranger.goto(`/share#${first}`);
+  await asked;
   await stranger.evaluate((token) => (location.hash = token), second);
   await expect(heading).toHaveText("Pasted later");
   release();
