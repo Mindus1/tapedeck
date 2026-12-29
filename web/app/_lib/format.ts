@@ -577,12 +577,12 @@ export const serverText = (text: string, t: T): string => knownServerText(text, 
 export const count = (shown: number, total: number) => (shown === total ? `${total}` : `${shown}/${total}`);
 
 // Where the login sends the browser afterwards: a page of this app, whatever `next` says (to a browser, `/\host`
-// and `/<tab>/host` are another site, and so is `/.//host` once its dots are resolved). Single sign-on has the same rule
-// on the server (auth.rs `login_target`).
+// and `/<tab>/host` are another site, and so is `/.//host` once its dots are resolved; auth.rs `login_target` has the same rule for
+// single sign-on), but not the login itself, which would send it on again and again.
 export function loginTarget(next: string | null, origin: string) {
   try {
     const url = new URL(next ?? "/", origin);
-    return url.origin === origin && !url.pathname.startsWith("//") ? `${url.pathname}${url.search}${url.hash}` : "/";
+    return url.origin === origin && !/^\/(\/|login(\.html)?$)/.test(url.pathname) ? `${url.pathname}${url.search}${url.hash}` : "/";
   } catch {
     return "/";
   }

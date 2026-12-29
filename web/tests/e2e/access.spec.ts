@@ -121,7 +121,9 @@ test("a share link plays its recording on a page of its own", async ({ page, vis
 
   const stranger = await visitor.newPage();
   const asked = otherRequests(stranger);
-  await stranger.goto(`/share#${await share()}`);
+  // as some type it, or a chat app shortens it
+  await stranger.goto(`/share.html#${await share()}`);
+  await expect(stranger).toHaveURL(/\/share#/);
   await expect(stranger.getByRole("heading", { level: 1 })).toHaveText("Shared with a friend");
   await expect(stranger.getByText("VexaPlays ·")).toBeVisible();
   await expect(stranger.locator("video")).toHaveAttribute("src", /\/media$/);

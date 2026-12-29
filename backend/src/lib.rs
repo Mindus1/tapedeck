@@ -717,12 +717,23 @@ pub async fn run() {
     }
 
     let web = PathBuf::from(env("WEB_DIR", "../web/out"));
-    let mut app = api::guarded(&state).route("/metrics", axum::routing::get(api::system::metrics));
+    let app = api::guarded(&state).route("/metrics", axum::routing::get(api::system::metrics)).merge(ui(&state, &web));
+    let app = app.with_state(state).layer(axum::middleware::from_fn(response_headers)).layer(gzip());
+
+    let bind = env("BIND", "127.0.0.1:8080");
+    let listener = tokio::net::TcpListener::bind(&bind).await.expect("cannot bind");
+    info!("Tapedeck {} listening on http://{bind}", env!("CARGO_PKG_VERSION"));
+    serve(listener, app, Duration::from_secs(30)).await;
+}
+
+/// The web UI: its pages, for whoever is logged in, and the files they load.
+fn ui(s: &St, web: &Path) -> axum::Router<St> {
+    let mut ui = axum::Router::new();
     for page in PAGES {
-        app = app.route_service(&format!("/{page}"), ServeFile::new(web.join(format!("{page}.html"))));
+        ui = ui.route_service(&format!("/{page}"), ServeFile::new(web.join(format!("{page}.html"))));
     }
-    let root = web.clone();
-    let files = ServeDir::new(&web).not_found_service(ServeFile::new(web.join("404.html")));
+    let root = web.to_path_buf();
+    let files = ServeDir::new(web).not_found_service(ServeFile::new(web.join("404.html")));
     let files = files.map_request(move |mut req: axum::extract::Request| {
         let file = req.uri().path().trim_start_matches('/');
         let missing = stays_inside(file) && !root.join(file).exists();
@@ -737,12 +748,12 @@ pub async fn run() {
         }
         req
     });
-    let app = app.fallback_service(files).with_state(state).layer(axum::middleware::from_fn(response_headers)).layer(gzip());
-
-    let bind = env("BIND", "127.0.0.1:8080");
-    let listener = tokio::net::TcpListener::bind(&bind).await.expect("cannot bind");
-    info!("Tapedeck {} listening on http://{bind}", env!("CARGO_PKG_VERSION"));
-    serve(listener, app, Duration::from_secs(30)).await;
+    ui = ui.fallback_service(files).layer(axum::middleware::from_fn_with_state(s.clone(), auth::guard_pages));
+    // what people make of a share link's address; the browser keeps its token, which is in the fragment
+    for path in ["/share/", "/share.html"] {
+        ui = ui.route(path, axum::routing::get(|| async { axum::response::Redirect::permanent("/share") }));
+    }
+    ui
 }
 
 /// How many connections are open at once; the next ones wait. Each takes a file descriptor or two, of which a process often has
@@ -933,6 +944,47 @@ mod tests {
         pages(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/app"), "", &mut found);
         found.sort();
         assert_eq!(found, super::PAGES);
+    }
+
+    /// The app's frame is in every page's HTML: whoever isn't logged in gets the login page instead.
+    #[tokio::test]
+    async fn pages_need_a_login_once_there_is_one() {
+        use axum::http::{Request, StatusCode, header};
+        use tower::ServiceExt;
+        let web = crate::test_dir("ui");
+        for file in ["index.html", "library.html", "login.html", "share.html", "404.html", "sw.js"] {
+            std::fs::write(web.join(file), file).unwrap();
+        }
+        let s = test_state();
+        let app = super::ui(&s, &web).with_state(s.clone());
+        let ask = async |path: &str, session: &str| {
+            let request = Request::get(path).header(header::COOKIE, format!("session={session}"));
+            let res = app.clone().oneshot(request.body(axum::body::Body::empty()).unwrap()).await.unwrap();
+            let to = res.headers().get(header::LOCATION).map(|to| to.to_str().unwrap().to_string());
+            (res.status(), to.unwrap_or_default())
+        };
+        let shown = (StatusCode::OK, String::new());
+        assert_eq!(ask("/", "").await, shown);
+        assert_eq!(ask("/library?q=a", "").await, shown);
+
+        s.set_setting("admin_password", "x").unwrap();
+        for (path, next) in [
+            ("/", "%2F"),
+            ("/library?q=a%26b", "%2Flibrary%3Fq%3Da%2526b"),
+            ("/library.html", "%2Flibrary.html"),
+            ("/nowhere", "%2Fnowhere"),
+        ] {
+            assert_eq!(ask(path, "").await, (StatusCode::SEE_OTHER, format!("/login?next={next}")), "{path}");
+        }
+        for path in ["/login", "/login.html", "/share", "/sw.js"] {
+            assert_eq!(ask(path, "").await, shown, "{path}");
+        }
+        for path in ["/share/", "/share.html"] {
+            assert_eq!(ask(path, "").await, (StatusCode::PERMANENT_REDIRECT, "/share".into()), "{path}");
+        }
+        let session = crate::auth::cli_session(&s.db.lock().unwrap()).unwrap();
+        assert_eq!(ask("/", &session).await, shown);
+        assert_eq!(ask("/nowhere", &session).await.0, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

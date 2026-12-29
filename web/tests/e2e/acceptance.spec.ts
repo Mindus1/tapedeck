@@ -25,7 +25,10 @@ test("an admin protects the app with a password @acceptance", async ({ page, vis
 
   // another device has to log in
   const other = await visitor.newPage();
+  const asked = other.waitForResponse("**/library");
   await other.goto("/library");
+  // the server says so, before the browser has any of the app to show
+  expect((await asked).status()).toBe(303);
   await expect(other).toHaveURL(/\/login/);
   await other.getByLabel("Password").fill("wrong horse");
   await other.getByRole("button", { name: "Log in" }).click();
@@ -33,6 +36,11 @@ test("an admin protects the app with a password @acceptance", async ({ page, vis
   await other.getByLabel("Password").fill("correct horse battery");
   await other.getByRole("button", { name: "Log in" }).click();
   await expect(other).toHaveURL(/\/library/);
+
+  // a link on another site leaves the cookie out, so it leads to the login page, which knows better
+  await other.goto("/login?next=%2Fcalendar");
+  await expect(other).toHaveURL(/\/calendar$/);
+  await expect(other.getByRole("heading", { name: "Calendar", level: 1 })).toBeVisible();
 });
 
 test("a viewer replays a simulcast with both chats @acceptance", async ({ page }) => {

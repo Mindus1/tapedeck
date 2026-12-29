@@ -141,7 +141,12 @@ export const answerWith = (page: Page, url: string, change: object | (() => obje
     const response = await route.fetch({ url: route.request().url().replace("//nas:", "//127.0.0.1:") });
     await route.fulfill({ response, json: { ...(await response.json()), ...(typeof change === "function" ? change() : change) } });
   });
-export const meAs = (page: Page, change: object) => answerWith(page, "**/api/auth/me", change);
+// a login that is only played has to end somewhere: the login page sends on whoever is logged in
+export const meAs = (page: Page, change: object | (() => object)) =>
+  answerWith(page, "**/api/auth/me", () => ({
+    ...(typeof change === "function" ? change() : change),
+    ...(new URL(page.url()).pathname === "/login" && { role: null }),
+  }));
 export const recordingAs = (page: Page, id: number, change: object | (() => object)) => answerWith(page, `**/api/history/${id}`, change);
 
 // The schedules the pages get, and none of the channels other tests left with recordings only.
