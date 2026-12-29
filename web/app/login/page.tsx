@@ -12,22 +12,24 @@ const SSO_FAILED = "Single sign-on failed. The server's log says why.";
 
 export default function LoginPage() {
   return (
-    <Suspense
-      fallback={
-        <main className="grid min-h-dvh place-items-center px-4">
-          <div aria-hidden className={`${panel} animate-wait w-full max-w-sm space-y-5 p-6`}>
-            <Skeleton className="h-8 w-32 rounded-lg" />
-            <div className="space-y-1.5">
-              <Skeleton className="h-3 w-16 rounded" />
-              <Skeleton className="h-9.5 rounded-lg" />
-            </div>
-            <Skeleton className="h-9.5 rounded-lg" />
-          </div>
-        </main>
-      }
-    >
+    <Suspense fallback={<LoginSkeleton />}>
       <Login />
     </Suspense>
+  );
+}
+
+function LoginSkeleton() {
+  return (
+    <main className="grid min-h-dvh place-items-center px-4">
+      <div aria-hidden className={`${panel} animate-wait w-full max-w-sm space-y-5 p-6`}>
+        <Skeleton className="h-8 w-32 rounded-lg" />
+        <div className="space-y-1.5">
+          <Skeleton className="h-3 w-16 rounded" />
+          <Skeleton className="h-9.5 rounded-lg" />
+        </div>
+        <Skeleton className="h-9.5 rounded-lg" />
+      </div>
+    </main>
   );
 }
 
@@ -54,11 +56,20 @@ function Login() {
   // own keys only: `in` would also take `constructor` or `__proto__` from the link
   const [error, setError] = useState(sent ? (Object.hasOwn(ssoErrors, sent) ? sent : SSO_FAILED) : "");
   const [sso, setSso] = useState<string | null>(null);
+  const [asked, setAsked] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api<Me>("/auth/me").then((me) => setSso(me.oidc), () => {});
-  }, []);
+    api<Me>("/auth/me").then(
+      (me) => {
+        // logged in after all: a link on another site leaves the session cookie out, so the server led here (auth.rs `guard_pages`)
+        if (me.protected && me.role) return location.replace(loginTarget(next, location.origin));
+        setSso(me.oidc);
+        setAsked(true);
+      },
+      () => setAsked(true),
+    );
+  }, [next]);
 
   const logIn = async () => {
     setBusy(true);
@@ -73,6 +84,7 @@ function Login() {
     }
   };
 
+  if (!asked) return <LoginSkeleton />;
   return (
     <main className="grid min-h-dvh place-items-center px-4">
       <form

@@ -302,6 +302,8 @@ test("the login only sends the browser on to a page of this app", () => {
   const elsewhere = ["//evil.example", "/\\evil.example", "/\t/evil.example", "https://evil.example/", "javascript:alert(1)", "http://[x"];
   // and so it does what is left of these once their dots are resolved, or without this app's address
   elsewhere.push("/.//evil.example/x", "/a/..//evil.example", `${origin}//evil.example`);
+  // nor back to the login, which sends on whoever is logged in
+  elsewhere.push("/login", "/login?next=%2Flogin", "/login.html");
   for (const next of elsewhere) {
     assert.equal(loginTarget(next, origin), "/", next);
   }

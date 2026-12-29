@@ -477,16 +477,38 @@ fn admit(s: &St, via_proxy: bool, req: &Parts) -> Result<(), (StatusCode, &'stat
     })
 }
 
-pub async fn guard(State(s): State<St>, req: Request, next: Next) -> Response {
-    let (mut req, body) = req.into_parts();
+/// Whether a request comes through a trusted proxy. Once the proxies are named, their login header counts only from them:
+/// it is taken out of any other request.
+fn via_proxy(s: &St, req: &mut Parts) -> bool {
     let via_proxy = peer(&req.extensions).is_some_and(|ip| is_proxy(&s.trusted_proxies, ip));
-    // once the proxies are named, their login header counts only from them
     if let Some(name) = &s.proxy_header
         && !s.trusted_proxies.is_empty()
         && !via_proxy
     {
         req.headers.remove(name.as_str());
     }
+    via_proxy
+}
+
+/// Sends whoever isn't logged in from a page to the login: the app's frame is in every page's HTML. A browser that follows
+/// a link on another site leaves the session cookie out (`SameSite=Strict`), so the login page asks who it is and sends
+/// them back.
+pub async fn guard_pages(State(s): State<St>, req: Request, next: Next) -> Response {
+    let (mut req, body) = req.into_parts();
+    via_proxy(&s, &mut req);
+    let path = req.uri.path();
+    // the scripts, styles and pictures are the login page's too
+    let page = path.strip_suffix(".html").or((!path.contains('.')).then_some(path));
+    let guarded = page.is_some_and(|page| page != "/login" && page != "/share");
+    if guarded && password(&s, "admin_password").is_some() && role(&s, &req.headers).is_none() {
+        return login_page(None, req.uri.path_and_query().map_or(path, |asked| asked.as_str())).into_response();
+    }
+    next.run(Request::from_parts(req, body)).await
+}
+
+pub async fn guard(State(s): State<St>, req: Request, next: Next) -> Response {
+    let (mut req, body) = req.into_parts();
+    let via_proxy = via_proxy(&s, &mut req);
     if let Err(refused) = admit(&s, via_proxy, &req) {
         return refused.into_response();
     }
@@ -1261,9 +1283,14 @@ fn login_target(next: &str) -> String {
 /// next login from there still leads to `next`.
 fn to_login(error: &str, next: &str) -> Redirect {
     let says = |known: &str| error.strip_prefix(known).is_some_and(|rest| rest.is_empty() || rest.starts_with(": "));
-    let shown = SSO_ERRORS.iter().find(|known| says(known)).unwrap_or(&SSO_FAILED);
+    login_page(Some(SSO_ERRORS.iter().find(|known| says(known)).unwrap_or(&SSO_FAILED)), next)
+}
+
+fn login_page(error: Option<&str>, next: &str) -> Redirect {
     let mut url = reqwest::Url::parse("http://x/login").unwrap();
-    url.query_pairs_mut().append_pair("error", shown);
+    if let Some(error) = error {
+        url.query_pairs_mut().append_pair("error", error);
+    }
     if !next.is_empty() {
         url.query_pairs_mut().append_pair("next", next);
     }
