@@ -158,7 +158,7 @@ const ChatSkeleton = () => (
   </div>
 );
 
-type Only = "all" | "paid" | Platform;
+type Only = "all" | "chat" | "paid" | Platform;
 
 // One message: when, where from (in a simulcast's chat), who and what.
 function Message({
@@ -334,7 +334,8 @@ export function ChatReplay({
   const foundMerged = new Set(found?.messages.map((m) => chatPlatform(m.src))).size > 1;
   const foundWords = found ? searchWords(found.term) : [];
   const paid = messages.some((m) => m.kind);
-  const kept = (m: ChatMessage) => only === "all" || (only === "paid" ? !!m.kind : chatPlatform(m.src) === only);
+  const kept = (m: ChatMessage) =>
+    only === "all" || (only === "chat" ? !m.kind : only === "paid" ? !!m.kind : chatPlatform(m.src) === only);
   // after a jump past the loaded window, what it has is from before the jump: nothing until the new one is there (a
   // busy chat's short window stays while playback runs on past it)
   const covered = !!loaded && position <= loaded.to + (loaded.full ? 10 : 0);
@@ -369,8 +370,13 @@ export function ChatReplay({
             label={t("Show")}
             value={only}
             options={(
-              [["all", t("All messages")], ...services.map((s) => [s.id, serviceName(s.id, t)]), ["paid", platforms.has("youtube") ? t("Super Chats") : t("Paid messages")]] as [Only, string][]
-            ).filter(([v]) => v === "all" || v === only || (v === "paid" ? paid : merged && platforms.has(v)))}
+              [
+                ["all", t("All messages")],
+                ...services.map((s) => [s.id, serviceName(s.id, t)]),
+                ["chat", t("Chat only")],
+                ["paid", platforms.has("youtube") ? t("Super Chats") : t("Paid messages")],
+              ] as [Only, string][]
+            ).filter(([v]) => v === "all" || v === only || (v === "chat" || v === "paid" ? paid : merged && platforms.has(v)))}
             onChange={setOnly}
           />
         )}

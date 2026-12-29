@@ -151,7 +151,9 @@ test("an extension's chat is replayed and its channels can be simulcast twins, w
   const chat = panelOf(page, "Chat replay");
   await expect(chat.getByRole("listitem")).toHaveText([/Moderatormia: good morning$/, /bo5 €$/]);
   await chat.getByLabel("Show").selectOption({ label: "Paid messages" });
-  await expect(chat.getByRole("listitem")).toHaveCount(1);
+  await expect(chat.getByRole("listitem")).toHaveText([/bo5 €$/]);
+  await chat.getByLabel("Show").selectOption({ label: "Chat only" });
+  await expect(chat.getByRole("listitem")).toHaveText([/mia: good morning$/]);
 
   // a twin by its name, which the extension reads
   await stubChannels(page);
