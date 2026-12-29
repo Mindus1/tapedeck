@@ -1614,7 +1614,7 @@ pub fn spawn_capture(
     let mut streamlink = Command::new("streamlink");
     streamlink.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(target_os = "linux")]
-    die_with_parent(streamlink.as_std_mut());
+    die_with_parent(streamlink.as_std_mut(), libc::SIGTERM);
     let mut streamlink = streamlink.logged().spawn()?;
     let stdout = streamlink.stdout.take().unwrap();
     let Some(rate) = rate else {
@@ -1635,19 +1635,20 @@ fn spawn_ytdlp(address: &str, quality: &str, part_dir: &Path) -> std::io::Result
     #[cfg(unix)]
     ytdlp.process_group(0);
     #[cfg(target_os = "linux")]
-    die_with_parent(ytdlp.as_std_mut());
+    die_with_parent(ytdlp.as_std_mut(), libc::SIGTERM);
     let mut ytdlp = ytdlp.logged().spawn()?;
     let segmenter = spawn_dying_segmenter(part_dir, ytdlp.stdout.take().unwrap().try_into()?)?;
     Ok((ytdlp, segmenter))
 }
 
 /// The segmenter for a tool that runs an ffmpeg of its own, which outlives the tool when Tapedeck is killed: it must not go on
-/// writing what that one sends.
+/// writing what that one sends. Killed at once, as a container or service that stops tells every process to end, too: told
+/// twice, ffmpeg gives up on what it writes and leaves an empty playlist. What it hadn't listed yet, `leftovers` adds.
 pub(crate) fn spawn_dying_segmenter(part_dir: &Path, input: Stdio) -> std::io::Result<Child> {
     let mut ffmpeg = segmenter(part_dir, PIPED);
     ffmpeg.stdin(input);
     #[cfg(target_os = "linux")]
-    die_with_parent(ffmpeg.as_std_mut());
+    die_with_parent(ffmpeg.as_std_mut(), libc::SIGKILL);
     ffmpeg.logged().spawn()
 }
 
@@ -1766,11 +1767,11 @@ fn streamlink_config() -> Option<PathBuf> {
 // restarted tapedeck already closed; its ffmpeg then reads EOF and ends cleanly. PDEATHSIG fires when the spawning
 // *thread* exits, so callers must stay on tokio workers, never spawn_blocking.
 #[cfg(target_os = "linux")]
-pub(crate) fn die_with_parent(cmd: &mut std::process::Command) {
+pub(crate) fn die_with_parent(cmd: &mut std::process::Command, signal: libc::c_int) {
     use std::os::unix::process::CommandExt;
     // SAFETY: prctl is async-signal-safe and touches no memory of the parent
     unsafe {
-        cmd.pre_exec(|| match libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) {
+        cmd.pre_exec(move || match libc::prctl(libc::PR_SET_PDEATHSIG, signal) {
             0 => Ok(()),
             _ => Err(std::io::Error::last_os_error()),
         });
@@ -4018,7 +4019,7 @@ pub(crate) mod tests {
         let mut child = std::thread::spawn(|| {
             let mut sleep = std::process::Command::new("sleep");
             sleep.arg("60");
-            die_with_parent(&mut sleep);
+            die_with_parent(&mut sleep, libc::SIGTERM);
             sleep.spawn().unwrap()
         })
         .join()

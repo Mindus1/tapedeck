@@ -5,6 +5,7 @@
 
 use std::{
     collections::HashMap,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -458,6 +459,49 @@ fn segment_files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     // a part of a week has more segments than five digits count
     paths.sort_by(|a, b| (a.as_os_str().len(), a).cmp(&(b.as_os_str().len(), b)));
     Ok(paths)
+}
+
+/// Adds to a part's playlist the segments it leaves out: the one a killed capture was writing, and all of them where ffmpeg,
+/// told to end twice, or a power cut left it empty. Without their lengths they aren't played before the recording is saved,
+/// and what goes by the video's time (chat, chapters) is off after them. Only for a part whose capture has ended.
+pub fn list_the_rest(part: &Path) -> std::io::Result<()> {
+    let files = segment_files(part)?;
+    // what a power cut leaves may be zeros, which read as a file without a length
+    let known: HashMap<String, f64> = listed(part).into_iter().filter(|(secs, _)| *secs > 0.0).map(|(secs, name)| (name, secs)).collect();
+    if known.len() >= files.len() {
+        return Ok(());
+    }
+    let mut playlist = String::from("#EXTM3U\n");
+    for (i, file) in files.iter().enumerate() {
+        let name = file.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let secs = match known.get(name) {
+            Some(secs) => Some(*secs),
+            None => length(file, files.get(i + 1))?,
+        };
+        if let Some(secs) = secs {
+            playlist += &format!("#EXTINF:{secs:.6},\n{name}\n");
+        }
+    }
+    // on a full disk what it had stays
+    let whole = part.join("index.m3u8.tmp");
+    std::fs::write(&whole, playlist)?;
+    std::fs::rename(whole, part.join("index.m3u8"))
+}
+
+/// How long a segment is, as ffmpeg lists it: up to where the `next` one begins, a part's last one to its last frame. None
+/// without video.
+fn length(segment: &Path, next: Option<&PathBuf>) -> std::io::Result<Option<f64>> {
+    // the first frame comes right after the stream tables; a day's segments are far too much to read whole
+    let begin = |file: &Path| -> std::io::Result<Option<u64>> {
+        let mut head = Vec::new();
+        std::fs::File::open(file)?.take(64 * 1024).read_to_end(&mut head)?;
+        Ok(ts_frames(&head).first().map(|f| f.dts))
+    };
+    let end = match next {
+        Some(next) => begin(next)?,
+        None => ts_frames(&std::fs::read(segment)?).last().map(|f| f.dts),
+    };
+    Ok(begin(segment)?.zip(end).map(|(from, to)| seconds(from, to)))
 }
 
 fn modified(path: &Path) -> Option<f64> {
