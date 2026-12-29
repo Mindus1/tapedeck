@@ -615,7 +615,7 @@ async fn pip(python: &FilePath, package: &str, limit: Duration) -> Result<(), St
     #[cfg(unix)]
     command.process_group(0);
     #[cfg(target_os = "linux")]
-    crate::recorder::die_with_parent(command.as_std_mut());
+    crate::recorder::die_with_parent(command.as_std_mut(), libc::SIGTERM);
     let child = command.logged().spawn().map_err(|e| format!("Failed to start pip: {e}"))?;
     #[cfg(unix)]
     let _group = youtube::Group(child.id());

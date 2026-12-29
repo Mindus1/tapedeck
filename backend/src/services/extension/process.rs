@@ -558,7 +558,7 @@ pub(super) fn command(program: &Path, data: &Path, what: &str) -> Command {
     #[cfg(unix)]
     command.process_group(0);
     #[cfg(target_os = "linux")]
-    crate::recorder::die_with_parent(command.as_std_mut());
+    crate::recorder::die_with_parent(command.as_std_mut(), libc::SIGTERM);
     command
 }
 

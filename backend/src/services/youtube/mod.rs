@@ -459,7 +459,7 @@ async fn download(s: &St, history_id: i64, video: &str, quality: &str, part: &Pa
     #[cfg(unix)]
     command.process_group(0);
     #[cfg(target_os = "linux")]
-    crate::recorder::die_with_parent(command.as_std_mut());
+    crate::recorder::die_with_parent(command.as_std_mut(), libc::SIGTERM);
     let mut ytdlp = command.logged().spawn().map_err(|e| format!("Failed to start yt-dlp: {e}"))?;
     let mut group = Group(ytdlp.id());
     let mut lines = BufReader::new(ytdlp.stdout.take().unwrap()).lines();
