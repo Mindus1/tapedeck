@@ -1556,6 +1556,41 @@ mod tests {
         assert_eq!(version(&s, "papyrus"), "1.1.0");
     }
 
+    /// As the catalog that Tapedeck comes with is made: by hand, with programs under any name, also other people's.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "runs python and openssl"]
+    async fn the_documented_script_signs_what_a_catalog_lists_already() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let (dir, _) = authors_folder("vellum", &server);
+        let listed = |releases: &[&Value]| {
+            let catalog = json!({ "name": "Listed", "extensions": [{ "id": "vellum", "versions": releases }] });
+            std::fs::write(dir.join("catalog.json"), catalog.to_string()).unwrap();
+        };
+        let (mut second, first) = (server.release("vellum", "1.1.0", "# two\n"), server.release("vellum", "1.0.0", "# one\n"));
+        second["changes"] = json!("Größer → besser");
+        assert!(publishes(&dir, "", &["new-key", "key.pem"]));
+        // not a program that isn't what its entry says
+        let mut wrong = second.clone();
+        wrong["files"]["any"]["sha256"] = first["files"]["any"]["sha256"].clone();
+        listed(&[&wrong, &first]);
+        assert!(!publishes(&dir, "", &["sign", "key.pem"]));
+
+        // one that says it is signed has to be
+        let mut claimed = first.clone();
+        claimed.as_object_mut().unwrap().extend([("signed".into(), json!("{}")), ("signature".into(), json!("AAAA"))]);
+        listed(&[&second, &claimed]);
+        assert!(publishes(&dir, "", &["sign", "key.pem"]));
+        assert!(!publishes(&dir, "", &["sign", "key.pem"]), "all are signed by now");
+        let catalog: Value = serde_json::from_slice(&std::fs::read(dir.join("catalog.json")).unwrap()).unwrap();
+        let found = verify(serde_json::from_value(catalog.clone()).unwrap(), None, catalog["key"].as_str()).unwrap();
+        assert_eq!((found.state, found.offers[0].releases.len()), (State::Signed, 2));
+        let address = server.list(&s, json!([]));
+        server.put("/catalog.json", catalog.to_string());
+        assert_eq!(serde_json::to_value(&look(&s, &address).await.extensions[0].changes).unwrap(), json!("Größer → besser"));
+        install(&s, &address, "vellum").await.unwrap();
+        assert_eq!(version(&s, "vellum"), "1.1.0");
+    }
+
     #[tokio::test]
     #[ignore = "runs python"]
     async fn installs_what_the_documented_script_publishes() {

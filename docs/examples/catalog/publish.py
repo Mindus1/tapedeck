@@ -2,12 +2,16 @@
 """Adds a version of an extension to catalog.json, and signs it.
 
     publish.py <version> <address> <folder> [<key file>]
+    publish.py sign <key file>
     publish.py new-key <key file>
     publish.py change-key <key file> <new key file>
 
 The first one reads manifest.json. The folder has a program for each system the extension runs on, in a file named after it:
 `any` for a script that runs everywhere, or `linux-x86_64`, `linux-aarch64` and so on. <address> is where the files can be
 downloaded. What is new comes from the environment variable CHANGES. With a key file, it shows what it is about to sign and asks.
+
+`sign` is for a catalog that lists what others publish, or that has versions from before it had a key: it loads the programs of
+the versions that aren't signed yet, shows what it is about to sign, and asks.
 
 `new-key` makes a key pair and says what its public key is. `change-key` signs the new key with the old one, and the versions
 that are signed with the old one with the new one. Both need OpenSSL 3, as does signing.
@@ -27,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from pathlib import Path
 
 CATALOG = Path("catalog.json")
@@ -60,17 +65,54 @@ def publish(version, address, folder, key=None):
         sys.exit(f"There is no program in {folder}")
 
     if key:
-        checksums = {system: file["sha256"] for system, file in release["files"].items()}
-        promise = {"id": manifest["id"], **release, "files": checksums}
-        print(json.dumps(promise, indent=2, ensure_ascii=False))
-        confirm(f"Sign this with {public(key)}?")
-        release["signed"] = json.dumps(promise)
-        release["signature"] = sign(key, FOR_VERSION, release["signed"])
-        catalog = {"name": catalog["name"], "key": public(key), **catalog}
+        catalog = signed(catalog, [(manifest["id"], release)], key)
 
     # publishing a version again replaces it
     extension["versions"] = [release] + [v for v in extension["versions"] if v["version"] != version]
     save(catalog)
+
+
+def sign_listed(key):
+    catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+    if catalog.get("key", public(key)) != public(key):
+        sys.exit(f"{CATALOG} has another key than {key}: sign the change first, with change-key")
+    versions = [(extension["id"], version) for extension in catalog["extensions"] for version in extension["versions"]]
+    unsigned = [(id, version) for id, version in versions if not is_ours(version, key)]
+    if not unsigned:
+        sys.exit("Every version is signed")
+    for id, version in unsigned:
+        for system, file in version["files"].items():
+            # as the program is, not as the catalog says it is
+            if hashlib.sha256(load(file["url"])).hexdigest() != file["sha256"].lower():
+                sys.exit(f"{id} {version['version']} for {system} isn't what the catalog says: its checksum is another one")
+    save(signed(catalog, unsigned, key))
+
+
+def load(url):
+    if not re.match(r"https://|http://(127\.0\.0\.1|localhost)[:/]", url):
+        sys.exit(f"Tapedeck doesn't load from {url}: use https")
+    with urllib.request.urlopen(url, timeout=60) as answer:
+        return answer.read()
+
+
+def signed(catalog, versions, key):
+    """The catalog with these versions signed, each with the id of its extension."""
+    for id, version in versions:
+        checksums = {system: file["sha256"] for system, file in version["files"].items()}
+        promise = {"id": id, "version": version["version"], "manifest": version["manifest"], "files": checksums}
+        if "changes" in version:
+            promise["changes"] = version["changes"]
+        print(json.dumps(promise, indent=2, ensure_ascii=False))
+        version["signed"] = json.dumps(promise)
+    confirm(f"Sign {'this' if len(versions) == 1 else f'these {len(versions)} versions'} with {public(key)}?")
+    for _, version in versions:
+        version["signature"] = sign(key, FOR_VERSION, version["signed"])
+    return {"name": catalog["name"], "key": public(key), **catalog}
+
+
+def is_ours(version, key):
+    # an Ed25519 signature of the same text is always the same
+    return "signed" in version and version.get("signature") == sign(key, FOR_VERSION, version["signed"])
 
 
 def new_key(key):
@@ -93,8 +135,8 @@ def change_key(old, new):
     if public(new) == public(old):
         sys.exit(f"{old} and {new} are the same key")
     versions = [version for extension in catalog["extensions"] for version in extension["versions"]]
-    # An Ed25519 signature of the same text is always the same. What the old key hasn't signed may be someone else's.
-    ours = [v for v in versions if "signed" in v and v.get("signature") == sign(old, FOR_VERSION, v["signed"])]
+    # what the old key hasn't signed may be someone else's
+    ours = [version for version in versions if is_ours(version, old)]
     for promise in (json.loads(version["signed"]) for version in ours):
         print(promise["id"], promise["version"], json.dumps(promise["files"]))
     confirm(f"Sign these versions and the change from {public(old)} to {public(new)}?")
@@ -173,6 +215,8 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     if args[:1] == ["new-key"] and len(args) == 2:
         new_key(args[1])
+    elif args[:1] == ["sign"] and len(args) == 2:
+        sign_listed(args[1])
     elif args[:1] == ["change-key"] and len(args) == 3:
         change_key(*args[1:])
     elif len(args) in (3, 4):

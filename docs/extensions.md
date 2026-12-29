@@ -419,7 +419,7 @@ For the next version, change the files and write the next release. Whoever has y
 
 **Compiled programs:** build one file per system in the workflow and put them into `dist/` as `linux-x86_64` and `linux-aarch64` in place of `any`. Link them statically (for Rust, the `…-unknown-linux-musl` targets), so they run in the Docker image and on any Linux.
 
-**Several extensions** can share a catalog: add an entry for each to `catalog.json`. The files don't have to be in the same repository.
+**Several extensions** can share a catalog: add an entry for each to `catalog.json`. The files don't have to be in the same repository, and the extensions don't have to be yours: you can [sign](#sign-it) what others publish.
 
 ## Sign it
 
@@ -451,6 +451,14 @@ It computes the checksums from the files in `dist/`, shows what it is about to s
 
 > [!NOTE]
 > The workflow can also sign, with the key file and `KEY_PASSWORD` as GitHub secrets, and `echo y |` before the command to answer its question. But then access to your GitHub account is enough to sign, and that is what the signature should protect from.
+
+**Sign what is listed already**, such as the versions from before you had a key, or an extension that someone else publishes and you added by hand:
+
+```bash
+python3 publish.py sign ~/tapedeck-key.pem
+```
+
+It loads every program that isn't signed yet, compares it with its checksum in the catalog, shows what it is about to sign, and asks. Your signature says that this very program may be installed from your catalog, so look at what others give you first.
 
 **Change the key** when you want another one, or when someone else may have the old one:
 
