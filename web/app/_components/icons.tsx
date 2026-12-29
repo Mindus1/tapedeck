@@ -129,6 +129,14 @@ export const DownloadIcon = (p: P) => (
     <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
   </Icon>
 );
+export const ShareIcon = (p: P) => (
+  <Icon {...p}>
+    <circle cx="6" cy="12" r="2.5" />
+    <circle cx="17.5" cy="5.5" r="2.5" />
+    <circle cx="17.5" cy="18.5" r="2.5" />
+    <path d="m8.2 10.8 7.1-4M8.2 13.2l7.1 4" />
+  </Icon>
+);
 export const TheaterIcon = (p: P) => (
   <Icon {...p}>
     <rect x="2" y="6" width="20" height="12" rx="2" />

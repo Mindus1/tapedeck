@@ -212,7 +212,7 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
 }
 
 // Only the hash of a session token is stored, so a copy of the database can't be used to log in.
-fn token_hash(token: &str) -> String {
+pub fn token_hash(token: &str) -> String {
     B64.encode(digest::digest(&digest::SHA256, token.as_bytes()))
 }
 
@@ -220,7 +220,7 @@ fn password(s: &St, key: &str) -> Option<String> {
     s.setting(key).filter(|p| !p.is_empty())
 }
 
-fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -236,7 +236,7 @@ fn session_token(headers: &HeaderMap) -> Option<&str> {
     cookie(headers, "session").or_else(bearer)
 }
 
-fn random_token() -> String {
+pub fn random_token() -> String {
     let mut bytes = [0u8; 32];
     SystemRandom::new().fill(&mut bytes).expect("no randomness");
     B64URL.encode(bytes)
@@ -552,67 +552,47 @@ const PLAY_SECS: i64 = 6 * 3600;
 /// asking for links over and over doesn't fill the table.
 const PLAYER_LINKS: i64 = 20;
 
-/// Like a session, only a play link's hash is stored.
-fn add_link(db: &rusqlite::Connection, history_id: i64, clip_id: Option<i64>, shared: bool, expires_at: i64) -> rusqlite::Result<String> {
+/// A link that plays one recording without a login, for a player on the viewer's computer (mpv, VLC). Like a session's, only
+/// its token's hash is stored.
+pub fn play_link(db: &rusqlite::Connection, history_id: i64) -> rusqlite::Result<String> {
     let token = random_token();
     db.execute("DELETE FROM play_links WHERE expires_at <= ?1", [now()])?;
-    if !shared {
-        db.execute(
-            "DELETE FROM play_links WHERE shared = 0 AND history_id = ?1 AND token_hash NOT IN
-                (SELECT token_hash FROM play_links WHERE shared = 0 AND history_id = ?1 ORDER BY created_at DESC LIMIT ?2)",
-            rusqlite::params![history_id, PLAYER_LINKS - 1],
-        )?;
-    }
     db.execute(
-        "INSERT INTO play_links(token_hash, history_id, clip_id, shared, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        rusqlite::params![token_hash(&token), history_id, clip_id, shared, now(), expires_at],
+        "DELETE FROM play_links WHERE history_id = ?1 AND token_hash NOT IN
+            (SELECT token_hash FROM play_links WHERE history_id = ?1 ORDER BY created_at DESC LIMIT ?2)",
+        rusqlite::params![history_id, PLAYER_LINKS - 1],
+    )?;
+    db.execute(
+        "INSERT INTO play_links(token_hash, history_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![token_hash(&token), history_id, now(), now() + PLAY_SECS],
     )?;
     Ok(token)
-}
-
-/// A link that plays one recording without a login, for a player on the viewer's computer (mpv, VLC).
-pub fn play_link(db: &rusqlite::Connection, history_id: i64) -> rusqlite::Result<String> {
-    add_link(db, history_id, None, false, now() + PLAY_SECS)
-}
-
-/// A link an admin hands to someone without an account: one saved recording, or one of its clips, for `days`.
-pub fn share_link(db: &rusqlite::Connection, history_id: i64, clip_id: Option<i64>, days: i64) -> rusqlite::Result<(String, i64)> {
-    let expires_at = now() + days * 86400;
-    Ok((add_link(db, history_id, clip_id, true, expires_at)?, expires_at))
-}
-
-pub struct PlayTarget {
-    pub history_id: i64,
-    /// A shared clip: the link opens it and nothing else of the recording.
-    pub clip_id: Option<i64>,
-    pub shared: bool,
-    pub expires_at: i64,
 }
 
 /// How much of its time a player's link has to have used up before a use extends it again.
 const EXTEND_AFTER: i64 = 60;
 
-/// What a play link opens, while its recording is outside the trash. Using it keeps a player's link valid for longer,
-/// so one stays alive while a player streams through it, but no longer than a login lasts: whoever lost theirs keeps no
-/// link either. A shared one ends when the admin said it would.
-pub fn play_target(db: &rusqlite::Connection, token: &str) -> rusqlite::Result<Option<PlayTarget>> {
+/// The recording a player's link opens, while it is outside the trash, and when the link ends. Using it keeps it valid for
+/// longer, so one stays alive while a player streams through it, but no longer than a login lasts: whoever lost theirs keeps
+/// no link either.
+pub fn play_target(db: &rusqlite::Connection, token: &str) -> rusqlite::Result<Option<(i64, i64)>> {
     let hash = token_hash(token);
-    let found = db
+    let found: Option<(i64, i64, i64)> = db
         .query_row(
-            "SELECT history_id, clip_id, shared, expires_at, COALESCE(created_at, ?2) FROM play_links
+            "SELECT history_id, expires_at, COALESCE(created_at, ?2) FROM play_links
              WHERE token_hash = ?1 AND expires_at > ?2 AND EXISTS(SELECT 1 FROM history h WHERE h.id = play_links.history_id AND h.deleted_at IS NULL)",
             rusqlite::params![hash, now()],
-            |r| Ok((PlayTarget { history_id: r.get(0)?, clip_id: r.get(1)?, shared: r.get(2)?, expires_at: r.get(3)? }, r.get::<_, i64>(4)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    let Some((mut target, created_at)) = found else { return Ok(None) };
+    let Some((history_id, expires_at, created_at)) = found else { return Ok(None) };
     // not with every request: a player asks for a video in many ranges, and each write waits for the disk
     let extended = (now() + PLAY_SECS).min(created_at + SESSION_SECS);
-    if !target.shared && extended - target.expires_at >= EXTEND_AFTER {
-        db.execute("UPDATE play_links SET expires_at = ?2 WHERE token_hash = ?1", rusqlite::params![hash, extended])?;
-        target.expires_at = extended;
+    if extended - expires_at < EXTEND_AFTER {
+        return Ok(Some((history_id, expires_at)));
     }
-    Ok(Some(target))
+    db.execute("UPDATE play_links SET expires_at = ?2 WHERE token_hash = ?1", rusqlite::params![hash, extended])?;
+    Ok(Some((history_id, extended)))
 }
 
 pub fn end_session(db: &rusqlite::Connection, token: &str) -> rusqlite::Result<usize> {
@@ -637,13 +617,15 @@ fn forwarded<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 
 /// `; Secure` when the browser came over HTTPS, as the proxy in front says. Over plain HTTP (in a LAN) the browser
 /// would drop a secure cookie, and a forged header only makes the caller's own cookie stricter, so it needs no trust.
-fn secure(headers: &HeaderMap) -> &'static str {
+pub fn secure(headers: &HeaderMap) -> &'static str {
     if forwarded(headers, "x-forwarded-proto").is_some_and(|p| p.eq_ignore_ascii_case("https")) { "; Secure" } else { "" }
 }
 
 fn failed(code: StatusCode, msg: impl ToString) -> Response {
     (code, msg.to_string()).into_response()
 }
+
+pub const WRONG_PASSWORD: &str = "Wrong password";
 
 #[derive(Deserialize)]
 pub struct Login {
@@ -654,19 +636,61 @@ pub struct Login {
 /// here instead of taking every core.
 static CHECKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
-/// The role whose password this is, with the setting and the hash it matched.
-async fn check_password(s: &St, given: String) -> Option<(Role, &'static str, String)> {
-    let stored: Vec<(Role, &str, String)> = [("admin_password", Role::Admin), ("viewer_password", Role::Viewer)]
-        .into_iter()
-        .filter_map(|(key, role)| Some((role, key, password(s, key)?)))
-        .collect();
+/// What the password belongs to, of those `stored` with their hashes, and the hash it matched.
+pub async fn check_password<T: Send + 'static>(given: String, stored: Vec<(T, String)>) -> Option<(T, String)> {
     let turn = CHECKS.acquire().await.expect("never closed");
     // the turn goes with the hash: a request dropped while it runs must not let the next one start beside it
     let found = tokio::task::spawn_blocking(move || {
         let _turn = turn;
-        stored.into_iter().find(|(_, _, hash)| verify_password(&given, hash))
+        stored.into_iter().find(|(_, hash)| verify_password(&given, hash))
     });
     found.await.expect("a password check panicked")
+}
+
+/// One try at a password. It counts as a failure before the check, so the requests that come while it runs see it; while a
+/// client is locked none get through, so one attempt per lock is the one that starts it.
+pub struct Attempt {
+    client: IpAddr,
+    from: String,
+    /// When the failure before this one was, and this one.
+    before: i64,
+    at: i64,
+    locks: bool,
+}
+
+impl Attempt {
+    pub fn start(s: &St, headers: &HeaderMap, extensions: &Extensions) -> Result<Attempt, (StatusCode, String)> {
+        let address = client_address(peer(extensions), headers, &s.trusted_proxies);
+        let mut all = s.login_failures.lock().unwrap();
+        // a day later a client starts over, so the list stays as long as one day's attempts
+        all.retain(|_, (_, at)| now() - *at < 86400);
+        let f = all.entry(client(address)).or_default();
+        if locked(f.0, f.1, now()) {
+            return Err((StatusCode::TOO_MANY_REQUESTS, "Too many wrong passwords. Try again in 10 minutes.".into()));
+        }
+        let before = f.1;
+        *f = (f.0 + 1, now());
+        Ok(Attempt { client: client(address), from: shown_address(address), before, at: f.1, locks: locked(f.0, f.1, now()) })
+    }
+
+    pub fn failed(&self, s: &St) {
+        warn!("Wrong password from {}", self.from);
+        if self.locks {
+            s.activity("login_locked", "", None, format!("Logins from {} locked for 10 minutes after too many wrong passwords", self.from));
+        }
+    }
+
+    /// Takes back only this attempt: whoever knows a lesser password could otherwise reset the count between guesses at the
+    /// admin's. Its time goes too, or it would start a lock (and keep the count from expiring) as if it had failed.
+    // ponytail: a failure in the same second from the same client loses its time; a list of times if that matters
+    pub fn take_back(&self, s: &St) {
+        if let Some(f) = s.login_failures.lock().unwrap().get_mut(&self.client) {
+            f.0 = f.0.saturating_sub(1);
+            if f.1 == self.at {
+                f.1 = self.before;
+            }
+        }
+    }
 }
 
 /// A password login's session, unless the password was changed while it was checked: the change ended every session,
@@ -683,54 +707,31 @@ fn shown_address(address: Option<IpAddr>) -> String {
 }
 
 pub async fn login(State(s): State<St>, headers: HeaderMap, extensions: Extensions, Json(b): Json<Login>) -> Response {
-    let address = client_address(peer(&extensions), &headers, &s.trusted_proxies);
-    let (client, from) = (client(address), shown_address(address));
-    // counted as a failure before the check, so the requests that come while it runs see it; while a client is locked
-    // none get through, so one attempt per lock is the one that starts it
-    let (before, attempt, locks) = {
-        let mut all = s.login_failures.lock().unwrap();
-        // a day later a client starts over, so the list stays as long as one day's attempts
-        all.retain(|_, (_, at)| now() - *at < 86400);
-        let f = all.entry(client).or_default();
-        if locked(f.0, f.1, now()) {
-            return failed(StatusCode::TOO_MANY_REQUESTS, "Too many wrong passwords. Try again in 10 minutes.");
-        }
-        let before = f.1;
-        *f = (f.0 + 1, now());
-        (before, f.1, locked(f.0, f.1, now()))
+    let attempt = match Attempt::start(&s, &headers, &extensions) {
+        Ok(attempt) => attempt,
+        Err(locked) => return locked.into_response(),
     };
-    let entered = match check_password(&s, b.password).await {
-        Some((role, key, hash)) => session_while_current(&s, key, &hash, role, &headers).map(|cookie| cookie.map(|c| (role, c))),
+    let stored = [("admin_password", Role::Admin), ("viewer_password", Role::Viewer)]
+        .into_iter()
+        .filter_map(|(key, role)| Some(((role, key), password(&s, key)?)))
+        .collect();
+    let entered = match check_password(b.password, stored).await {
+        Some(((role, key), hash)) => session_while_current(&s, key, &hash, role, &headers).map(|cookie| cookie.map(|c| (role, c))),
         None => Ok(None),
     };
     let (role, cookie) = match entered {
         Ok(Some(entered)) => entered,
         Ok(None) => {
-            warn!("Wrong password from {from}");
-            if locks {
-                s.activity("login_locked", "", None, format!("Logins from {from} locked for 10 minutes after too many wrong passwords"));
-            }
-            return failed(StatusCode::UNAUTHORIZED, "Wrong password");
+            attempt.failed(&s);
+            return failed(StatusCode::UNAUTHORIZED, WRONG_PASSWORD);
         }
         Err(e) => return failed(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    info!("Logged in as {} from {from} with the password", role.name());
-    let mut all = s.login_failures.lock().unwrap();
+    info!("Logged in as {} from {} with the password", role.name(), attempt.from);
     match role {
-        Role::Admin => drop(all.remove(&client)),
-        // only this attempt: whoever knows the viewer password could otherwise reset the count between guesses at the
-        // admin's. Its time goes too, or it would start a lock (and keep the count from expiring) as if it had failed.
-        // ponytail: a failure in the same second from the same client loses its time; a list of times if that matters
-        Role::Viewer => {
-            if let Some(f) = all.get_mut(&client) {
-                f.0 = f.0.saturating_sub(1);
-                if f.1 == attempt {
-                    f.1 = before;
-                }
-            }
-        }
+        Role::Admin => drop(s.login_failures.lock().unwrap().remove(&attempt.client)),
+        Role::Viewer => attempt.take_back(&s),
     }
-    drop(all);
     ([(header::SET_COOKIE, cookie)], Json(json!({ "role": role }))).into_response()
 }
 
@@ -759,16 +760,33 @@ pub async fn logout(State(s): State<St>, headers: HeaderMap, leaving: Option<Jso
     }
 }
 
-/// What outlives a session: play links, which their holders may have passed on, the devices that get notifications,
-/// and the codes of devices waiting to be linked, which become sessions once confirmed.
-const END_HANDED_OUT: &str = "DELETE FROM play_links; DELETE FROM push_subscriptions; DELETE FROM device_codes;";
+/// Whether the share links outlive what ends the sessions: an admin may have given them to people who are to keep them.
+#[derive(Deserialize)]
+pub struct Shares {
+    #[serde(default)]
+    keep_shares: bool,
+}
 
-/// Ends every session but the caller's, every play link, every device's notifications and every waiting device code,
-/// e.g. after logging in on a borrowed device.
-pub async fn sign_out_others(State(s): State<St>, headers: HeaderMap) -> Response {
+impl Shares {
+    pub const ENDED: Shares = Shares { keep_shares: false };
+}
+
+/// Ends what outlives a session: the links for players, which their holders may have passed on, the share links unless
+/// they are kept, the devices that get notifications, and the codes of devices waiting to be linked, which become
+/// sessions once confirmed.
+fn end_handed_out(db: &rusqlite::Connection, shares: &Shares) -> rusqlite::Result<()> {
+    if !shares.keep_shares {
+        db.execute("DELETE FROM share_items", [])?;
+    }
+    db.execute_batch("DELETE FROM play_links; DELETE FROM push_subscriptions; DELETE FROM device_codes;")
+}
+
+/// Ends every session but the caller's and what was handed out (`end_handed_out`), e.g. after logging in on a borrowed
+/// device.
+pub async fn sign_out_others(State(s): State<St>, headers: HeaderMap, Query(shares): Query<Shares>) -> Response {
     let mine = session_token(&headers).map(token_hash).unwrap_or_default();
     let db = s.db.lock().unwrap();
-    match db.execute_batch(END_HANDED_OUT).and_then(|_| db.execute("DELETE FROM sessions WHERE token_hash != ?1", [mine])) {
+    match end_handed_out(&db, &shares).and_then(|_| db.execute("DELETE FROM sessions WHERE token_hash != ?1", [mine])) {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => failed(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
@@ -806,7 +824,7 @@ pub struct Passwords {
 /// Sets or removes the passwords (admins only, see `allowed`). Removing the admin password removes the
 /// viewer password too and ends every session. A new admin password ends the other sessions and logs the
 /// caller in, so turning protection on doesn't lock them out. Changing the viewer password ends the viewers' sessions.
-pub async fn set_passwords(State(s): State<St>, headers: HeaderMap, Json(b): Json<Passwords>) -> Response {
+pub async fn set_passwords(State(s): State<St>, headers: HeaderMap, Query(shares): Query<Shares>, Json(b): Json<Passwords>) -> Response {
     let too_short = |p: &Option<String>| p.as_deref().is_some_and(|p| !p.is_empty() && p.chars().count() < 8);
     if too_short(&b.admin) || too_short(&b.viewer) {
         return failed(StatusCode::BAD_REQUEST, "Passwords need at least 8 characters");
@@ -844,7 +862,7 @@ pub async fn set_passwords(State(s): State<St>, headers: HeaderMap, Json(b): Jso
             }
             tx.execute("DELETE FROM sessions", [])?;
         }
-        tx.execute_batch(END_HANDED_OUT)?;
+        end_handed_out(&tx, &shares)?;
         let cookie = admin.as_ref().filter(|a| !a.is_empty()).map(|_| open_session(&tx, Role::Admin, None, &headers)).transpose()?;
         tx.commit()?;
         Ok(cookie)
@@ -1147,9 +1165,9 @@ pub fn oidc_refused(s: &St, issuer: &str, client_id: &str, admin_group: &str) ->
 }
 
 /// Saves the settings of `OIDC_KEYS` in `rows`. Another provider, client or group lets in other people, so whoever single
-/// sign-on let in so far is signed out, all but the one asking, and keeps no link. The devices they get notifications on
+/// sign-on let in so far is signed out, all but the one asking, and keeps no link but the `shares` left. The devices they get notifications on
 /// or are linking work only while they are signed in.
-pub fn save_oidc(s: &St, headers: &HeaderMap, rows: &[(&str, String)]) -> Result<(), (StatusCode, String)> {
+pub fn save_oidc(s: &St, headers: &HeaderMap, rows: &[(&str, String)], shares: &Shares) -> Result<(), (StatusCode, String)> {
     let db = s.db.lock().unwrap();
     // what comes before this takes its time (the provider's answer, a backup's key), past a new password or a sign-out,
     // and what is saved here logs its users in as admins from then on
@@ -1164,7 +1182,10 @@ pub fn save_oidc(s: &St, headers: &HeaderMap, rows: &[(&str, String)]) -> Result
             let mine = session_token(headers).map(token_hash).unwrap_or_default();
             tx.execute("DELETE FROM sessions WHERE user GLOB 'sso:*' AND token_hash != ?1", [mine])?;
             // a link doesn't say who made it: all of them go, unless single sign-on hasn't let anyone in yet
-            tx.execute("DELETE FROM play_links WHERE EXISTS(SELECT 1 FROM users WHERE id GLOB 'sso:*')", [])?;
+            let tables = if shares.keep_shares { &["play_links"][..] } else { &["play_links", "share_items"] };
+            for table in tables {
+                tx.execute(&format!("DELETE FROM {table} WHERE EXISTS(SELECT 1 FROM users WHERE id GLOB 'sso:*')"), [])?;
+            }
         }
         tx.commit()
     };
@@ -1172,7 +1193,7 @@ pub fn save_oidc(s: &St, headers: &HeaderMap, rows: &[(&str, String)]) -> Result
 }
 
 /// Saves the setup; an empty issuer turns single sign-on off.
-pub async fn put_oidc(State(s): State<St>, headers: HeaderMap, Json(b): Json<Oidc>) -> Response {
+pub async fn put_oidc(State(s): State<St>, headers: HeaderMap, Query(shares): Query<Shares>, Json(b): Json<Oidc>) -> Response {
     let issuer = b.issuer.trim();
     if !issuer.is_empty() {
         if let Some(why) = oidc_refused(&s, issuer, b.client_id.trim(), b.admin_group.trim()) {
@@ -1193,7 +1214,7 @@ pub async fn put_oidc(State(s): State<St>, headers: HeaderMap, Json(b): Json<Oid
     if !b.client_secret.trim().is_empty() {
         rows.push(("oidc_client_secret", b.client_secret.trim().to_string()));
     }
-    match save_oidc(&s, &headers, &rows) {
+    match save_oidc(&s, &headers, &rows, &shares) {
         Ok(()) => get_oidc(State(s)).await.into_response(),
         Err(refused) => refused.into_response(),
     }
@@ -1665,7 +1686,7 @@ mod tests {
         let token = play_link(&db, 1).unwrap();
         let used = |age: i64| {
             db.execute("UPDATE play_links SET created_at = ?1, expires_at = ?2", [now() - age, now() + 60]).unwrap();
-            play_target(&db, &token).unwrap().unwrap().expires_at - now()
+            play_target(&db, &token).unwrap().unwrap().1 - now()
         };
         assert!(used(0) > PLAY_SECS - 5);
         // a month after it was made, a use no longer keeps it alive

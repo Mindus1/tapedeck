@@ -223,6 +223,9 @@ pub(super) struct HistoryOut {
     /// Whether someone other than the asking admin did, so removing everyone's stars changes more than their own.
     #[serde(skip_serializing_if = "Option::is_none")]
     starred_by_others: Option<bool>,
+    /// How many share links open it or one of its clips. Admins only: what was shared is theirs to know.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shares: Option<i64>,
     /// In the trash since.
     deleted_at: Option<i64>,
     /// When its original turned out to be gone (a video removed from YouTube, a Twitch or Kick VOD that ran out):
@@ -294,6 +297,8 @@ struct Known {
     starred: std::collections::HashSet<i64>,
     /// How many people starred each recording, for admins only.
     stars: Option<std::collections::HashMap<i64, i64>>,
+    /// How many share links each has, for admins only.
+    shares: Option<std::collections::HashMap<i64, i64>>,
 }
 
 impl Known {
@@ -301,7 +306,7 @@ impl Known {
         // both lock the db: not while holding it below
         let viewer = auth::viewer(s, headers);
         let admin = auth::role_of(s, headers) == auth::Role::Admin;
-        let (watching, starred, stars) = {
+        let (watching, starred, stars, shares) = {
             let db = s.db.lock().unwrap();
             let watching = db
                 .prepare(concat!(
@@ -315,16 +320,15 @@ impl Known {
                 .prepare("SELECT history_id FROM stars WHERE viewer = ?1")?
                 .query_map([&viewer], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
-            let stars = if admin {
-                let mut counts = db.prepare("SELECT history_id, COUNT(*) FROM stars GROUP BY history_id")?;
-                Some(counts.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
-            } else {
-                None
+            let counts = |sql: &str| -> rusqlite::Result<_> {
+                db.prepare(sql)?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()
             };
-            (watching, starred, stars)
+            let stars = admin.then(|| counts("SELECT history_id, COUNT(*) FROM stars GROUP BY history_id")).transpose()?;
+            let shares = admin.then(|| counts(super::shares::PER_RECORDING)).transpose()?;
+            (watching, starred, stars, shares)
         };
         let progress = s.progress.lock().unwrap().clone(); // let go before `Folders::read` locks the db
-        Ok(Known { viewer, progress, folders: storage::Folders::read(s), watching, starred, stars })
+        Ok(Known { viewer, progress, folders: storage::Folders::read(s), watching, starred, stars, shares })
     }
 }
 
@@ -356,6 +360,7 @@ fn history_row(r: &rusqlite::Row, known: &Known) -> rusqlite::Result<HistoryOut>
         starred,
         starred_by_anyone: stars.map(|n| n > 0),
         starred_by_others: stars.map(|n| n > i64::from(starred)),
+        shares: known.shares.as_ref().map(|all| all.get(&id).copied().unwrap_or(0)),
         deleted_at: r.get(14)?,
         source_gone_at: r.get(15)?,
         profile_image_url: r.get(16)?,
@@ -494,15 +499,8 @@ pub(super) async fn list_history(
 pub(super) struct HistoryDetail {
     #[serde(flatten)]
     entry: HistoryOut,
-    chapters: Vec<finalize::Chapter>,
-    /// The stream's titles, when its channel keeps track of them (`Rules::track_titles`).
-    titles: Vec<finalize::Chapter>,
-    /// `[seconds from the start of the recording, viewers]` per poll: stream time, like the gaps, so a
-    /// gap the video leaves out keeps its viewers.
-    viewers: Vec<(i64, i64)>,
-    gaps: Vec<GapOut>,
-    /// `{summary, moments: [{at, text}]}` once summarized.
-    summary: Option<Value>,
+    #[serde(flatten)]
+    beside: Beside,
     /// The latest transcript or summary job that isn't done.
     job: Option<JobOut>,
     /// What the last integrity check found wrong with the file.
@@ -513,17 +511,31 @@ pub(super) struct HistoryDetail {
     cut_pending: bool,
 }
 
+/// What is known of a recording beside its video.
+#[derive(Serialize)]
+pub(super) struct Beside {
+    pub chapters: Vec<finalize::Chapter>,
+    /// The stream's titles, when its channel keeps track of them (`Rules::track_titles`).
+    pub titles: Vec<finalize::Chapter>,
+    /// `[seconds from the start of the recording, viewers]` per poll: stream time, like the gaps, so a
+    /// gap the video leaves out keeps its viewers.
+    pub viewers: Vec<(i64, i64)>,
+    pub gaps: Vec<GapOut>,
+    /// `{summary, moments: [{at, text}]}` once summarized.
+    pub summary: Option<Value>,
+}
+
 /// A stretch of the stream that the capture missed; times in seconds from the start of the recording.
 #[derive(Serialize)]
-struct GapOut {
-    from: i64,
-    to: i64,
-    cause: String,
+pub(super) struct GapOut {
+    pub from: i64,
+    pub to: i64,
+    pub cause: String,
     /// Why the stream couldn't be recorded, for a `held` gap.
-    held: Option<String>,
-    filled: bool,
+    pub held: Option<String>,
+    pub filled: bool,
     /// Where it is in the video, which leaves out the gaps that weren't filled.
-    at: i64,
+    pub at: i64,
 }
 
 pub(super) async fn history_detail(State(s): State<St>, Path(id): Path<i64>, headers: axum::http::HeaderMap) -> ApiResult<HistoryDetail> {
@@ -558,9 +570,20 @@ fn load_detail(s: &St, id: i64, headers: &axum::http::HeaderMap) -> Result<Histo
         .optional()?
         .ok_or_else(|| not_found("Recording not found"))?;
     running.fill(&db, std::slice::from_mut(&mut entry))?;
+    let beside = beside(&db, id, &entry.login, entry.started_at, entry.ended_at.unwrap_or_else(crate::now))?;
+    let damaged: Option<String> = db.query_row("SELECT damaged FROM history WHERE id = ?1", [id], |r| r.get(0))?;
+    let job = db
+        .query_row(&format!("{JOB_SELECT} WHERE j.history_id = ?1 AND j.kind IN ('transcribe', 'summarize') AND j.state != 'done' ORDER BY j.id DESC LIMIT 1"), [id], job_row)
+        .optional()?;
+    let redownloadable = crate::transcode::redownloadable(&db, &entry.login, id)?;
+    let cut_pending = storage::cut_pending(&db, id)?;
+    Ok(HistoryDetail { entry, beside, job, damaged, redownloadable, cut_pending })
+}
+
+pub(super) fn beside(db: &rusqlite::Connection, id: i64, login: &str, started_at: i64, ended_at: i64) -> rusqlite::Result<Beside> {
     let mut gaps: Vec<GapOut> = db
         .prepare("SELECT from_at - ?2, to_at - ?2, cause, held, filled FROM gaps WHERE history_id = ?1 ORDER BY from_at")?
-        .query_map([id, entry.started_at], |r| {
+        .query_map([id, started_at], |r| {
             Ok(GapOut { from: r.get(0)?, to: r.get(1)?, cause: r.get(2)?, held: r.get(3)?, filled: r.get(4)?, at: 0 })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -568,37 +591,28 @@ fn load_detail(s: &St, id: i64, headers: &axum::http::HeaderMap) -> Result<Histo
     for g in &mut gaps {
         g.at = capture::video_offset(g.from.max(0), &spans);
     }
-    let ended_at = entry.ended_at.unwrap_or_else(crate::now);
     // up to the end only: a stream that went on while its recording was paused for a word in the title keeps logging viewers after it
     let viewers = db
         .prepare(
             "SELECT at - ?2, viewer_count FROM stream_events WHERE history_id = ?1 AND viewer_count IS NOT NULL AND at <= ?3 ORDER BY at",
         )?
-        .query_map([id, entry.started_at, ended_at], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map([id, started_at, ended_at], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let at = |offset| capture::video_offset(offset, &spans);
-    let chapters =
-        finalize::without_lone_chapter(finalize::into_video(finalize::history_chapters(&db, id, entry.started_at, ended_at)?, at));
-    let titles = if crate::channels::rules(&db, &entry.login).track_titles() {
-        finalize::into_video(finalize::history_titles(&db, id, &entry.login, entry.started_at, ended_at)?, at)
+    let chapters = finalize::without_lone_chapter(finalize::into_video(finalize::history_chapters(db, id, started_at, ended_at)?, at));
+    let titles = if crate::channels::rules(db, login).track_titles() {
+        finalize::into_video(finalize::history_titles(db, id, login, started_at, ended_at)?, at)
     } else {
         Vec::new()
     };
-    let (summary, damaged): (Option<String>, Option<String>) =
-        db.query_row("SELECT summary, damaged FROM history WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    let job = db
-        .query_row(&format!("{JOB_SELECT} WHERE j.history_id = ?1 AND j.kind IN ('transcribe', 'summarize') AND j.state != 'done' ORDER BY j.id DESC LIMIT 1"), [id], job_row)
-        .optional()?;
-    let summary = summary.and_then(|s| serde_json::from_str(&s).ok());
-    let redownloadable = crate::transcode::redownloadable(&db, &entry.login, id)?;
-    let cut_pending = storage::cut_pending(&db, id)?;
-    Ok(HistoryDetail { entry, chapters, titles, viewers, gaps, summary, job, damaged, redownloadable, cut_pending })
+    let summary: Option<String> = db.query_row("SELECT summary FROM history WHERE id = ?1", [id], |r| r.get(0))?;
+    Ok(Beside { chapters, titles, viewers, gaps, summary: summary.and_then(|s| serde_json::from_str(&s).ok()) })
 }
 
 #[derive(Deserialize)]
 pub(super) struct MediaQuery {
     #[serde(default)]
-    download: bool,
+    pub download: bool,
 }
 
 /// The recorded file, with Range support for seeking. Looked up by id, so no path comes from the client.
@@ -807,176 +821,6 @@ pub(super) async fn create_play_link(State(s): State<St>, headers: axum::http::H
     Ok(Json(json!({ "token": auth::play_link(&db, id)? })))
 }
 
-#[derive(Deserialize)]
-pub(super) struct ShareIn {
-    history: i64,
-    clip: Option<i64>,
-    days: i64,
-}
-
-/// A link that shows a saved recording, or one of its clips, to someone without an account (`auth::share_link`).
-pub(super) async fn create_share(State(s): State<St>, headers: axum::http::HeaderMap, Json(b): Json<ShareIn>) -> ApiResult<Value> {
-    if ![1, 7, 30].contains(&b.days) {
-        return Err(bad("A link is valid for 1, 7 or 30 days"));
-    }
-    let db = s.db.lock().unwrap();
-    // as in `create_play_link`
-    auth::still_allowed(&s, &db, &headers, auth::Role::Admin)?;
-    let (status, trashed, file): (String, bool, Option<String>) = db
-        .query_row("SELECT status, deleted_at IS NOT NULL, file FROM history WHERE id = ?1", [b.history], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
-        .optional()?
-        .ok_or_else(|| not_found("Recording not found"))?;
-    if status != "done" || trashed || !file.is_some_and(|f| f.ends_with(".mp4")) {
-        return Err(conflict("Only saved recordings can be shared"));
-    }
-    if let Some(clip) = b.clip
-        && db.query_row("SELECT 1 FROM clips WHERE id = ?1 AND history_id = ?2", [clip, b.history], |_| Ok(())).optional()?.is_none()
-    {
-        return Err(not_found("Clip not found"));
-    }
-    let (token, expires_at) = auth::share_link(&db, b.history, b.clip, b.days)?;
-    Ok(Json(json!({ "token": token, "expires_at": expires_at })))
-}
-
-#[derive(Deserialize)]
-pub(super) struct SharesQuery {
-    history: i64,
-}
-
-#[derive(Serialize)]
-pub(super) struct ShareOut {
-    id: i64,
-    clip_id: Option<i64>,
-    clip_name: Option<String>,
-    created_at: i64,
-    expires_at: i64,
-}
-
-/// A recording's shared links that are still valid, newest first; never their tokens, which only their holders have.
-pub(super) async fn list_shares(State(s): State<St>, Query(q): Query<SharesQuery>) -> ApiResult<Vec<ShareOut>> {
-    let rows =
-        s.db.lock()
-            .unwrap()
-            .prepare(
-                "SELECT p.rowid, p.clip_id, c.name, p.created_at, p.expires_at FROM play_links p LEFT JOIN clips c ON c.id = p.clip_id
-                 WHERE p.history_id = ?1 AND p.shared AND p.expires_at > ?2 ORDER BY p.created_at DESC, p.rowid DESC",
-            )?
-            .query_map(params![q.history, crate::now()], |r| {
-                Ok(ShareOut { id: r.get(0)?, clip_id: r.get(1)?, clip_name: r.get(2)?, created_at: r.get(3)?, expires_at: r.get(4)? })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-    Ok(Json(rows))
-}
-
-pub(super) async fn delete_share(State(s): State<St>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
-    if s.db.lock().unwrap().execute("DELETE FROM play_links WHERE rowid = ?1 AND shared", [id])? == 0 {
-        return Err(not_found("Link not found"));
-    }
-    Ok(StatusCode::NO_CONTENT)
-}
-
-fn expired() -> ApiError {
-    ApiError(StatusCode::FORBIDDEN, "This link has expired".into())
-}
-
-fn play_target(s: &St, token: &str) -> Result<auth::PlayTarget, ApiError> {
-    auth::play_target(&s.db.lock().unwrap(), token)?.ok_or_else(expired)
-}
-
-// What a play link opens: the same as under /history/{id}, for its recording only; a shared one only what is saved, a
-// clip's only that clip.
-
-fn not_shared() -> ApiError {
-    not_found("Not shared with this link")
-}
-
-pub(super) async fn play_info(State(s): State<St>, Path(token): Path<String>) -> ApiResult<Value> {
-    let t = play_target(&s, &token)?;
-    let db = s.db.lock().unwrap();
-    // a recording still going has no length yet, and `video_secs!` counts it as 0
-    let (title, channel, started_at, length, subtitles): (Option<String>, String, i64, Option<f64>, bool) = db
-        .query_row(
-            concat!(
-                "SELECT title, COALESCE(display_name, login), started_at, iif(ended_at IS NULL, NULL, ",
-                video_secs!(),
-                "), EXISTS(SELECT 1 FROM transcript_segments WHERE history_id = history.id) FROM history WHERE id = ?1"
-            ),
-            [t.history_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )
-        .optional()?
-        // it or its clip may have been deleted since the token was checked
-        .ok_or_else(expired)?;
-    let (clip, length, subtitles) = match t.clip_id {
-        Some(id) => {
-            let (name, secs): (String, f64) = db
-                .query_row("SELECT name, end - start FROM clips WHERE id = ?1 AND history_id = ?2", [id, t.history_id], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
-                .optional()?
-                .ok_or_else(expired)?;
-            (json!({ "name": name }), Some(secs), false)
-        }
-        None => (Value::Null, length, subtitles),
-    };
-    Ok(Json(json!({
-        "title": title, "channel": channel, "started_at": started_at, "length": length, "clip": clip, "subtitles": subtitles,
-        "expires_at": t.expires_at,
-    })))
-}
-
-pub(super) async fn play_media(State(s): State<St>, Path(token): Path<String>, req: axum::extract::Request) -> Result<Response, ApiError> {
-    let t = play_target(&s, &token)?;
-    match t.clip_id {
-        // only a clip of the link's recording, which has expired with the clip if it went since the token's check
-        Some(clip) => {
-            let file: String =
-                s.db.lock()
-                    .unwrap()
-                    .query_row("SELECT file FROM clips WHERE id = ?1 AND history_id = ?2", [clip, t.history_id], |r| r.get(0))
-                    .optional()?
-                    .ok_or_else(expired)?;
-            serve_file(file.into(), false, None, req).await
-        }
-        None => {
-            let mut res = history_media(State(s), Path(t.history_id), Query(MediaQuery { download: false }), req).await?;
-            // the link's address stays the same when a cut replaces the file: whoever kept some of the old one has to ask
-            res.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-cache"));
-            Ok(res)
-        }
-    }
-}
-
-pub(super) async fn play_subtitles(State(s): State<St>, Path(token): Path<String>) -> Result<Response, ApiError> {
-    let t = play_target(&s, &token)?;
-    if t.clip_id.is_some() {
-        return Err(not_shared());
-    }
-    subtitles(State(s), Path(t.history_id)).await
-}
-
-pub(super) async fn play_live(State(s): State<St>, Path(token): Path<String>, query: Query<LiveQuery>) -> Result<Response, ApiError> {
-    let t = play_target(&s, &token)?;
-    if t.shared {
-        return Err(not_shared());
-    }
-    live_playlist(State(s), Path(t.history_id), query).await
-}
-
-pub(super) async fn play_segment(
-    State(s): State<St>,
-    Path((token, part, name)): Path<(String, String, String)>,
-    req: axum::extract::Request,
-) -> Result<Response, ApiError> {
-    let t = play_target(&s, &token)?;
-    if t.shared {
-        return Err(not_shared());
-    }
-    segment(State(s), Path((t.history_id, part, name)), req).await
-}
-
 /// What `answer` makes of a recording's chat, its start and its gaps. A chat is read whole, a long stream's takes a lot of
 /// memory, and viewers may ask too: two are read at a time, the others wait their turn.
 // ponytail: reads the whole chat file per request; an index by time if replays of huge chats get slow
@@ -1037,20 +881,40 @@ fn numbered<'a, 'm>(messages: &'a [Placed<'m>]) -> impl Iterator<Item = (&'a Pla
     messages.iter().zip(crate::chat::slots(messages))
 }
 
-fn chat_out((m, slot): (&Placed, Option<u32>)) -> Option<ChatOut> {
-    Some(ChatOut { at: m.at, slot, line: m.whole()? })
+/// The part of a recording's video that is shown, in its seconds: all of it, or a clip's. What is in it counts from its start.
+#[derive(Clone, Copy)]
+pub(super) struct Stretch {
+    pub from: f64,
+    pub to: f64,
+}
+
+impl Stretch {
+    pub const ALL: Stretch = Stretch { from: 0.0, to: f64::INFINITY };
+
+    pub fn has(&self, at: f64) -> bool {
+        (self.from..self.to).contains(&at)
+    }
+
+    fn chat_out(&self, (m, slot): (&Placed, Option<u32>)) -> Option<ChatOut> {
+        Some(ChatOut { at: m.at - self.from, slot, line: m.whole()? })
+    }
 }
 
 /// The chat between two times of the video, at most 1000 messages, after the last `earlier` (at most 1000) before it.
 pub(super) async fn chat_replay(State(s): State<St>, Path(id): Path<i64>, Query(q): Query<ChatQuery>) -> ApiResult<Vec<ChatOut>> {
-    let shown = from_chat(&s, id, move |messages, _, _| {
+    replay(&s, id, q, Stretch::ALL).await
+}
+
+pub(super) async fn replay(s: &St, id: i64, q: ChatQuery, part: Stretch) -> ApiResult<Vec<ChatOut>> {
+    let (from, to) = (q.from + part.from, q.to + part.from);
+    let shown = from_chat(s, id, move |messages, _, _| {
         // split, not cut at a sorted position: messages in a cut the video leaves out share its second, each with its own
         // milliseconds, so `at` can step back a little
         // a twin's messages, moved earlier to line up with the video, can fall before its start
-        let there = numbered(messages).filter(|(m, _)| (0.0..q.to).contains(&m.at));
-        let (before, window): (Vec<_>, Vec<_>) = there.partition(|(m, _)| m.at < q.from);
+        let there = numbered(messages).filter(|(m, _)| part.has(m.at) && m.at < to);
+        let (before, window): (Vec<_>, Vec<_>) = there.partition(|(m, _)| m.at < from);
         let skipped = before.len().saturating_sub(q.earlier.min(1000));
-        before.into_iter().skip(skipped).chain(window.into_iter().take(1000)).filter_map(chat_out).collect()
+        before.into_iter().skip(skipped).chain(window.into_iter().take(1000)).filter_map(|m| part.chat_out(m)).collect()
     });
     Ok(Json(shown.await?))
 }
@@ -1059,19 +923,33 @@ const HEATMAP_BUCKET: f64 = 30.0;
 
 /// Chat messages per 30 s of video, when Super Chats and stickers were paid for (`[at, amount]`), and the moments chat
 /// was busiest (`chat::highlights`).
-pub(super) async fn chat_heatmap(State(s): State<St>, Path(id): Path<i64>) -> ApiResult<Value> {
-    let heatmap = from_chat(&s, id, |messages, started_at, gaps| {
-        let times: Vec<f64> = messages.iter().map(|m| m.at).collect();
-        let paid: Vec<(f64, &str)> = messages.iter().filter_map(|m| Some((m.at, m.head.amount.as_deref()?))).collect();
+pub(super) async fn chat_heatmap(State(s): State<St>, Path(id): Path<i64>) -> ApiResult<Heatmap> {
+    heatmap(&s, id, Stretch::ALL).await
+}
+
+#[derive(Serialize)]
+pub(super) struct Heatmap {
+    bucket: f64,
+    pub counts: Vec<u32>,
+    pub paid: Vec<(f64, String)>,
+    pub highlights: Vec<crate::chat::Highlight>,
+}
+
+pub(super) async fn heatmap(s: &St, id: i64, part: Stretch) -> ApiResult<Heatmap> {
+    let heatmap = from_chat(s, id, move |messages, started_at, gaps| {
+        let shown = || messages.iter().filter(|m| part.has(m.at));
+        let times: Vec<f64> = shown().map(|m| m.at - part.from).collect();
+        let paid = shown().filter_map(|m| Some((m.at - part.from, m.head.amount.as_deref()?.to_string()))).collect();
         // what was written while the video has a cut all lands on the cut, which would make it the busiest moment of all
         let there = messages.iter().filter(|m| !capture::in_cut(m.head.t / 1000 - started_at, gaps));
         let seen: Vec<(f64, &str)> = there.map(|m| (m.at, &*m.head.user)).collect();
-        json!({
-            "bucket": HEATMAP_BUCKET,
-            "counts": crate::chat::heatmap(&times, HEATMAP_BUCKET),
-            "paid": paid,
-            "highlights": crate::chat::highlights(&seen),
-        })
+        // of the whole chat, as a clip has too little of it to tell what is busier than usual
+        let mut highlights = crate::chat::highlights(&seen);
+        highlights.retain(|h| part.has(h.at));
+        for h in &mut highlights {
+            (h.at, h.from, h.to) = (h.at - part.from, h.from.max(part.from) - part.from, h.to.min(part.to) - part.from);
+        }
+        Heatmap { bucket: HEATMAP_BUCKET, counts: crate::chat::heatmap(&times, HEATMAP_BUCKET), paid, highlights }
     });
     Ok(Json(heatmap.await?))
 }
@@ -1082,13 +960,17 @@ const CHAT_FOUND: usize = 500;
 /// The messages of one recording's chat that have every word of `q` (`chat_index::matches`), in time order. Read from
 /// its chat file, so it also finds what a running recording has so far and needs no index.
 pub(super) async fn chat_find(State(s): State<St>, Path(id): Path<i64>, Query(q): Query<SearchQuery>) -> ApiResult<Vec<ChatOut>> {
+    find(&s, id, q, Stretch::ALL).await
+}
+
+pub(super) async fn find(s: &St, id: i64, q: SearchQuery, part: Stretch) -> ApiResult<Vec<ChatOut>> {
     let words = crate::chat_index::words(&q.q);
     if words.is_empty() {
         return Ok(Json(Vec::new()));
     }
-    let found = from_chat(&s, id, move |messages, _, _| {
+    let found = from_chat(s, id, move |messages, _, _| {
         // a twin's messages, moved earlier to line up with the video, can fall before its start
-        let there = numbered(messages).filter(|(m, _)| m.at >= 0.0).filter_map(chat_out);
+        let there = numbered(messages).filter(|(m, _)| part.has(m.at)).filter_map(|m| part.chat_out(m));
         there.filter(|m| crate::chat_index::matches(&m.line, &words)).take(CHAT_FOUND).collect()
     });
     Ok(Json(found.await?))
@@ -1538,13 +1420,13 @@ pub(super) async fn save_now_layout(
 
 #[derive(Serialize)]
 pub(super) struct ClipOut {
-    id: i64,
+    pub id: i64,
     /// Seconds into the recording's video.
-    start: f64,
-    end: f64,
+    pub start: f64,
+    pub end: f64,
     file: String,
-    name: String,
-    bytes: Option<u64>,
+    pub name: String,
+    pub bytes: Option<u64>,
 }
 
 pub(super) async fn list_clips(State(s): State<St>, Path(id): Path<i64>) -> ApiResult<Vec<ClipOut>> {
@@ -1622,7 +1504,7 @@ pub(super) async fn delete_clip(State(s): State<St>, Path(id): Path<i64>) -> Res
     }
     let _ = std::fs::remove_file(file);
     // the links first: should the clip's delete fail, none is left pointing at an id SQLite may give the next clip
-    db.execute("DELETE FROM play_links WHERE clip_id = ?1", [id])?;
+    db.execute("DELETE FROM share_items WHERE clip_id = ?1", [id])?;
     db.execute("DELETE FROM clips WHERE id = ?1", [id])?;
     s.changed("history");
     Ok(StatusCode::NO_CONTENT)
@@ -1884,8 +1766,8 @@ fn fts_query(text: &str) -> Option<String> {
 
 #[derive(Serialize)]
 pub(super) struct Line {
-    start_ms: i64,
-    end_ms: i64,
+    pub start_ms: i64,
+    pub end_ms: i64,
     text: String,
 }
 
@@ -2281,78 +2163,6 @@ mod tests {
         assert_eq!(open(&history), None);
     }
 
-    /// Saved recording 1, "Boss rush" by VexaPlays, an hour long with a transcript, and its 10 s clip 1, "Boss fight".
-    fn shareable(name: &str) -> crate::St {
-        let s = crate::test_state();
-        let dir = test_dir(name);
-        let (video, clip) = (dir.join("a.mp4"), dir.join("a_clip.mp4"));
-        std::fs::write(&video, b"video").unwrap();
-        std::fs::write(&clip, b"clip").unwrap();
-        let path = |p: &std::path::Path| p.display().to_string().replace('\'', "''");
-        seed(
-            &s,
-            &format!(
-                "INSERT INTO history(id, login, display_name, started_at, ended_at, status, title, file)
-                    VALUES (1, 'vexa', 'VexaPlays', 1000, 4600, 'done', 'Boss rush', '{}');
-                 INSERT INTO transcript_segments(history_id, start_ms, end_ms, text) VALUES (1, 0, 1000, 'hello');
-                 INSERT INTO clips(id, history_id, start, end, file, name, created_at) VALUES (1, 1, 20, 30, '{}', 'Boss fight', 0);",
-                path(&video),
-                path(&clip)
-            ),
-        );
-        s
-    }
-
-    async fn share(s: &crate::St, body: serde_json::Value) -> String {
-        let answer = call(s, "POST", "/shares", Some(body), None).await;
-        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-        answer.json()["token"].as_str().unwrap().to_string()
-    }
-
-    #[tokio::test]
-    async fn a_shared_link_opens_its_recording_until_its_fixed_end() {
-        let s = shareable("share-recording");
-        let answer = call(&s, "POST", "/shares", Some(json!({ "history": 1, "days": 7 })), None).await;
-        let token = answer.json()["token"].as_str().unwrap().to_string();
-        let expires_at = answer.json()["expires_at"].as_i64().unwrap();
-        assert!((expires_at - (crate::now() + 7 * 86400)).abs() <= 2);
-        let get = async |path: String| call(&s, "GET", &path, None, None).await;
-
-        let info = get(format!("/play/{token}/info")).await.json();
-        let expected = json!({ "title": "Boss rush", "channel": "VexaPlays", "started_at": 1000, "length": 3600.0, "clip": null,
-                               "subtitles": true, "expires_at": expires_at });
-        assert_eq!(info, expected);
-        let media = get(format!("/play/{token}/media")).await;
-        assert_eq!((media.status, media.body.as_str()), (StatusCode::OK, "video"));
-        assert_eq!(media.header(header::CACHE_CONTROL), "no-cache"); // a trim or split replaces the file under this address
-        assert!(get(format!("/play/{token}/subtitles.vtt")).await.body.contains("hello"));
-        // a saved recording only: nothing of a running one's parts
-        assert_eq!(get(format!("/play/{token}/live.m3u8")).await.status, StatusCode::NOT_FOUND);
-        assert_eq!(get(format!("/play/{token}/segments/p1/seg00000.ts")).await.status, StatusCode::NOT_FOUND);
-        // using it doesn't keep it alive for longer
-        assert_eq!(one::<i64>(&s, "SELECT expires_at FROM play_links"), expires_at);
-
-        seed(&s, "UPDATE play_links SET expires_at = 5");
-        for path in ["info", "media", "subtitles.vtt", "live.m3u8"] {
-            let answer = get(format!("/play/{token}/{path}")).await;
-            assert_eq!((answer.status, answer.body.as_str()), (StatusCode::FORBIDDEN, "This link has expired"), "{path}");
-        }
-    }
-
-    #[tokio::test]
-    async fn a_clip_link_opens_only_its_clip() {
-        let s = shareable("share-clip");
-        let token = share(&s, json!({ "history": 1, "clip": 1, "days": 1 })).await;
-        let get = async |path: String| call(&s, "GET", &path, None, None).await;
-        let media = get(format!("/play/{token}/media")).await;
-        assert_eq!((media.status, media.body.as_str()), (StatusCode::OK, "clip"));
-        for path in ["subtitles.vtt", "live.m3u8", "segments/p1/seg00000.ts"] {
-            assert_eq!(get(format!("/play/{token}/{path}")).await.status, StatusCode::NOT_FOUND, "{path}");
-        }
-        let info = get(format!("/play/{token}/info")).await.json();
-        assert_eq!((&info["clip"], &info["length"], &info["subtitles"]), (&json!({ "name": "Boss fight" }), &json!(10.0), &json!(false)));
-    }
-
     #[tokio::test]
     async fn reads_two_chats_at_a_time() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2378,101 +2188,6 @@ mod tests {
         let token = call(&s, "POST", "/history/1/play-link", None, None).await.json()["token"].as_str().unwrap().to_string();
         let info = call(&s, "GET", &format!("/play/{token}/info"), None, None).await.json();
         assert_eq!((&info["started_at"], &info["length"]), (&json!(1000), &json!(null)));
-    }
-
-    #[tokio::test]
-    async fn shares_are_listed_and_revoked() {
-        let s = shareable("share-list");
-        let whole = share(&s, json!({ "history": 1, "days": 1 })).await;
-        let clip = share(&s, json!({ "history": 1, "clip": 1, "days": 30 })).await;
-        call(&s, "POST", "/history/1/play-link", None, None).await; // a player's, not shared
-        seed(&s, "INSERT INTO play_links(token_hash, history_id, expires_at, shared, created_at) VALUES ('old', 1, 5, 1, 1)");
-        let listed = call(&s, "GET", "/shares?history=1", None, None).await.json();
-        let rows = listed.as_array().unwrap();
-        assert_eq!(rows.len(), 2);
-        assert_eq!((&rows[0]["clip_id"], &rows[0]["clip_name"]), (&json!(1), &json!("Boss fight")));
-        assert_eq!((&rows[1]["clip_id"], &rows[1]["clip_name"]), (&json!(null), &json!(null)));
-        // nothing that opens it
-        let mut keys: Vec<&String> = rows[0].as_object().unwrap().keys().collect();
-        keys.sort();
-        assert_eq!(keys, ["clip_id", "clip_name", "created_at", "expires_at", "id"]);
-        assert!(rows[0]["expires_at"].as_i64().unwrap() > rows[1]["expires_at"].as_i64().unwrap());
-        assert!(call(&s, "GET", "/shares?history=2", None, None).await.json().as_array().unwrap().is_empty());
-
-        let id = rows[0]["id"].as_i64().unwrap();
-        assert_eq!(call(&s, "DELETE", &format!("/shares/{id}"), None, None).await.status, StatusCode::NO_CONTENT);
-        assert_eq!(call(&s, "GET", &format!("/play/{clip}/info"), None, None).await.status, StatusCode::FORBIDDEN);
-        assert_eq!(call(&s, "GET", &format!("/play/{whole}/info"), None, None).await.status, StatusCode::OK);
-        assert_eq!(call(&s, "DELETE", &format!("/shares/{id}"), None, None).await.status, StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn checks_a_share() {
-        let s = shareable("share-checks");
-        seed(
-            &s,
-            "INSERT INTO history(id, login, started_at, status, file) VALUES (2, 'vexa', 0, 'recording', 'parts'), (3, 'vexa', 0, 'done', 'b.mp4');
-             INSERT INTO clips(id, history_id, start, end, file, name, created_at) VALUES (2, 3, 0, 5, 'b_clip.mp4', '', 0);
-             UPDATE history SET deleted_at = 1 WHERE id = 3;",
-        );
-        let post = async |body| call(&s, "POST", "/shares", Some(body), None).await;
-        let answer = post(json!({ "history": 1, "days": 3 })).await;
-        assert_eq!((answer.status, answer.body.as_str()), (StatusCode::BAD_REQUEST, "A link is valid for 1, 7 or 30 days"));
-        for history in [2, 3] {
-            let answer = post(json!({ "history": history, "days": 1 })).await;
-            assert_eq!((answer.status, answer.body.as_str()), (StatusCode::CONFLICT, "Only saved recordings can be shared"), "{history}");
-        }
-        assert_eq!(post(json!({ "history": 9, "days": 1 })).await.status, StatusCode::NOT_FOUND);
-        let answer = post(json!({ "history": 1, "clip": 2, "days": 1 })).await;
-        assert_eq!((answer.status, answer.body.as_str()), (StatusCode::NOT_FOUND, "Clip not found"));
-        assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM play_links"), 0);
-    }
-
-    #[tokio::test]
-    async fn a_trashed_recordings_link_is_dead() {
-        let s = shareable("share-trashed");
-        let shared = share(&s, json!({ "history": 1, "days": 7 })).await;
-        let player = call(&s, "POST", "/history/1/play-link", None, None).await.json()["token"].as_str().unwrap().to_string();
-        seed(&s, "UPDATE history SET deleted_at = 1 WHERE id = 1");
-        for token in [&shared, &player] {
-            let answer = call(&s, "GET", &format!("/play/{token}/media"), None, None).await;
-            assert_eq!((answer.status, answer.body.as_str()), (StatusCode::FORBIDDEN, "This link has expired"));
-        }
-        // gone for good: its id may be the next recording's
-        seed(&s, "UPDATE history SET deleted_at = NULL WHERE id = 1");
-        assert_eq!(call(&s, "DELETE", "/history/1", None, None).await.status, StatusCode::NO_CONTENT);
-        assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM play_links"), 0);
-    }
-
-    #[tokio::test]
-    async fn deleting_a_clip_ends_its_links() {
-        let s = shareable("share-clip-deleted");
-        let clip = share(&s, json!({ "history": 1, "clip": 1, "days": 7 })).await;
-        let whole = share(&s, json!({ "history": 1, "days": 7 })).await;
-        assert_eq!(call(&s, "DELETE", "/clips/1", None, None).await.status, StatusCode::NO_CONTENT);
-        assert_eq!(call(&s, "GET", &format!("/play/{clip}/media"), None, None).await.status, StatusCode::FORBIDDEN);
-        assert_eq!(call(&s, "GET", &format!("/play/{whole}/media"), None, None).await.status, StatusCode::OK);
-    }
-
-    #[tokio::test]
-    async fn a_link_whose_clip_is_no_longer_its_clip_has_expired() {
-        for (why, meanwhile) in [
-            ("deleted between the token's check and the clip's read", "DELETE FROM clips WHERE id = 1"),
-            (
-                "its id went to another recording's clip",
-                "INSERT INTO history(id, login, started_at, status, file) VALUES (2, 'vexa', 0, 'done', 'b.mp4');
-                 INSERT INTO clips(id, history_id, start, end, file, name, created_at) VALUES (2, 2, 0, 5, 'b_clip.mp4', 'Other', 0);
-                 UPDATE play_links SET clip_id = 2;",
-            ),
-        ] {
-            let s = shareable("share-clip-race");
-            let clip = share(&s, json!({ "history": 1, "clip": 1, "days": 7 })).await;
-            seed(&s, meanwhile);
-            for path in ["info", "media"] {
-                let answer = call(&s, "GET", &format!("/play/{clip}/{path}"), None, None).await;
-                assert_eq!((answer.status, answer.body.as_str()), (StatusCode::FORBIDDEN, "This link has expired"), "{path}: {why}");
-            }
-        }
     }
 
     #[tokio::test]

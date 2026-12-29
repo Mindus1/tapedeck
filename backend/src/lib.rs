@@ -144,6 +144,8 @@ pub struct AppState {
     pub trusted_proxies: Vec<auth::Net>,
     /// Failed logins in a row and when the last one was, per client (`auth::client`), see `auth::locked`.
     pub login_failures: Mutex<HashMap<std::net::IpAddr, (u32, i64)>>,
+    /// Signs what a browser shows for a share link's password it gave (`api/shares.rs`); a new one with each start.
+    pub share_key: aws_lc_rs::hmac::Key,
     /// The same for single sign-on, whose failures only stop being logged: they lock nobody out of the password login,
     /// which is the way in while the provider is down.
     pub sso_failures: Mutex<HashMap<std::net::IpAddr, (u32, i64)>>,
@@ -279,6 +281,8 @@ impl AppState {
             allowed_hosts: Vec::new(),
             trusted_proxies: Vec::new(),
             login_failures: Default::default(),
+            share_key: aws_lc_rs::hmac::Key::generate(aws_lc_rs::hmac::HMAC_SHA256, &aws_lc_rs::rand::SystemRandom::new())
+                .expect("no randomness"),
             sso_failures: Default::default(),
             pending_live: Default::default(),
             config_dir,
@@ -501,8 +505,8 @@ fn inline_scripts(html: &str) -> Vec<&str> {
 
 /// The UI's pages besides `/`: the static export writes each as `<page>.html`, which the file server alone serves only
 /// under that name.
-const PAGES: [&str; 11] =
-    ["activity", "calendar", "channel", "channels", "library", "library/stats", "link", "login", "settings", "share", "watch"];
+const PAGES: [&str; 12] =
+    ["activity", "calendar", "channel", "channels", "library", "library/stats", "link", "login", "settings", "share", "shares", "watch"];
 
 /// Next's client asks for a page's prefetch data as `<page>/__next.<page>.__PAGE__.txt`; the static
 /// export writes it under that name on Linux but to `<page>/__next.<page>/__PAGE__.txt` on Windows, where a page below

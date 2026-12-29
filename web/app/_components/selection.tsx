@@ -66,7 +66,8 @@ export function SelectBox({ checked, label, active, onToggle, className = "" }: 
 }
 
 // What can be done to each of several items, and whether it fits one: those it doesn't fit are left out.
-export type BatchAction<T> = {
+// One that opens a dialog about all of them (`open`) leaves them picked.
+type EachAction<T> = {
   label: string;
   applies: (item: T) => boolean;
   run: (item: T) => Promise<unknown>;
@@ -74,6 +75,7 @@ export type BatchAction<T> = {
   warning?: string; // what the asking button says before the second click
   undo?: (item: T) => Promise<unknown>; // one Undo for all it did
 };
+export type BatchAction<T> = EachAction<T> | { label: string; applies: (item: T) => boolean; open: (items: T[]) => void };
 
 // The bar under a list while items are picked: how many, the actions that fit at least one, and how far one is. An
 // action runs the items one after another and says how many it did, left out or couldn't do.
@@ -97,7 +99,7 @@ export function SelectionBar<T>({
   const [running, setRunning] = useState<{ label: string; done: number; total: number } | null>(null);
   // a second click before the first one's state shows (a double click) runs nothing
   const busy = useRef(false);
-  const run = (a: BatchAction<T>) =>
+  const run = (a: EachAction<T>) =>
     act(async () => {
       if (busy.current) return;
       busy.current = true;
@@ -149,7 +151,11 @@ export function SelectionBar<T>({
             {actions
               .filter((a) => items.some(a.applies))
               .map((a) =>
-                a.danger === true ? (
+                "open" in a ? (
+                  <button key={a.label} type="button" className={button.small} onClick={() => a.open(items.filter(a.applies))}>
+                    {a.label}
+                  </button>
+                ) : a.danger === true ? (
                   <ConfirmButton key={a.label} label={a.label} confirm={a.warning} onConfirm={() => run(a)} />
                 ) : (
                   <button key={a.label} type="button" className={a.danger ? button.smallDanger : button.small} onClick={() => run(a)}>

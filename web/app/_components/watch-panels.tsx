@@ -4,8 +4,9 @@ import { clock, duration, inVideo, previewBackground, previewSpot, size, viewerL
 import { useT } from "../_lib/i18n";
 import { useActions } from "./actions";
 import { DownloadIcon, PencilIcon, ScissorsIcon, TrashIcon } from "./icons";
+import { BarePlayer } from "./player";
 import { gapColor, gapLabel, gapText, Tip, usePointerAt } from "./timeline";
-import { ActionButton, button, ConfirmButton, field, imageEdge, Notice, panel, ProgressText, reveal, rows, SearchField, Section, Skeleton, SubmitButton, useSubmit } from "./ui";
+import { ActionButton, button, ConfirmButton, Dialog, DialogClose, field, imageEdge, Notice, panel, ProgressText, reveal, rows, SearchField, Section, Skeleton, SubmitButton, useSubmit } from "./ui";
 
 // a clock column beside a list's text: as wide as 10:00:00 at this size, so the text beside it lines up
 const clockColumn = "w-13 shrink-0 text-xs text-muted";
@@ -41,14 +42,15 @@ export function SummaryCard({ summary, onSeek }: { summary: Summary; onSeek?: (s
 
 // The transcript, filtered as you type; a line plays the video from there, the one being said is marked. `version`: how far
 // its job is, as the lines come part by part. `onSeek` stays the same function, or every step of the player builds the list.
-export function Transcript({ id, version, position, onSeek }: { id: number; version: string; position: number; onSeek?: (secs: number) => void }) {
+// `from`: the recording's or the share link's path in the API.
+export function Transcript({ from, version, position, onSeek }: { from: string; version: string; position: number; onSeek?: (secs: number) => void }) {
   const [lines, setLines] = useState<TranscriptLine[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const { t } = useT();
   useEffect(() => {
     let gone = false;
-    api<TranscriptLine[]>(`/history/${id}/transcript`).then(
+    api<TranscriptLine[]>(`${from}/transcript`).then(
       (l) => {
         if (gone) return;
         setLines(l);
@@ -59,7 +61,7 @@ export function Transcript({ id, version, position, onSeek }: { id: number; vers
     return () => {
       gone = true;
     };
-  }, [id, version]);
+  }, [from, version]);
   const words = filter.trim().toLowerCase();
   const all = useMemo(() => lines ?? [], [lines]);
   const shown = useMemo(() => (words ? all.filter((l) => l.text.toLowerCase().includes(words)) : all), [all, words]);
@@ -184,27 +186,48 @@ const clipRange = (c: Clip) => (c.outside ? duration(c.end - c.start) : `${clock
 export const clipTitle = (c: Clip) => c.name || clipRange(c);
 
 // The saved clips: a click plays one (`onOpen`), an admin renames it in place and, while the recording can be shared,
-// shares it (`onShare`).
+// shares it (`onShare`). `download`: where one is saved from, unless it can't be (a share link that doesn't allow it).
 export function Clips({
   clips,
   admin,
   onOpen,
   onShare,
+  download,
 }: {
   clips: Clip[];
   admin: boolean;
   onOpen: (clip: Clip) => void;
   onShare?: (clip: Clip) => void;
+  download?: (clip: Clip) => string;
 }) {
   const { t } = useT();
   return (
     <Section title={t("Clips")}>
       <ul className={`${panel} ${rows} overflow-hidden`}>
         {clips.map((c) => (
-          <ClipRow key={c.id} clip={c} admin={admin} onOpen={() => onOpen(c)} onShare={onShare && (() => onShare(c))} />
+          <ClipRow key={c.id} clip={c} admin={admin} onOpen={() => onOpen(c)} onShare={onShare && (() => onShare(c))} download={download?.(c)} />
         ))}
       </ul>
     </Section>
+  );
+}
+
+// A clip playing in a dialog; closing it unmounts its video, which stops it. As wide as the screen's height lets the whole
+// video show: all but the 7.25rem of the browser's margin (2rem + 6px), the border, the padding, the title and the gap under
+// it; the 2.5rem are the padding beside it.
+export function ClipDialog({ clip, src, onClose }: { clip: Clip; src: string; onClose: () => void }) {
+  return (
+    <Dialog
+      onClose={onClose}
+      aria-label={clipTitle(clip)}
+      className="m-auto w-[min(64rem,calc(100vw-2rem),calc((100dvh-7.25rem)*16/9+2.5rem))] space-y-3 p-5"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="min-w-0 truncate font-medium">{clipTitle(clip)}</h2>
+        <DialogClose />
+      </div>
+      <BarePlayer src={src} title={clipTitle(clip)} autoPlay className="rounded-xl" />
+    </Dialog>
   );
 }
 
@@ -224,7 +247,7 @@ function useEditing() {
   return [value, setValue, stop, opener] as const;
 }
 
-function ClipRow({ clip: c, admin, onOpen, onShare }: { clip: Clip; admin: boolean; onOpen: () => void; onShare?: () => void }) {
+function ClipRow({ clip: c, admin, onOpen, onShare, download }: { clip: Clip; admin: boolean; onOpen: () => void; onShare?: () => void; download?: string }) {
   const { act } = useActions();
   const { t, lang } = useT();
   const [name, setName, stopRenaming, renameButton] = useEditing();
@@ -276,7 +299,7 @@ function ClipRow({ clip: c, admin, onOpen, onShare }: { clip: Clip; admin: boole
         </form>
       )}
       {/* on a phone they are a line under the text, whose own padding already is the space between them */}
-      <span className="ml-auto flex gap-2 py-2 pl-4 max-sm:pt-0 max-sm:pb-2.5">
+      <span className="ml-auto flex gap-2 py-2 pl-4 empty:hidden max-sm:pt-0 max-sm:pb-2.5">
         {admin && name == null && (
           <button
             type="button"
@@ -297,10 +320,12 @@ function ClipRow({ clip: c, admin, onOpen, onShare }: { clip: Clip; admin: boole
         )}
         {/* the icon alone on a phone, where the words don't fit beside the others; the padding undoes the 2 px a leading
             icon sits further out */}
-        <a href={`/api/clips/${c.id}/file?download=true`} download aria-label={of(t("Download"))} className={`${button.small} max-sm:pl-3 ${missing ? "invisible" : ""}`}>
-          <DownloadIcon className="size-3.5" />
-          <span className="max-sm:sr-only">{t("Download")}</span>
-        </a>
+        {download && (
+          <a href={download} download aria-label={of(t("Download"))} className={`${button.small} max-sm:pl-3 ${missing ? "invisible" : ""}`}>
+            <DownloadIcon className="size-3.5" />
+            <span className="max-sm:sr-only">{t("Download")}</span>
+          </a>
+        )}
         {admin && (
           // its file is gone with it, not in the trash
           <ConfirmButton label={t("Delete")} of={clipTitle(c)} onConfirm={() => act(() => api(`/clips/${c.id}`, "DELETE"))} />

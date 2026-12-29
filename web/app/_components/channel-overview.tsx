@@ -60,7 +60,7 @@ function Channel({ login }: { login: string }) {
   const [retention, setRetention] = useKept<Retention | null>(kept("retention"), null);
   const [twins, setTwins] = useKept<string[]>(kept("twins"), []);
   const [loaded, setLoaded] = useKept(kept("loaded"), false);
-  const { admin, settings } = useShell();
+  const { admin, settings, share } = useShell();
 
   const load = useCallback(async () => {
     const [h, c, r, rules] = await Promise.all([
@@ -223,7 +223,7 @@ function Channel({ login }: { login: string }) {
                   key={h.id}
                   h={h}
                   channel={false}
-                  menu={entryMenu(h, act, t, admin)}
+                  menu={entryMenu(h, act, t, admin, share)}
                   select={admin ? selection.box(h.id) : undefined}
                 />
               ))}
@@ -233,7 +233,7 @@ function Channel({ login }: { login: string }) {
           <SelectionBar
             items={shown.filter((h) => selection.selected.has(h.id))}
             total={shown.length}
-            actions={recordingActions(t, false)}
+            actions={recordingActions(t, false, share)}
             onAll={selection.all}
             onClear={selection.clear}
           />

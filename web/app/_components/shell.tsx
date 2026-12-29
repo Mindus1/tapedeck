@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useId, useState, useSyncExternalStore } from "react";
-import { api, type Disk, type JobCounts, type Me, pushState, type Recording, type Schedule, type Service, type Settings, type Storage } from "../_lib/api";
+import {
+  api, type Disk, type JobCounts, type Me, pushState, type Recording, type Schedule, type Service, type Settings, type ShareItem, type ShareLink, type Storage,
+} from "../_lib/api";
 import { diskNames, size } from "../_lib/format";
 import { rich, useT } from "../_lib/i18n";
 import { focusMain, keepFocus } from "../_lib/keep-focus";
@@ -11,8 +13,9 @@ import { pushSubscription } from "../_lib/push";
 import { loadServices, useLive, useOnline } from "../_lib/use-live";
 import { onServices, type Platform, services } from "../_lib/services";
 import { ActionsProvider, useActions } from "./actions";
-import { ActivityIcon, CalendarIcon, ChannelsIcon, ClockIcon, GearIcon, LibraryIcon, LogoMark, NowIcon, PlayIcon, PlusIcon } from "./icons";
+import { ActivityIcon, CalendarIcon, ChannelsIcon, ClockIcon, GearIcon, LibraryIcon, LogoMark, NowIcon, PlayIcon, PlusIcon, ShareIcon } from "./icons";
 import { RecordDialog } from "./record-dialog";
+import { ShareDialog } from "./share-dialog";
 import { SettingsDraftKeeper, useUnsavedSettings } from "./settings-draft";
 import { channelCounts, serviceChecks, worst } from "./settings-overview";
 import { ActionButton, button, floating, Kbd, link, LiveDot, Notice, Skeleton, StatusDot, touch, UnsavedDot } from "./ui";
@@ -25,11 +28,22 @@ const NAV = [
   { href: "/calendar", label: "Calendar", Icon: CalendarIcon },
   { href: "/channels", label: "Channels", Icon: ChannelsIcon },
   { href: "/activity", label: "Activity", Icon: ActivityIcon },
+  { href: "/shares", label: "Shares", Icon: ShareIcon, admin: true },
   { href: "/settings", label: "Settings", Icon: GearIcon },
 ];
 
-// openRecord is unset for viewers, who can't record
-type ShellState = { settings: Settings | null; me: Me | null; admin: boolean; services: Service[]; channels: Record<Platform, number> | null; openRecord?: () => void };
+// Opens the Share dialog: for recordings or clips, or for a link of theirs to change.
+export type Share = (items: ShareItem[], link?: ShareLink) => void;
+// openRecord and share are unset for viewers, who can do neither
+type ShellState = {
+  settings: Settings | null;
+  me: Me | null;
+  admin: boolean;
+  services: Service[];
+  channels: Record<Platform, number> | null;
+  openRecord?: () => void;
+  share?: Share;
+};
 // before they are loaded, the same list each time
 const NONE: Service[] = [];
 const ShellContext = createContext<ShellState>({ settings: null, me: null, admin: false, services: [], channels: null });
@@ -52,6 +66,8 @@ function AppShell({ children }: { children: ReactNode }) {
   const [live, setLive] = useState(0);
   const [recordOpen, setRecordOpen] = useState(false);
   const openRecord = useCallback(() => setRecordOpen(true), []);
+  const [sharing, setSharing] = useState<{ items: ShareItem[]; link?: ShareLink } | null>(null);
+  const share = useCallback<Share>((items, link) => setSharing({ items, link }), []);
   // the watch page gives its player all the width beside the sidebar; the others read better as a column
   const wide = usePathname() === "/watch";
 
@@ -101,7 +117,7 @@ function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <ActionsProvider>
-      <ShellContext value={{ settings, me, admin, services: listed, channels, openRecord: onRecord }}>
+      <ShellContext value={{ settings, me, admin, services: listed, channels, openRecord: onRecord, share: admin ? share : undefined }}>
         <UnsavedGuard>
           <SettingsDraftKeeper>
             <SkipLink />
@@ -116,6 +132,7 @@ function AppShell({ children }: { children: ReactNode }) {
             </div>
           </SettingsDraftKeeper>
           <RecordDialog open={recordOpen} onClose={() => setRecordOpen(false)} />
+          {sharing && <ShareDialog {...sharing} onClose={() => setSharing(null)} />}
         </UnsavedGuard>
       </ShellContext>
     </ActionsProvider>
@@ -143,6 +160,7 @@ function SkipLink() {
 
 // pages that are opened from one of the navigation's and belong to it
 const WITHIN: Record<string, string> = { "/channel": "/channels", "/watch": "/library", "/link": "/settings" };
+const IN_LIBRARY = ["/calendar", "/shares"];
 const isActive = (path: string, href: string) => (href === "/" ? path === "/" : (WITHIN[path] ?? path).startsWith(href));
 
 // One line for all services, each one's state in a card on hover or focus; it leads to the first one that needs
@@ -263,6 +281,7 @@ function Sidebar({
   onRecord?: () => void;
 }) {
   const path = usePathname();
+  const { admin } = useShell();
   const { t } = useT();
   return (
     <nav
@@ -284,8 +303,10 @@ function Sidebar({
         !me && !meFailed && <Skeleton className="h-9.5 rounded-lg" />
       )}
       <ul className="space-y-0.5 text-sm">
-        {NAV.map(({ href, label, Icon }) => {
+        {NAV.map(({ href, label, Icon, admin: only }) => {
           const active = isActive(path, href);
+          // its place, as for Record, until the server says who is logged in
+          if (only && !admin) return !me && !meFailed && <li key={href} className="px-3 py-2"><Skeleton className="h-5 w-24 rounded" /></li>;
           return (
             <li key={href}>
               <Link
@@ -428,9 +449,9 @@ function MobileTabs({ live }: { live: number }) {
   const { t } = useT();
   return (
     <nav data-nav aria-label={t("Main")} className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-surface md:hidden">
-      {/* five tabs is what fits: the Library leads to the calendar */}
-      {NAV.filter((n) => n.href !== "/calendar").map(({ href, label, Icon }) => {
-        const active = isActive(path === "/calendar" ? "/library" : path, href);
+      {/* five tabs is what fits: the Library leads to the calendar and the shares */}
+      {NAV.filter((n) => !IN_LIBRARY.includes(n.href)).map(({ href, label, Icon }) => {
+        const active = isActive(IN_LIBRARY.includes(path) ? "/library" : path, href);
         return (
           <Link
             key={href}

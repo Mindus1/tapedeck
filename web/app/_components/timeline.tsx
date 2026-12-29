@@ -84,11 +84,12 @@ export function usePreviewSheets(id: number, version: number, count: number, nea
 // A recording's chat activity; read again while it records, as its chat grows, and when another file with other times is
 // played (`changes` counts them), not while gaps are filled in for one: what plays until then has the old times. A failed
 // read keeps what the last one found, so the chat beside the video doesn't blink out.
-export function useHeatmap(id: number, recording: boolean, changes: number) {
+export function useHeatmap(from: string | null, recording: boolean, changes: number) {
   const [heat, setHeat] = useState<Heatmap | null>(null);
   useEffect(() => {
+    if (!from) return;
     let current = true;
-    const load = () => api<Heatmap>(`/history/${id}/heatmap`).then((h) => current && setHeat(h), () => {});
+    const load = () => api<Heatmap>(`${from}/heatmap`).then((h) => current && setHeat(h), () => {});
     load();
     // a bucket is 30 s of chat
     const timer = recording ? setInterval(() => document.hidden || load(), 30_000) : undefined;
@@ -96,7 +97,7 @@ export function useHeatmap(id: number, recording: boolean, changes: number) {
       current = false;
       clearInterval(timer);
     };
-  }, [id, recording, changes]);
+  }, [from, recording, changes]);
   return heat;
 }
 

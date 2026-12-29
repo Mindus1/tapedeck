@@ -621,12 +621,21 @@ fn remove_rows(s: &St, id: i64) -> rusqlite::Result<bool> {
         // all or none: SQLite may give the id to the next recording, which would find whatever a delete left behind as
         // its own (a play link that opens it, another one's parts)
         let tx = db.unchecked_transaction()?;
-        tx.execute("DELETE FROM play_links WHERE history_id = ?1", [id])?;
         tx.execute("UPDATE activity SET history_id = NULL WHERE history_id = ?1", [id])?;
         tx.execute("DELETE FROM history WHERE id = ?1", [id])?;
-        for table in
-            ["stream_events", "recording_parts", "gaps", "transcript_segments", "jobs", "clips", "watch_progress", "stars", "bookmarks"]
-        {
+        for table in [
+            "play_links",
+            "share_items",
+            "stream_events",
+            "recording_parts",
+            "gaps",
+            "transcript_segments",
+            "jobs",
+            "clips",
+            "watch_progress",
+            "stars",
+            "bookmarks",
+        ] {
             tx.execute(&format!("DELETE FROM {table} WHERE history_id = ?1"), [id])?;
         }
         tx.commit()?;

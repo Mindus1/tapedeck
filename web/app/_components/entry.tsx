@@ -22,6 +22,8 @@ import { type Locale, type T, useT } from "../_lib/i18n";
 import { useNow } from "../_lib/use-live";
 import { heldText, platformOf, serviceName } from "../_lib/services";
 import { useRecordedLength } from "./appearance";
+import { itemOf } from "../_lib/shares";
+import type { Share } from "./shell";
 import { ArchiveIcon, ChevronIcon, EyeIcon, ShrinkIcon, StarIcon } from "./icons";
 import { type BatchAction, SelectBox, type Selectable } from "./selection";
 import {
@@ -367,7 +369,7 @@ const markWatched = (id: number, watched: boolean) => api(`/history/${id}/watche
 const removeEntry = (h: HistoryEntry) => api(`/history/${h.id}?delete_file=false`, "DELETE");
 
 // What several recordings picked together can have done (admins), by the same rules as each one's menu.
-export function recordingActions(t: T, trash: boolean): BatchAction<HistoryEntry>[] {
+export function recordingActions(t: T, trash: boolean, share: Share | undefined): BatchAction<HistoryEntry>[] {
   const inTrash = (h: HistoryEntry) => h.deleted_at != null;
   if (trash)
     return [
@@ -375,6 +377,7 @@ export function recordingActions(t: T, trash: boolean): BatchAction<HistoryEntry
       { label: t("Delete for good"), danger: true, applies: inTrash, run: (h) => api(`/history/${h.id}`, "DELETE") },
     ];
   return [
+    ...(share ? [{ label: t("Share…"), applies: savedMp4, open: (picked: HistoryEntry[]) => share(picked.map(itemOf)) }] : []),
     { label: t("Transcribe"), applies: (h) => savedMp4(h) && !h.transcript, run: (h) => api(`/history/${h.id}/transcribe`, "POST") },
     { label: t("Summarize"), applies: (h) => h.transcript, run: (h) => api(`/history/${h.id}/summarize`, "POST") },
     { label: t("Transcode now"), applies: (h) => savedMp4(h) && !h.transcode && !h.transcoded, run: (h) => api(`/history/${h.id}/transcode`, "POST") },
@@ -406,14 +409,15 @@ export const trash = (id: number, t: T) =>
 
 // A recording's "⋯" menu, the same on its cards and its watch page. The watch page (`watching`) shows some of
 // these as buttons, so its menu leaves them out, adds the summary's, and goes back to the library once the
-// recording is removed, and offers to share it and to trim and split it where the player is (`cuts`). Viewers only get
-// what changes nothing for anyone else.
+// recording is removed, and offers to trim and split it where the player is (`cuts`). Viewers only get what changes nothing
+// for anyone else. `share` opens the Share dialog, which leads to the links a recording has already.
 export function entryMenu(
   h: HistoryEntry,
   act: Act,
   t: T,
   admin: boolean,
-  watching?: { leave: () => void; summarized: boolean; share: () => void; cuts: MenuItem[] },
+  share: Share | undefined,
+  watching?: { leave: () => void; summarized: boolean; cuts: MenuItem[] },
 ): MenuItem[] {
   const card = !watching;
   const running = h.status === "recording";
@@ -451,7 +455,7 @@ export function entryMenu(
       onClick: () => act(() => stopConverting(h.id, t)),
     }),
     ...item(admin && card && canSaveAgain(h), { label: t("Try saving again"), onClick: () => act(() => saveAgain(h.id, t)) }),
-    ...item(admin && mp4 && !!watching, { label: t("Share…"), onClick: watching?.share }),
+    ...item(mp4 && !!share, { label: h.shares ? t("Share links ({n})…", { n: h.shares }) : t("Share…"), onClick: () => share?.([itemOf(h)]) }),
     ...item(admin && mp4, {
       label: h.transcript ? t("Transcribe again") : t("Transcribe"),
       onClick: () => act(() => api(`/history/${h.id}/transcribe`, "POST").then(() => t("Transcript queued. It shows on the recording's page when it's done."))),

@@ -8,20 +8,20 @@ import { useRecordedLength } from "../_components/appearance";
 import { ArchivedLabel, canSaveAgain, downloadUrl, EntryError, EntryNotes, entryLength, entryMenu, entryThumbnail, filesBusy, fileVersion, hasStatus, hasVideo, isFinished, OnlyCopyBadge, restore, saveAgain, savedMp4, skipFetch, StatusBadge, stopConverting, trimming } from "../_components/entry";
 import { type Cut, CutDialog, cutItems, CUTS } from "../_components/cut-dialog";
 import { KIND } from "../_components/jobs";
-import { ShareDialog } from "../_components/share-dialog";
 import { ChevronIcon, DownloadIcon, StarIcon } from "../_components/icons";
-import { BarePlayer, Player } from "../_components/player";
-import { ActionButton, Avatar, button, ChannelLink, Dialog, DialogClose, disclosureArrow, imageEdge, inset, link, Menu, Notice, panel, Skeleton, summary, Thumbnail, useTitle } from "../_components/ui";
+import { Player } from "../_components/player";
+import { ActionButton, Avatar, button, ChannelLink, disclosureArrow, imageEdge, inset, link, Menu, Notice, panel, Skeleton, summary, Thumbnail, useTitle } from "../_components/ui";
 import { ChatReplay } from "../_components/chat-replay";
 import { useShell } from "../_components/shell";
 import { useHeatmap } from "../_components/timeline";
-import { Bookmarks, Chapters, ClipBar, Clips, clipTitle, type Draft, Highlights, SummaryCard, Transcript, ViewersAndGaps } from "../_components/watch-panels";
+import { Bookmarks, Chapters, ClipBar, ClipDialog, Clips, type Draft, Highlights, SummaryCard, Transcript, ViewersAndGaps } from "../_components/watch-panels";
 import { api, type Bookmark, type Clip, type Highlight, type HistoryDetail, type Job, type Live } from "../_lib/api";
 import { channelHref, clipOutside, dateTime, lengthSecs, movedTo, relativeDate, serverText, size, timeOfDay, transcodeText } from "../_lib/format";
 import { useT } from "../_lib/i18n";
 import { startOf, withOpenEnd } from "../_lib/player";
 import { useLive, useNow } from "../_lib/use-live";
 import { useQuery } from "../_lib/use-query";
+import { itemOf } from "../_lib/shares";
 import { can, platformOf } from "../_lib/services";
 
 // The recording comes from ?id=, which a static export only knows in the browser (see channel/page.tsx).
@@ -140,10 +140,8 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
   const playing = clips.find((c) => c.id === Number(query.get("clip")) && c.bytes != null);
   const playClip = (clip: number | null) => setQuery({ clip: clip == null ? null : String(clip) });
   const savedAt = useRef(-1);
-  const { admin } = useShell();
+  const { admin, share } = useShell();
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
-  // the Share dialog, for the recording or one of its clips
-  const [sharing, setSharing] = useState<{ clip?: Clip } | null>(null);
   // the trim or split waiting for its confirmation
   const [cut, setCut] = useState<Cut | null>(null);
   // a moment just marked, waiting in the Bookmarks panel for its note
@@ -177,7 +175,7 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
       setCut(null);
     }
   }
-  const heat = useHeatmap(id, h?.status === "recording", shown.changes);
+  const heat = useHeatmap(`/history/${id}`, h?.status === "recording", shown.changes);
   // Where the player in place started (`key` names it) and whether it plays on: set when it comes, so a running
   // recording's stays put. `by` is the recording its times go by. Gaps filled in while it is being saved don't move them, as
   // its playlist has ended by then, nor does what changes with the next file.
@@ -295,13 +293,12 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
   const playable = saved && !!h.file?.endsWith(".mp4");
   const videoLength = Math.min(lengthSecs(h, h.ended_at ?? now, true), inFile);
   const busy = h.progress != null || cutting || h.cut_pending || ownJobs.some((j) => j.state === "queued" || j.state === "running");
-  const menu = entryMenu(h, act, t, admin, {
+  const menu = entryMenu(h, act, t, admin, share, {
     leave: () => (cameFromList() ? router.back() : router.push("/library")),
     summarized: h.summary != null,
-    share: () => setSharing({}),
     cuts: cutItems(position, videoLength, busy, t, setCut),
   });
-  const shareable = admin && savedMp4(h);
+  const shareClip = share && savedMp4(h) ? (c: Clip) => share([{ ...itemOf(h), clip_id: c.id, clip_name: c.name, clip_range: [c.start, c.end] }]) : undefined;
   // not saved yet: its parts so far, as a stream that grows while it records
   const live = !isFinished(h) && !liveFailed;
   // a new player once the recording is saved or its file replaced or moved: the old one's state was about the old source.
@@ -523,9 +520,9 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
               {cutJob && !cutRunning && h.deleted_at == null && <JobNote name={t(KIND[cutJob.kind])} job={cutJob} />}
             </div>
             {clips.length > 0 && (
-              <Clips clips={clips} admin={admin} onOpen={(c) => playClip(c.id)} onShare={shareable ? (clip) => setSharing({ clip }) : undefined} />
+              <Clips clips={clips} admin={admin} onOpen={(c) => playClip(c.id)} onShare={shareClip} download={(c) => `/api/clips/${c.id}/file?download=true`} />
             )}
-            {h.transcript && <Transcript key={shown.version} id={h.id} version={transcript} position={position} onSeek={playable ? seek : undefined} />}
+            {h.transcript && <Transcript key={shown.version} from={`/history/${h.id}`} version={transcript} position={position} onSeek={playable ? seek : undefined} />}
           </div>
         </div>
 
@@ -535,7 +532,8 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
               // another recording, another search that led here, or another file starts it afresh: a cut moves the chat, as
               // do gaps that were filled in
               key={`${h.id}:${params.get("chat") ?? ""}:${shown.version}`}
-              id={h.id}
+              from={`/history/${h.id}`}
+              recording={h.id}
               platform={platformOf(h.login)}
               userId={h.user_id}
               position={position}
@@ -591,23 +589,7 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
         </aside>
       </div>
 
-      {/* closing it unmounts its video, which stops it. As wide as the screen's height lets the whole video show: all but
-          the 7.25rem of the browser's margin (2rem + 6px), the border, the padding, the title and the gap under it; the
-          2.5rem are the padding beside it */}
-      {playing && (
-        <Dialog
-          onClose={() => playClip(null)}
-          aria-label={clipTitle(playing)}
-          className="m-auto w-[min(64rem,calc(100vw-2rem),calc((100dvh-7.25rem)*16/9+2.5rem))] space-y-3 p-5"
-        >
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="min-w-0 truncate font-medium">{clipTitle(playing)}</h2>
-            <DialogClose />
-          </div>
-          <BarePlayer src={`/api/clips/${playing.id}/file`} title={clipTitle(playing)} autoPlay className="rounded-xl" />
-        </Dialog>
-      )}
-      {sharing && <ShareDialog history={h} clips={clips} clip={sharing.clip} onClose={() => setSharing(null)} />}
+      {playing && <ClipDialog clip={playing} src={`/api/clips/${playing.id}/file`} onClose={() => playClip(null)} />}
       {cut && <CutDialog id={h.id} cut={cut} length={videoLength} onClose={() => setCut(null)} />}
     </>
   );
