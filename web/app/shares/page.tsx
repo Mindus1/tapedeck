@@ -22,7 +22,7 @@ export default function SharesPage() {
       <PageTitle>{t("Shares")}</PageTitle>
       {(failed || error) && <Notice text={failed ?? error} onClose={failed ? undefined : () => setError("")} />}
       {links == null ? (
-        !failed && <RowsSkeleton />
+        !failed && <RowsSkeleton picture={false} />
       ) : links.length === 0 ? (
         <Empty
           title={t("Nothing is shared")}

@@ -796,12 +796,12 @@ export const Spinner = ({ className = "size-4 border-2" }: { className?: string 
 
 // A list's rows while it loads: a picture, a name and a line under it. Its frame waits as long as the blocks
 // (animate-wait), so a quick answer shows no empty frame either.
-export function RowsSkeleton({ n = 3, className = "" }: { n?: number; className?: string }) {
+export function RowsSkeleton({ n = 3, className = "", picture = true }: { n?: number; className?: string; picture?: boolean }) {
   return (
     <div aria-hidden className={`animate-wait ${rows} ${panel} ${className}`}>
       {Array.from({ length: n }, (_, i) => (
         <div key={i} className="flex items-center gap-3 px-4 py-3">
-          <Skeleton className="size-8 shrink-0 rounded-full" />
+          {picture && <Skeleton className="size-8 shrink-0 rounded-full" />}
           <div className="flex-1 space-y-2 py-0.5">
             <Skeleton className="h-3.5 w-40 max-w-1/2 rounded" />
             <Skeleton className="h-3 w-64 max-w-2/3 rounded" />

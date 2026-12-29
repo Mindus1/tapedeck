@@ -577,7 +577,7 @@ const de: Record<string, string> = {
   "Adds a download button. Turned off, it is no copy protection: whoever can watch a video can also save it with some know-how.":
     "Zeigt einen Knopf zum Herunterladen. Ausgeschaltet ist es kein Kopierschutz: Wer ein Video ansehen kann, kann es mit etwas Fachwissen auch speichern.",
   "Optional. Until it is entered, the page doesn't even say what the link opens.":
-    "Freiwillig. Bis es eingegeben ist, sagt die Seite nicht einmal, was der Link öffnet.",
+    "Optional. Bis es eingegeben ist, sagt die Seite nicht einmal, was der Link öffnet.",
   "Internal note": "Interne Notiz",
   "Only admins see it, for example whom the link is for.": "Sehen nur Admins, zum Beispiel für wen der Link ist.",
   "Shown beside the video": "Neben dem Video",
