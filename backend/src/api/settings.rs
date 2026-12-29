@@ -520,7 +520,7 @@ pub(super) async fn import_settings(
     write_storage(&s, &storage)?;
     write_targets(&s, &targets)?;
     s.set_settings(&defaults)?;
-    services::extension::use_restored(&s)?;
+    services::extension::use_restored(&s, &settings.ai)?;
     s.changed("services");
     if !oidc.is_empty() {
         auth::save_oidc(&s, &headers, &oidc, &auth::Shares::ENDED)?;
@@ -1973,6 +1973,7 @@ mod tests {
             ("tapioca_proxy", "socks5://user:pw@proxy.example:1080"),
             ("tapioca_session", "abc123"),
             ("extension_catalogs", r#"["https://github.com/anna/extensions"]"#),
+            ("extension_keys", r#"{"https://github.com/anna/extensions":"ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}"#),
         ];
         for (key, value) in rows {
             s.set_setting(key, value).unwrap();

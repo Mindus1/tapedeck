@@ -22,6 +22,7 @@ Everything else stays Tapedeck's work: schedules, rules, parts and gaps, joining
 - [Good manners](#good-manners)
 - [Testing and finding mistakes](#testing-and-finding-mistakes)
 - [Publish it](#publish-it)
+- [Sign it](#sign-it)
 - [The catalog](#the-catalog)
 - [What Tapedeck checks](#what-tapedeck-checks)
 - [What extensions can't do yet](#what-extensions-cant-do-yet)
@@ -397,7 +398,7 @@ People install extensions from **catalogs**, under *Settings › Extensions*. A 
 ```
 your-repository/
 ├── .github/workflows/publish.yml    adds each release to the catalog
-├── publish.py                       what the workflow runs
+├── publish.py                       what the workflow runs, and what signs a version
 ├── catalog.json                     the catalog
 ├── manifest.json                    your manifest: the "manifest" part of installed.json
 └── program                          your program
@@ -407,24 +408,70 @@ your-repository/
 2. Write a release on GitHub with a tag such as `v1.0.0`. The workflow adds the program to the release, and the version with its checksum to `catalog.json`. The release's text is shown to people as what is new. Pre-releases aren't published.
 3. In Tapedeck, open *Settings › Extensions* and add `https://github.com/<you>/<repository>` under **Catalogs**. Your extension is listed there and can be installed.
 
-For the next version, change the files and write the next release. Whoever has your extension is told of it within a day, with what is new, and finds **Update to 1.1.0** beside it. Those who switched on **Update automatically** get it then without doing anything: they trust whoever runs the catalog with every version to come, so look after who can write to its repository.
+For the next version, change the files and write the next release. Whoever has your extension is told of it within a day, with what is new, and finds **Update to 1.1.0** beside it. Those who switched on **Update automatically** get it without doing anything, once their Tapedeck has known the version for 3 days: they trust whoever runs the catalog with every version to come, so look after who can write to its repository, and [sign your versions](#sign-it).
 
 > [!TIP]
 > Try a catalog before you publish it, in a copy of the repository: put your program into `dist/any`, run `python3 publish.py 1.0.0 http://127.0.0.1:9100/dist dist` and `python3 -m http.server 9100`, and add `http://127.0.0.1:9100/catalog.json` in Tapedeck. Plain `http` works only for the computer Tapedeck runs on. With Docker that is the container, so run Tapedeck for this [from its source](development.md).
 
 **An update while a recording runs** leaves that capture to the old program, but its questions for a [new address](#a-new-address) go to the new one. So what `capture` means has to stay the same, or the capture ends and the next one starts with the new version. A chat goes on with the new program as soon as the old one has ended.
 
-**An automatic update** is tried before it replaces anything: Tapedeck starts the new `program serve` beside the one that is running, in the same `data` folder, and sends it a `check` of all the channels, whose list is empty if there are none. Every channel needs an answer, where `unknown` is one. If a line can't be used, a channel is left out, the `done` doesn't come (nothing for 2 minutes, or not within 10), or Tapedeck stops meanwhile, the old version stays, Tapedeck tells the user why, and that version isn't tried again: fix it in a new one. So leave what is in `data` in a form that the version before can still read, and don't lock it. A version with a setting that the one before didn't have is never installed automatically, as someone may have to fill it in.
+**An automatic update** waits 3 days, so that there is time to notice a bad version. They count from when that Tapedeck first saw it, and anew if its program or manifest is exchanged under the same number. Then it is tried before it replaces anything: Tapedeck starts the new `program serve` beside the one that is running, in the same `data` folder, and sends it a `check` of all the channels, whose list is empty if there are none. Every channel needs an answer, where `unknown` is one. If a line can't be used, a channel is left out, the `done` doesn't come (nothing for 2 minutes, or not within 10), or Tapedeck stops meanwhile, the old version stays, Tapedeck tells the user why, and that version isn't tried again: fix it in a new one. So leave what is in `data` in a form that the version before can still read, and don't lock it. A version with a setting that the one before didn't have is never installed automatically, as someone may have to fill it in.
 
 **Compiled programs:** build one file per system in the workflow and put them into `dist/` as `linux-x86_64` and `linux-aarch64` in place of `any`. Link them statically (for Rust, the `…-unknown-linux-musl` targets), so they run in the Docker image and on any Linux.
 
 **Several extensions** can share a catalog: add an entry for each to `catalog.json`. The files don't have to be in the same repository.
+
+## Sign it
+
+Whoever can write to a catalog can publish a program of their own in it, with a checksum that fits. A signature prevents that: you sign each version with a private key that stays with you, and a Tapedeck that knows your public key installs nothing else from your catalog. Older versions of Tapedeck ignore the signatures and go on as before.
+
+`publish.py` signs with OpenSSL 3 (`brew install openssl@3` on macOS, whose own `openssl` is another program).
+
+**Make a key**, once, outside the repository. It asks for a password and says what your public key is:
+
+```bash
+python3 publish.py new-key ~/tapedeck-key.pem
+```
+
+- **Keep a copy** of the file and its password in a safe place. Without it, you can't publish a version that people get without a warning.
+- **Never put it into the repository.** Whoever has the file and its password can publish in your name.
+- **Tell people your public key** somewhere other than in the catalog: on your website, or in a README when the catalog is on another host. Best give them the address with it, `https://github.com/<you>/<repository>#key=ed25519:…`: a catalog with another key can't be added with that. Someone who wants to fool a new user then has to change both places.
+
+**Sign a version** on your own computer. Write the release first, as before. Then, in the repository, with the same program in `dist/` that is in the release:
+
+```bash
+git pull
+mkdir -p dist && cp program dist/any
+CHANGES="Asks the service less often." python3 publish.py 1.1.0 \
+  https://github.com/<you>/<repository>/releases/download/v1.1.0 dist ~/tapedeck-key.pem
+git commit -m "Catalog: v1.1.0" catalog.json && git push
+```
+
+It computes the checksums from the files in `dist/`, shows what it is about to sign, and asks. The first signed version puts your key into `catalog.json`. From then on a version without a signature isn't offered any more, so sign the ones you want to keep, too. The workflow then only adds the program to the release: a version in the catalog without its signature would be no use to anyone.
+
+> [!NOTE]
+> The workflow can also sign, with the key file and `KEY_PASSWORD` as GitHub secrets, and `echo y |` before the command to answer its question. But then access to your GitHub account is enough to sign, and that is what the signature should protect from.
+
+**Change the key** when you want another one, or when someone else may have the old one:
+
+```bash
+python3 publish.py new-key ~/new-key.pem
+python3 publish.py change-key ~/tapedeck-key.pem ~/new-key.pem
+```
+
+This signs the new key with the old one, notes that in `key_history`, and signs the versions in the catalog again. Tapedeck takes the new key over by itself and says so under *Activity*. Leave all entries in `key_history`: a Tapedeck that was off for months follows them one by one.
+
+**If the key is lost**, make a new one, take `key` and `key_history` out of `catalog.json`, and publish and sign your versions again. Everyone who has your catalog gets a warning, and nothing from it until they accept the new key in *Settings › Extensions*. So publish the new key where they can compare it, and say why it changed.
+
+**If it was stolen**, change it at once, and tell people: whoever has the old key and gets at your catalog can sign a change to a key of their own. Look through what `change-key` shows before you say yes, as the thief may have signed versions in your catalog.
 
 ## The catalog
 
 ```json
 {
   "name": "Anna's extensions",
+  "key": "ed25519:NEW",
+  "key_history": [{ "key": "ed25519:NEW", "signed_by": "ed25519:OLD", "signature": "…" }],
   "extensions": [
     {
       "id": "demo",
@@ -437,7 +484,9 @@ For the next version, change the files and write the next release. Whoever has y
           "manifest": { "api": 1, "id": "demo", "…": "…" },
           "files": {
             "any": { "url": "https://github.com/anna/tapedeck-demo/releases/download/v1.1.0/any", "sha256": "9f86d0…" }
-          }
+          },
+          "signed": "{\"id\":\"demo\",\"version\":\"1.1.0\",\"changes\":\"…\",\"manifest\":{…},\"files\":{\"any\":\"9f86d0…\"}}",
+          "signature": "…"
         }
       ]
     }
@@ -454,10 +503,18 @@ For the next version, change the files and write the next release. Whoever has y
 | `version` | Numbers with dots. Tapedeck offers the highest one whose manifest has an `api` it knows, so keep the old versions in the file for people with an older Tapedeck. |
 | `manifest` | The [manifest](#the-manifest) of that version. |
 | `files` | The program for each system, as `<os>-<architecture>` (`linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `macos-aarch64`), or `any`. `url` has to be `https` (or on the computer Tapedeck runs on, to try it out), and `sha256` is the file's checksum: a download with another one isn't installed. |
+| `key` | Optional: your public key, `ed25519:` and its 32 bytes. With it, every version needs `signed` and `signature`. |
+| `key_history` | Each change of keys: the new `key`, the one before as `signed_by`, and its `signature` of `tapedeck-key-v1`, a line break and the new key. |
+| `signed` | What you signed, as a text that is itself JSON: `id`, `version`, `changes`, `manifest`, and `files` with each system's checksum. In a catalog with a key, Tapedeck takes all of this only from here. The fields beside it are for versions of Tapedeck that don't know signatures, except for each file's `url`. |
+| `signature` | The Ed25519 signature of `tapedeck-extension-v1`, a line break and the text in `signed`. |
+
+Keys and signatures are in base64url without padding.
 
 - A repository's catalog is read from its default branch. An address with `/tree/<branch>` takes that branch instead.
 - A catalog can be 1 MB, a program 100 MB.
 - Tapedeck reads all catalogs while someone has *Settings › Extensions* open, and once a day those that something is installed from. It updates an extension by itself only where that is switched on.
+- Tapedeck remembers a catalog's key when it is added, or when it first sees one, also after the catalog is taken off the list. From then on that one counts, and a new one only if `key_history` leads to it.
+- An older version never replaces a newer one that is installed.
 - An extension gets its updates from the catalog it was installed from. `id` and `prefix` can't change with an update, since people's channels are kept under them. For the same reason, an extension can't take the prefix of another one that was removed while its channels are still there.
 
 ## What Tapedeck checks

@@ -204,7 +204,7 @@ fn router() -> Router<St> {
         .route("/services", get(services_list))
         .route("/extensions", get(list_extensions).post(install_extension))
         .route("/extensions/available", post(available_extensions))
-        .route("/extensions/catalogs", post(add_catalog).delete(remove_catalog))
+        .route("/extensions/catalogs", post(add_catalog).put(accept_key).delete(remove_catalog))
         .route("/extensions/reload", post(reload_extensions))
         .route("/extensions/{id}", delete(remove_extension))
         .route("/extensions/settings", put(put_extension_settings))

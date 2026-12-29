@@ -1,5 +1,6 @@
 # Publishes a version of the extension: write a release on GitHub with a tag such as v1.0.0, and this adds the program to it and
-# the version to catalog.json, with the release's text as what is new. A pre-release isn't published.
+# the version to catalog.json, with the release's text as what is new. A pre-release isn't published. In a catalog with a key, it
+# adds the program only: the version comes in with its signature, which is made on your own computer (publish.py).
 name: Publish
 
 on:
@@ -42,6 +43,10 @@ jobs:
       - name: Add the version to the catalog
         working-directory: catalog
         run: |
+          if jq --exit-status .key catalog.json > /dev/null; then
+            echo "::notice::The program is in the release. Sign $TAG with publish.py to add it to the catalog."
+            exit
+          fi
           cp ../release/manifest.json .
           python3 publish.py "${TAG#v}" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG" ../dist
           # nothing changes when a release is published again as it was

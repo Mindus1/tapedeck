@@ -1719,8 +1719,8 @@ const de: Record<string, string> = {
   "Update to {version}": "Auf {version} aktualisieren",
   "{name} updated to {version}": "{name} auf {version} aktualisiert",
   "Update automatically": "Automatisch aktualisieren",
-  "An extension runs with Tapedeck's rights: updating it automatically trusts whoever runs its catalog with every future version, not only the one you looked at. A version with new settings still waits for you.":
-    "Eine Erweiterung läuft mit den Rechten von Tapedeck: Mit automatischen Updates vertraust du dem Betreiber ihres Katalogs auch bei jeder künftigen Version, nicht nur bei der, die du dir angesehen hast. Eine Version mit neuen Einstellungen wartet trotzdem auf dich.",
+  "An extension runs with Tapedeck's rights: updating it automatically trusts whoever runs its catalog with every future version, not only the one you looked at. A new version is installed after 3 days, and one with new settings waits for you.":
+    "Eine Erweiterung läuft mit den Rechten von Tapedeck: Mit automatischen Updates vertraust du dem Betreiber ihres Katalogs auch bei jeder künftigen Version, nicht nur bei der, die du dir angesehen hast. Eine neue Version wird nach 3 Tagen installiert, und eine mit neuen Einstellungen wartet auf dich.",
   "Extension update available": "Update für eine Erweiterung",
   "Extension update failed": "Update einer Erweiterung fehlgeschlagen",
   "Update available: {names}": "Update verfügbar: {names}",
@@ -1730,6 +1730,32 @@ const de: Record<string, string> = {
     "{name} bleibt bei {before}, weil das Update auf {version} nicht funktioniert: {reason}",
   "It gave no answer about {channel}": "Keine Antwort zu {channel}",
   "Tapedeck stopped while it was being tried": "Tapedeck wurde beendet, während es ausprobiert wurde",
+  "its catalog's key has changed": "Der Schlüssel des Katalogs hat sich geändert",
+  "Signed with": "Signiert mit",
+  "Not signed": "Nicht signiert",
+  "Old key": "Alter Schlüssel",
+  "New key": "Neuer Schlüssel",
+  "Accept the new key": "Neuen Schlüssel annehmen",
+  "Accept without a key": "Ohne Schlüssel annehmen",
+  "Its programs can be installed and updated again then.": "Seine Programme lassen sich dann wieder installieren und aktualisieren.",
+  "New key accepted": "Neuer Schlüssel angenommen",
+  "Accepted without a key": "Ohne Schlüssel angenommen",
+  "This catalog has another key than before, and that isn't signed with the old one. Its author may have lost the old key, or someone else has changed the catalog. Nothing is installed from it until you accept the new key. Compare it with a second source first, such as the author's page.":
+    "Dieser Katalog hat einen anderen Schlüssel als bisher, und der ist nicht mit dem alten signiert. Vielleicht hat der Autor den alten verloren, vielleicht hat jemand anderes den Katalog geändert. Bis du den neuen Schlüssel annimmst, wird daraus nichts installiert. Vergleiche ihn vorher mit einer zweiten Quelle, etwa der Seite des Autors.",
+  "This catalog was signed and isn't any more. Its author may have given that up, or someone else has changed the catalog. Nothing is installed from it until you accept that.":
+    "Dieser Katalog war signiert und ist es nicht mehr. Vielleicht hat der Autor das aufgegeben, vielleicht hat jemand anderes den Katalog geändert. Bis du das annimmst, wird daraus nichts installiert.",
+  "Compare this key with the one on the author's page. From now on, only what is signed with it is installed.":
+    "Vergleiche diesen Schlüssel mit dem auf der Seite des Autors. Ab dann wird nur noch installiert, was damit signiert ist.",
+  "This catalog isn't signed: whoever gets to change it can put another program into Tapedeck.":
+    "Dieser Katalog ist nicht signiert: Wer ihn ändern kann, kann Tapedeck ein anderes Programm unterschieben.",
+  "Catalog's key changed": "Schlüssel eines Katalogs geändert",
+  "Catalog's key remembered": "Schlüssel eines Katalogs gemerkt",
+  "Remembered the key of {catalog}: {key}": "Schlüssel von {catalog} gemerkt: {key}",
+  "{catalog} has a new key, signed with the one before: {key}": "{catalog} hat einen neuen Schlüssel, signiert mit dem vorherigen: {key}",
+  "{catalog} has another key, which isn't signed with the one before. Nothing is installed from it until you accept the new key under Settings › Extensions.":
+    "{catalog} hat einen anderen Schlüssel, der nicht mit dem vorherigen signiert ist. Daraus wird nichts installiert, bis du den neuen unter Einstellungen › Erweiterungen annimmst.",
+  "{catalog} has no key any more. Nothing is installed from it until you accept that under Settings › Extensions.":
+    "{catalog} hat keinen Schlüssel mehr. Daraus wird nichts installiert, bis du das unter Einstellungen › Erweiterungen annimmst.",
   "{name} installed": "{name} installiert",
   "{name} removed": "{name} entfernt",
   "{name} added": "{name} hinzugefügt",
@@ -1753,8 +1779,8 @@ const de: Record<string, string> = {
   Add: "Hinzufügen",
   "Add catalog": "Katalog hinzufügen",
   "Address of the catalog": "Adresse des Katalogs",
-  "The address of a GitHub repository with a catalog, or of the catalog's file.":
-    "Die Adresse eines GitHub-Repositorys mit einem Katalog oder die der Katalogdatei.",
+  "The address of a GitHub repository with a catalog, or of the catalog's file. If its author gives one with a key at the end, take that.":
+    "Die Adresse eines GitHub-Repositorys mit einem Katalog oder die der Katalogdatei. Gibt der Autor eine mit einem Schlüssel am Ende an, nimm die.",
   "This catalog is on the list already.": "Dieser Katalog ist schon in der Liste.",
   "Extensions run with Tapedeck's rights. They can read its settings, account tokens and recordings. Only add catalogs you trust.":
     "Erweiterungen laufen mit den Rechten von Tapedeck. Sie können Einstellungen, Konto-Tokens und Aufnahmen lesen. Füge nur Kataloge hinzu, denen du vertraust.",
@@ -1783,6 +1809,12 @@ const de: Record<string, string> = {
   "{name} has the same prefix": "{name} hat dasselbe Präfix",
   "{name} has the same domain": "{name} hat dieselbe Domain",
   "This catalog isn't on the list": "Dieser Katalog ist nicht in der Liste",
+  "The key can't be read": "Der Schlüssel ist nicht lesbar",
+  "The catalog doesn't have the key that is named in its address": "Der Katalog hat nicht den Schlüssel, der in seiner Adresse steht",
+  "The catalog has another key by now: compare it again": "Der Katalog hat inzwischen einen anderen Schlüssel: Vergleiche ihn noch einmal",
+  "The catalog's key has changed: accept the new one first": "Der Schlüssel des Katalogs hat sich geändert: Nimm erst den neuen an",
+  "It has no version that is signed with the catalog's key": "Hat keine Version, die mit dem Schlüssel des Katalogs signiert ist",
+  "The catalog only has an older version: {version}": "Der Katalog hat nur eine ältere Version: {version}",
   "The catalog doesn't have it any more": "Der Katalog enthält sie nicht mehr",
   "The download isn't what the catalog says: its checksum is another one":
     "Der Download ist nicht der aus dem Katalog: Die Prüfsumme stimmt nicht",

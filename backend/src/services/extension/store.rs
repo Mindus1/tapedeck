@@ -9,7 +9,11 @@ use crate::{
     api::system::newer,
     services::{self, sites::without_secrets},
 };
-use aws_lc_rs::digest;
+use aws_lc_rs::{
+    digest,
+    signature::{ED25519, UnparsedPublicKey},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -23,8 +27,16 @@ use tokio::io::AsyncWriteExt;
 
 /// The catalog there is until an admin changes the list.
 const PRESET: &str = "https://github.com/Mindus1/tapedeck-extensions";
+/// The key that one is signed with, as `ed25519:…`. None yet: its owner has to make it, and until then it is met like any other
+/// catalog.
+const PRESET_KEY: Option<&str> = None;
 /// The setting with the catalogs' addresses, as a JSON list.
 pub const CATALOGS: &str = "extension_catalogs";
+/// The setting with the key each catalog was signed with last, by `slot`, as a JSON object. An empty one: an admin has accepted
+/// that there is none any more. It outlasts the catalog's place on the list, so that another key is noticed when it comes back.
+pub const KEYS: &str = "extension_keys";
+/// The setting with the changed keys that were warned of, by the catalog's address.
+const WARNED: &str = "extension_keys_warned";
 /// What is known of an extension's updates, in settings with its id at the end: the catalog they are installed from without
 /// anyone asking, the version the last daily look found, one that was tried and didn't work, and the one being tried right now.
 /// No backup has them (`owner`).
@@ -32,11 +44,20 @@ const AUTO: &str = "extension_auto_";
 const FOUND: &str = "extension_found_";
 const FAILED: &str = "extension_failed_";
 const TRYING: &str = "extension_trying_";
+/// When its newest version was first seen (`first_seen`), in a setting like those.
+const SEEN: &str = "extension_seen_";
+/// How long a version has to be known before it is installed without anyone asking, so that there is time to notice a bad one.
+const WAIT_SECS: i64 = 3 * 86400;
+/// What a signature is for comes first in what is signed, so that one can't pass as the other.
+const FOR_VERSION: &str = "tapedeck-extension-v1";
+const FOR_KEY: &str = "tapedeck-key-v1";
 const FILE: &str = "catalog.json";
 /// How big a catalog and a program may be.
 const CATALOG_MAX: usize = 1024 * 1024;
 const PROGRAM_MAX: usize = 100 * 1024 * 1024;
 
+const NOT_LISTED: &str = "This catalog isn't on the list";
+const NEWER_TAPEDECK: &str = "It needs a newer Tapedeck";
 const NOT_A_CATALOG: &str = "Enter the address of a GitHub repository or of a catalog's file, beginning with https://";
 
 /// A catalog as its file says. What can't be read in it is left out, so that one entry can't take the others with it.
@@ -44,7 +65,19 @@ const NOT_A_CATALOG: &str = "Enter the address of a GitHub repository or of a ca
 struct Catalog {
     name: String,
     #[serde(default)]
+    key: Option<String>,
+    #[serde(default)]
+    key_history: Vec<Value>,
+    #[serde(default)]
     extensions: Vec<Value>,
+}
+
+/// A change of keys, signed with the one before.
+#[derive(Deserialize)]
+struct Step {
+    key: String,
+    signed_by: String,
+    signature: String,
 }
 
 #[derive(Deserialize)]
@@ -56,9 +89,42 @@ struct Offer {
     homepage: Option<String>,
     #[serde(default)]
     versions: Vec<Value>,
+    /// Those of them that may be installed as far as their signatures go (`verify`).
+    #[serde(skip)]
+    releases: Vec<Release>,
+    #[serde(skip)]
+    none_signed: bool,
+}
+
+/// A version in a catalog with a key. What stands beside `signed` is for a Tapedeck that knows no keys, except for the files'
+/// addresses.
+#[derive(Deserialize)]
+struct SignedRelease {
+    /// The text that was signed, a `Promise` as JSON.
+    signed: String,
+    signature: String,
+    #[serde(default)]
+    files: BTreeMap<String, Place>,
 }
 
 #[derive(Deserialize)]
+struct Place {
+    url: String,
+}
+
+/// What an author signs, together, so that no part of it can be used with another version's.
+#[derive(Deserialize)]
+struct Promise {
+    id: String,
+    version: String,
+    #[serde(default)]
+    changes: Option<Text>,
+    manifest: Value,
+    /// Each system's checksum.
+    files: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, Clone)]
 struct Release {
     version: String,
     #[serde(default)]
@@ -94,13 +160,38 @@ pub struct Available {
     pub newer: bool,
 }
 
+/// What a catalog's key says about it.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    Signed,
+    Unsigned,
+    /// The key isn't the one it had, nor signed with it, or there is none any more: nothing is installed from it.
+    Changed,
+}
+
 /// What a catalog has, or why it can't be read.
 #[derive(Serialize, Debug)]
 pub struct Shelf {
     pub address: String,
     pub name: Option<String>,
     pub error: Option<String>,
+    pub state: Option<State>,
+    /// The catalog's own key.
+    pub key: Option<String>,
+    /// The one it had, if it has changed.
+    pub remembered: Option<String>,
     pub extensions: Vec<Available>,
+}
+
+/// A catalog whose signatures were checked: the one way to what can be installed.
+struct Checked {
+    name: String,
+    state: State,
+    key: Option<String>,
+    /// The key it had to have; none where it is seen for the first time.
+    known: Option<String>,
+    offers: Vec<Offer>,
 }
 
 /// The catalogs' addresses, in the order they were added.
@@ -143,24 +234,25 @@ fn repository(url: &Url) -> Option<(String, String, Option<String>)> {
     Some((path[0].to_string(), repository.trim_end_matches(".git").to_string(), branch))
 }
 
-/// The one way to write a catalog's address, so it is known again.
-pub fn address(input: &str) -> Result<String, String> {
-    let input = input.trim();
+/// The one way to write a catalog's address, so it is known again, and the key that is named behind it as `#key=…`.
+pub fn address(input: &str) -> Result<(String, Option<String>), String> {
+    let (input, fragment) = input.trim().split_once('#').unwrap_or((input.trim(), ""));
+    let key = fragment.split(['&', '#']).find_map(|part| part.strip_prefix("key=")).map(str::to_string);
+    key.as_deref().map(key_bytes).transpose()?;
     let input = if input.contains("://") { input.to_string() } else { format!("https://{input}") };
     let url = Url::parse(&input)
         .ok()
         .filter(|url| allowed(url) && url.host_str().is_some_and(|host| host.contains(['.', ':']) || host == "localhost"));
-    let mut url = url.ok_or(NOT_A_CATALOG)?;
-    url.set_fragment(None);
+    let url = url.ok_or(NOT_A_CATALOG)?;
     if let Some((owner, repository, branch)) = repository(&url) {
         let branch = branch.map(|branch| format!("/tree/{branch}")).unwrap_or_default();
-        return Ok(format!("https://github.com/{owner}/{repository}{branch}"));
+        return Ok((format!("https://github.com/{owner}/{repository}{branch}"), key));
     }
     // a repository's other pages are no files
     if matches!(url.host_str(), Some("github.com" | "www.github.com")) || url.path() == "/" {
         return Err(NOT_A_CATALOG.into());
     }
-    Ok(url.to_string())
+    Ok((url.to_string(), key))
 }
 
 /// Where a catalog's file is: in a repository on its default branch or the one named, else at the address itself.
@@ -212,16 +304,211 @@ async fn fetch(address: &str) -> Result<Catalog, String> {
     Ok(catalog)
 }
 
-impl Catalog {
-    /// What it has, one for each id.
-    fn offers(self) -> Vec<Offer> {
-        let mut seen = HashSet::new();
-        self.extensions
-            .into_iter()
-            .filter_map(|offer| serde_json::from_value(offer).ok())
-            .filter(|o: &Offer| services::valid_id(&o.id) && seen.insert(o.id.clone()))
-            .collect()
+/// The bytes of a public key. Each can be written in one way only, so keys are compared as they are written.
+fn key_bytes(key: &str) -> Result<Vec<u8>, String> {
+    let (algorithm, bytes) = key.split_once(':').ok_or("The key can't be read")?;
+    if algorithm != "ed25519" {
+        return Err(NEWER_TAPEDECK.into());
     }
+    let bytes = B64.decode(bytes).ok().filter(|bytes| bytes.len() == 32);
+    bytes.ok_or_else(|| "The key can't be read".into())
+}
+
+/// Whether `text` was signed with the private half of `key`, for `purpose`.
+fn is_signed(key: &str, purpose: &str, text: &str, signature: &str) -> bool {
+    let (Ok(key), Ok(signature)) = (key_bytes(key), B64.decode(signature)) else { return false };
+    UnparsedPublicKey::new(&ED25519, key).verify(format!("{purpose}\n{text}").as_bytes(), &signature).is_ok()
+}
+
+/// Whether the changes of keys lead from one to the other, each signed with the key before. Every key is gone on from once, so
+/// no circle holds this up, nor many entries that aren't signed.
+fn leads(history: &[Step], from: &str, to: &str) -> bool {
+    let (mut reached, mut next) = (HashSet::from([from]), vec![from]);
+    while let Some(key) = next.pop() {
+        if key == to {
+            return true;
+        }
+        for step in history.iter().filter(|step| step.signed_by == key) {
+            if !reached.contains(step.key.as_str()) && is_signed(key, FOR_KEY, &step.key, &step.signature) {
+                reached.insert(&step.key);
+                next.push(&step.key);
+            }
+        }
+    }
+    false
+}
+
+/// What of a catalog may be installed. `remembered` is the key it had last, if there was one, `built_in` the one that Tapedeck
+/// brings for it. With neither, the first key there is counts.
+fn verify(catalog: Catalog, remembered: Option<&str>, built_in: Option<&str>) -> Result<Checked, String> {
+    let Catalog { name, key, key_history, extensions } = catalog;
+    key.as_deref().map(key_bytes).transpose()?;
+    let known = remembered.or(built_in).filter(|key| !key.is_empty());
+    let history: Vec<Step> = key_history.into_iter().filter_map(|step| serde_json::from_value(step).ok()).collect();
+    let state = match (key.as_deref(), known) {
+        (None, None) => State::Unsigned,
+        (Some(key), known) if known.is_none_or(|known| leads(&history, known, key)) => State::Signed,
+        _ => State::Changed,
+    };
+    let offers = if state == State::Changed { Vec::new() } else { offers(extensions, key.as_deref()) };
+    Ok(Checked { name, state, known: known.map(Into::into), key, offers })
+}
+
+/// A catalog with anything at all in it.
+#[cfg(fuzzing)]
+pub fn check_catalog(input: &Value) {
+    let Ok(catalog) = serde_json::from_value(input.clone()) else { return };
+    let Ok(found) = verify(catalog, None, PRESET_KEY) else { return };
+    found.offers.iter().for_each(|offer| drop(offer.newest()));
+}
+
+/// What a catalog has, one for each id, with the versions that are signed with `key` if it has one.
+fn offers(extensions: Vec<Value>, key: Option<&str>) -> Vec<Offer> {
+    let mut seen = HashSet::new();
+    let offers = extensions.into_iter().filter_map(|offer| serde_json::from_value(offer).ok());
+    let first = offers.filter(|o: &Offer| services::valid_id(&o.id) && seen.insert(o.id.clone()));
+    let checked = first.map(|mut offer| {
+        let versions = std::mem::take(&mut offer.versions);
+        let any = !versions.is_empty();
+        let read = |version| match key {
+            Some(key) => promised(version, &offer.id, key),
+            None => serde_json::from_value(version).ok(),
+        };
+        let releases: Vec<Release> = versions.into_iter().filter_map(read).collect();
+        offer.none_signed = key.is_some() && any && releases.is_empty();
+        offer.releases = releases.into_iter().filter(|release| valid_version(&release.version)).collect();
+        offer
+    });
+    checked.collect()
+}
+
+/// A version of the extension `id` as its author signed it with `key`.
+fn promised(version: Value, id: &str, key: &str) -> Option<Release> {
+    let SignedRelease { signed, signature, mut files } = serde_json::from_value(version).ok()?;
+    if !is_signed(key, FOR_VERSION, &signed, &signature) {
+        return None;
+    }
+    let promise: Promise = serde_json::from_str(&signed).ok().filter(|promise: &Promise| promise.id == id)?;
+    let place = |(system, sha256): (String, String)| files.remove(&system).map(|Place { url }| (system, Download { url, sha256 }));
+    let files = promise.files.into_iter().filter_map(place).collect();
+    Some(Release { version: promise.version, changes: promise.changes, manifest: promise.manifest, files })
+}
+
+/// The key Tapedeck brings for a catalog.
+fn built_in(address: &str) -> Option<&'static str> {
+    PRESET_KEY.filter(|_| address == PRESET)
+}
+
+/// What a catalog's key is remembered under: its address, with the built-in key if it has one. So what was remembered beside
+/// another built-in key, or before there was one, no longer counts once Tapedeck brings a new one.
+fn slot(address: &str, built_in: Option<&str>) -> String {
+    built_in.map_or_else(|| address.to_string(), |key| format!("{address}#key={key}"))
+}
+
+fn by_address(s: &St, setting: &str) -> BTreeMap<String, String> {
+    s.setting(setting).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+}
+
+fn set_for(s: &St, setting: &str, address: &str, value: Option<&str>) -> Result<(), String> {
+    let mut all = by_address(s, setting);
+    match value {
+        Some(value) => all.insert(address.into(), value.into()),
+        None => all.remove(address),
+    };
+    s.set_setting(setting, &serde_json::to_string(&all).unwrap()).map(|_| ()).map_err(|e| e.to_string())
+}
+
+fn listed(s: &St, address: &str) -> bool {
+    catalogs(s).iter().any(|listed| listed == address)
+}
+
+/// Reads the catalog at `address`, which has to have the key `named` if there is one. For one on the list, or `adding` to it, its
+/// key is remembered.
+async fn read(s: &St, address: &str, named: Option<&str>, adding: bool) -> Result<Checked, String> {
+    let catalog = fetch(address).await?;
+    if named.is_some() && catalog.key.as_deref() != named {
+        return Err("The catalog doesn't have the key that is named in its address".into());
+    }
+    let built_in = built_in(address);
+    // two that read it at once would each remember what they saw
+    let _alone = s.extensions.keys.lock().unwrap();
+    let remembered = by_address(s, KEYS).remove(&slot(address, built_in));
+    let checked = verify(catalog, remembered.as_deref(), built_in)?;
+    if adding || listed(s, address) {
+        // whoever named the key has seen it
+        take_note(s, address, &checked, named.is_some())?;
+    }
+    Ok(checked)
+}
+
+/// Remembers a catalog's key if it is the first or was signed with the one before, and says so under Activity unless that is to
+/// stay `quiet`. One that wasn't is warned of, once.
+fn take_note(s: &St, address: &str, found: &Checked, quiet: bool) -> Result<(), String> {
+    let (called, key) = (without_secrets(address), found.key.as_deref().unwrap_or_default());
+    let warned = by_address(s, WARNED).remove(address);
+    if found.state == State::Changed {
+        if !quiet && warned.as_deref() != Some(key) {
+            set_for(s, WARNED, address, Some(key))?;
+            let text = if key.is_empty() {
+                format!("{called} has no key any more. Nothing is installed from it until you accept that under Settings › Extensions.")
+            } else {
+                format!(
+                    "{called} has another key, which isn't signed with the one before. Nothing is installed from it until you accept the new key under Settings › Extensions."
+                )
+            };
+            s.activity("catalog_changed", "", None, text);
+        }
+        return Ok(());
+    }
+    if warned.is_some() {
+        set_for(s, WARNED, address, None)?;
+    }
+    if found.key == found.known {
+        return Ok(());
+    }
+    set_for(s, KEYS, &slot(address, built_in(address)), Some(key))?;
+    if !quiet {
+        let text = match &found.known {
+            Some(_) => format!("{called} has a new key, signed with the one before: {key}"),
+            None => format!("Remembered the key of {called}: {key}"),
+        };
+        s.activity("catalog_key", "", None, text);
+    }
+    Ok(())
+}
+
+/// Reads a catalog that is about to get on the list, and remembers its key.
+pub async fn meet(s: &St, address: &str, named: Option<&str>) -> Result<(), String> {
+    read(s, address, named, true).await.map(|_| ())
+}
+
+/// Goes by the key a catalog has now, or by none, from here on. An admin has compared the one that was `shown`, so if it has yet
+/// another one by now, that isn't it.
+pub async fn accept(s: &St, address: &str, shown: Option<&str>) -> Result<(), String> {
+    if !listed(s, address) {
+        return Err(NOT_LISTED.into());
+    }
+    shown.map(key_bytes).transpose()?;
+    if fetch(address).await?.key.as_deref() != shown {
+        return Err("The catalog has another key by now: compare it again".into());
+    }
+    let _alone = s.extensions.keys.lock().unwrap();
+    set_for(s, KEYS, &slot(address, built_in(address)), Some(shown.unwrap_or_default()))?;
+    info!("extension catalog {}: accepted {}", without_secrets(address), shown.unwrap_or("that it has no key"));
+    Ok(())
+}
+
+/// Adds the keys a backup has to those here. One that is remembered stays: a backup may be old, or made up.
+pub(super) fn restore_keys(s: &St, saved: &BTreeMap<String, String>) -> rusqlite::Result<()> {
+    let Some(theirs) = saved.get(KEYS).and_then(|json| serde_json::from_str::<BTreeMap<String, String>>(json).ok()) else { return Ok(()) };
+    let _alone = s.extensions.keys.lock().unwrap();
+    let valid = |(at, key): (String, String)| {
+        let (address, built_in) = address(&at).ok()?;
+        key_bytes(&key).ok().map(|_| (slot(&address, built_in.as_deref()), key))
+    };
+    let mut keys: BTreeMap<String, String> = theirs.into_iter().filter_map(valid).collect();
+    keys.extend(by_address(s, KEYS));
+    s.set_setting(KEYS, &serde_json::to_string(&keys).unwrap()).map(|_| ())
 }
 
 /// The file for this system, or the one for every system.
@@ -231,19 +518,17 @@ fn file_here(release: &Release) -> Option<&Download> {
 }
 
 impl Offer {
-    fn releases(&self) -> Vec<Release> {
-        let readable = self.versions.iter().filter_map(|version| serde_json::from_value(version.clone()).ok());
-        readable.filter(|release: &Release| valid_version(&release.version)).collect()
-    }
-
     /// The newest version this Tapedeck can run, or why there is none.
     fn newest(&self) -> Result<(Release, Manifest), String> {
-        let mut releases = self.releases();
+        if self.none_signed {
+            return Err("It has no version that is signed with the catalog's key".into());
+        }
+        let mut releases = self.releases.clone();
         let theirs: Vec<u64> = releases.iter().filter_map(|release| release.manifest["api"].as_u64()).collect();
         releases.retain(|release| release.manifest["api"] == API);
         if releases.is_empty() {
             let newer = theirs.iter().any(|api| *api > API as u64);
-            return Err(if newer { "It needs a newer Tapedeck" } else { "It has no version that can be installed" }.into());
+            return Err(if newer { NEWER_TAPEDECK } else { "It has no version that can be installed" }.into());
         }
         releases.retain(|release| file_here(release).is_some());
         let newest = releases.into_iter().reduce(|best, next| if newer(&best.version, &next.version) { next } else { best });
@@ -272,13 +557,14 @@ fn fits(s: &St, catalog: &str, manifest: &Manifest) -> Result<(), String> {
     manifest.check(&installed.iter().map(|program| program.manifest).collect::<Vec<_>>())
 }
 
-/// What the catalog at `address` has.
-pub async fn look(s: &St, address: &str) -> Shelf {
-    let catalog = match fetch(address).await {
-        Ok(catalog) => catalog,
-        Err(error) => return Shelf { address: address.into(), name: None, error: Some(error), extensions: Vec::new() },
+/// What the catalog at `address` has, if it has the key that is `named` with it.
+pub async fn look(s: &St, address: &str, named: Option<&str>) -> Shelf {
+    let mut shelf =
+        Shelf { address: address.into(), name: None, error: None, state: None, key: None, remembered: None, extensions: Vec::new() };
+    let found = match read(s, address, named, false).await {
+        Ok(found) => found,
+        Err(error) => return Shelf { error: Some(error), ..shelf },
     };
-    let name = Some(catalog.name.clone());
     let show = |offer: Offer| {
         let found = offer.newest().and_then(|(release, manifest)| fits(s, address, &manifest).map(|()| (release, manifest)));
         let installed =
@@ -289,7 +575,7 @@ pub async fn look(s: &St, address: &str) -> Shelf {
         };
         // one that can't be installed is still called something
         let called =
-            || offer.releases().iter().find_map(|release| release.manifest["name"].as_str().map(|name| name.chars().take(60).collect()));
+            || offer.releases.iter().find_map(|release| release.manifest["name"].as_str().map(|name| name.chars().take(60).collect()));
         let version = release.as_ref().map(|release| release.version.clone());
         Available {
             icon: manifest.as_ref().and_then(|m| m.icon.clone()),
@@ -304,21 +590,33 @@ pub async fn look(s: &St, address: &str) -> Shelf {
             id: offer.id,
         }
     };
-    Shelf { address: address.into(), name, error: None, extensions: catalog.offers().into_iter().map(show).collect() }
+    shelf.extensions = found.offers.into_iter().map(show).collect();
+    let remembered = found.known.filter(|_| found.state == State::Changed);
+    Shelf { name: Some(found.name), state: Some(found.state), key: found.key, remembered, ..shelf }
 }
 
 /// Puts the newest version of the extension `id` from `catalog` into service, in place of the one that is installed. What
 /// was there before goes on if anything fails.
 pub async fn install(s: &St, catalog: &str, id: &str) -> Result<(), String> {
     let _alone = by_hand(s).await;
-    if !catalogs(s).iter().any(|address| address == catalog) {
-        return Err("This catalog isn't on the list".into());
+    if !listed(s, catalog) {
+        return Err(NOT_LISTED.into());
     }
-    let offer = fetch(catalog).await?.offers().into_iter().find(|offer| offer.id == id).ok_or("The catalog doesn't have it any more")?;
+    let found = read(s, catalog, None, false).await?;
+    if found.state == State::Changed {
+        return Err("The catalog's key has changed: accept the new one first".into());
+    }
+    let offer = found.offers.into_iter().find(|offer| offer.id == id).ok_or("The catalog doesn't have it any more")?;
     let (release, manifest) = offer.newest()?;
     fits(s, catalog, &manifest)?;
-    if s.extensions.of(id).is_some_and(|program| program.version == release.version) {
-        return Ok(());
+    if let Some(program) = s.extensions.of(id) {
+        // a signature doesn't run out: an old version could bring back a hole that was closed since
+        if newer(&release.version, &program.version) {
+            return Err(format!("The catalog only has an older version: {}", release.version));
+        }
+        if !newer(&program.version, &release.version) {
+            return Ok(());
+        }
     }
     let into = folder(&s.config_dir).join(id).join(&release.version);
     download(&release, &into).await?;
@@ -413,11 +711,15 @@ pub fn waiting(s: &St, program: &Program) -> Option<String> {
 
 /// The daily look for updates, in the catalogs that something is installed from.
 pub async fn check_updates(s: &St) {
+    check(s, WAIT_SECS).await;
+}
+
+async fn check(s: &St, wait: i64) {
     let installed = s.extensions.all();
     let addresses: BTreeSet<String> = installed.iter().filter_map(|program| updates_from(s, program)).collect();
     for address in addresses {
-        let offers = match fetch(&address).await {
-            Ok(catalog) => catalog.offers(),
+        let offers = match read(s, &address, None, false).await {
+            Ok(found) => found.offers,
             Err(why) => {
                 warn!("looking for updates of extensions in {}: {why}", without_secrets(&address));
                 continue;
@@ -426,15 +728,30 @@ pub async fn check_updates(s: &St) {
         for id in installed.iter().filter(|program| program.catalog.as_ref() == Some(&address)).map(|program| &program.manifest.id) {
             let offer = offers.iter().find(|offer| offer.id == *id);
             // called off, it is looked at again as things are then, after what someone changed by hand
-            while !update(s, &address, id, offer).await {}
+            while !update(s, &address, id, offer, wait).await {}
         }
     }
 }
 
-/// Tells once of a version that is newer than the installed one, or installs it where that is switched on. One that doesn't
-/// work never takes the installed one's place, and one that asks for something new waits for someone to look at it. `false` if
-/// it was called off.
-async fn update(s: &St, address: &str, id: &str, offer: Option<&Offer>) -> bool {
+/// Since when the newest version is known here. By this computer's clock, as a date in the catalog could be made up, and of the
+/// very same program and manifest, as they could be exchanged under the version's number.
+fn first_seen(s: &St, id: &str, release: &Release) -> i64 {
+    let sum = file_here(release).map(|file| file.sha256.to_ascii_lowercase());
+    let what = format!("{} {} {}", release.version, sum.unwrap_or_default(), release.manifest);
+    let what = hex(digest::digest(&digest::SHA256, what.as_bytes()));
+    let setting = format!("{SEEN}{id}");
+    let before = s.setting(&setting).and_then(|seen| seen.strip_prefix(&what)?.trim().parse().ok());
+    before.unwrap_or_else(|| {
+        let now = crate::now();
+        let _ = s.set_setting(&setting, &format!("{what} {now}"));
+        now
+    })
+}
+
+/// Tells once of a version that is newer than the installed one, or installs it where that is switched on and it is known for
+/// `wait` seconds. One that doesn't work never takes the installed one's place, and one that asks for something new waits for
+/// someone to look at it. `false` if it was called off.
+async fn update(s: &St, address: &str, id: &str, offer: Option<&Offer>, wait: i64) -> bool {
     let _alone = s.extensions.changing.lock().await;
     // as it is by now: it may have been updated or removed by hand, or its catalog taken off the list
     let Some(program) = s.extensions.of(id).filter(|program| updates_from(s, program).as_deref() == Some(address)) else { return true };
@@ -448,7 +765,8 @@ async fn update(s: &St, address: &str, id: &str, offer: Option<&Offer>) -> bool 
     let failed = s.setting(&format!("{FAILED}{id}"));
     let has = |field: &super::Field| program.manifest.settings.iter().any(|old| old.key == field.key && old.kind == field.kind);
     let as_before = fits(s, address, &manifest).is_ok() && manifest.settings.iter().all(has);
-    if trusted(s, &program) && as_before && failed.as_ref() != Some(version) {
+    let waited = first_seen(s, id, &release) + wait <= crate::now();
+    if trusted(s, &program) && as_before && waited && failed.as_ref() != Some(version) {
         match install_itself(s, address, &program, &release, manifest).await {
             Ok(()) => {
                 s.activity("tools", "", None, format!("Updated {name} from {before} to {version}"));
@@ -537,6 +855,10 @@ async fn to_disk(mut file: tokio::fs::File) -> std::io::Result<()> {
     file.sync_all().await
 }
 
+fn hex(digest: digest::Digest) -> String {
+    digest.as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// The program into the version's folder, unless it isn't what the catalog says it is.
 async fn fetch_program(file: &Download, into: &Path) -> Result<(), String> {
     let part = into.join("program.part");
@@ -548,7 +870,7 @@ async fn fetch_program(file: &Download, into: &Path) -> Result<(), String> {
         out.write_all(piece.as_ref()).await.map_err(|e| e.to_string())?;
     }
     to_disk(out).await.map_err(|e| e.to_string())?;
-    let sum: String = sum.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+    let sum = hex(sum.finish());
     if !sum.eq_ignore_ascii_case(&file.sha256) {
         return Err("The download isn't what the catalog says: its checksum is another one".into());
     }
@@ -655,6 +977,7 @@ pub async fn remove(s: &St, id: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::{one, seed, services::Platform, until};
+    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
     use serde_json::json;
     use std::{
         collections::HashMap,
@@ -662,7 +985,52 @@ mod tests {
     };
 
     fn sum(program: &[u8]) -> String {
-        digest::digest(&digest::SHA256, program).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+        hex(digest::digest(&digest::SHA256, program))
+    }
+
+    async fn look(s: &St, address: &str) -> Shelf {
+        super::look(s, address, None).await
+    }
+
+    /// The daily look as it is once every version is known for long enough.
+    async fn check_updates(s: &St) {
+        check(s, 0).await;
+    }
+
+    /// An author's key pair.
+    struct Author(Ed25519KeyPair);
+
+    impl Author {
+        fn new() -> Author {
+            Author(Ed25519KeyPair::generate().unwrap())
+        }
+
+        fn key(&self) -> String {
+            format!("ed25519:{}", B64.encode(self.0.public_key()))
+        }
+
+        fn sign(&self, purpose: &str, text: &str) -> String {
+            B64.encode(self.0.sign(format!("{purpose}\n{text}").as_bytes()))
+        }
+
+        /// `release` as a version of `id`, with this author's signature.
+        fn signs(&self, id: &str, mut release: Value) -> Value {
+            let files = release["files"].as_object().unwrap().iter();
+            let files: BTreeMap<&String, &Value> = files.map(|(system, file)| (system, &file["sha256"])).collect();
+            let promise = json!({ "id": id, "version": release["version"], "changes": release["changes"], "manifest": release["manifest"], "files": files });
+            release["signature"] = self.sign(FOR_VERSION, &promise.to_string()).into();
+            release["signed"] = promise.to_string().into();
+            release
+        }
+
+        /// The change from this author's key to the one of `next`.
+        fn hands_over(&self, next: &Author) -> Value {
+            json!({ "key": next.key(), "signed_by": self.key(), "signature": self.sign(FOR_KEY, &next.key()) })
+        }
+    }
+
+    fn verified(catalog: Value, remembered: Option<&str>, built_in: Option<&str>) -> Result<Checked, String> {
+        verify(serde_json::from_value(catalog).unwrap(), remembered, built_in)
     }
 
     /// Where the server never answers.
@@ -743,8 +1111,17 @@ mod tests {
             ("https://example.com/my/catalog.json", "https://example.com/my/catalog.json", "https://example.com/my/catalog.json"),
             ("http://127.0.0.1:9000/catalog.json", "http://127.0.0.1:9000/catalog.json", "http://127.0.0.1:9000/catalog.json"),
         ] {
-            assert_eq!(super::address(input).as_deref(), Ok(address), "{input}");
-            assert_eq!((super::address(address).as_deref(), source(address).as_str()), (Ok(address), file));
+            assert_eq!(super::address(input), Ok((address.into(), None)), "{input}");
+            assert_eq!((super::address(address), source(address).as_str()), (Ok((address.into(), None)), file));
+            // the key is no part of it
+            let key = Author::new().key();
+            let input = input.split('#').next().unwrap().trim();
+            for fragment in ["", "a&", "readme#"] {
+                assert_eq!(super::address(&format!(" {input}#{fragment}key={key} ")), Ok((address.into(), Some(key.clone()))), "{input}");
+            }
+        }
+        for (key, why) in [("", "The key can't be read"), ("ed25519:abc", "The key can't be read"), ("ed448:abc", NEWER_TAPEDECK)] {
+            assert_eq!(super::address(&format!("https://github.com/anna/x#key={key}")).unwrap_err(), why, "{key}");
         }
         for input in [
             "",
@@ -771,8 +1148,8 @@ mod tests {
                     "files": { system: { "url": "https://x.test/p", "sha256": "" } } })
         };
         let newest = |versions: Value| {
-            let offer: Offer = serde_json::from_value(json!({ "id": "demo", "versions": versions })).unwrap();
-            offer.newest().map(|(release, _)| release.version)
+            let found = verified(json!({ "name": "x", "extensions": [{ "id": "demo", "versions": versions }] }), None, None).unwrap();
+            found.offers[0].newest().map(|(release, _)| release.version)
         };
         assert_eq!(
             newest(json!([release("1.9.0", 1, "any"), release("1.10.0", 1, &here), release("2.0.0", 2, "any")])).as_deref(),
@@ -790,6 +1167,309 @@ mod tests {
         ] {
             assert_eq!(newest(versions).unwrap_err(), why);
         }
+    }
+
+    #[test]
+    fn only_what_its_author_signed_is_in_a_signed_catalog() {
+        let (anna, eve) = (Author::new(), Author::new());
+        let here = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        let plain = |version: &str| {
+            json!({ "version": version, "changes": "New", "manifest": { "api": 1, "id": "demo", "prefix": "demo", "name": "Demo", "qualities": ["best"] },
+                    "files": { "any": { "url": "https://x.test/p", "sha256": "aa" } } })
+        };
+        let newest = |version: &Value| {
+            let catalog = json!({ "name": "x", "key": anna.key(), "extensions": [{ "id": "demo", "versions": [version] }] });
+            let found = verified(catalog, None, None).unwrap();
+            let (release, manifest) = found.offers[0].newest()?;
+            let files: Vec<_> = release.files.into_iter().map(|(system, file)| (system, file.url, file.sha256)).collect();
+            Ok::<_, String>((release.version, release.changes, manifest.name, files))
+        };
+        let good = anna.signs("demo", plain("1.1.0"));
+        let expected = |url: &str| {
+            Ok(("1.1.0".to_string(), Some(Text::Any("New".into())), "Demo".to_string(), vec![("any".to_string(), url.into(), "aa".into())]))
+        };
+        assert_eq!(newest(&good), expected("https://x.test/p"));
+
+        // of what stands beside the signed text, only the addresses count
+        let mut beside = good.clone();
+        beside["version"] = json!("9.0.0");
+        beside["changes"] = json!("Newer");
+        beside["manifest"]["name"] = json!("Another");
+        beside["files"] =
+            json!({ "any": { "url": "https://y.test/p", "sha256": "bb" }, here: { "url": "https://y.test/q", "sha256": "bb" } });
+        assert_eq!(newest(&beside), expected("https://y.test/p"));
+        beside["files"] = json!({});
+        assert_eq!(newest(&beside).unwrap_err(), "Not available for this system");
+
+        let with = |field: &str, value: String| {
+            let mut version = good.clone();
+            version[field] = value.into();
+            version
+        };
+        let text = good["signed"].as_str().unwrap();
+        let signature = good["signature"].as_str().unwrap();
+        let signed = |text: &str| json!({ "signed": text, "signature": anna.sign(FOR_VERSION, text), "files": good["files"] });
+        for (what, version) in [
+            ("not at all", plain("1.1.0")),
+            ("another version", with("signed", text.replace("1.1.0", "1.2.0"))),
+            ("another checksum", with("signed", text.replace("\"aa\"", "\"bb\""))),
+            ("another manifest", with("signed", text.replace("best", "worst"))),
+            ("by someone else", eve.signs("demo", plain("1.1.0"))),
+            ("for another extension", anna.signs("echo", plain("1.1.0"))),
+            ("as a key", with("signature", anna.sign(FOR_KEY, text))),
+            ("without its purpose", with("signature", B64.encode(anna.0.sign(text.as_bytes())))),
+            ("padded", with("signature", format!("{signature}=="))),
+            ("empty", with("signature", String::new())),
+            ("no JSON", signed("demo 1.1.0")),
+            ("no checksums", signed(r#"{"id":"demo","version":"1.1.0","manifest":{}}"#)),
+            ("no text", json!({ "signed": { "id": "demo" }, "signature": signature })),
+        ] {
+            assert_eq!(newest(&version).unwrap_err(), "It has no version that is signed with the catalog's key", "{what}");
+        }
+        // signed or not, a version is part of a path
+        assert_eq!(newest(&anna.signs("demo", plain("../4"))).unwrap_err(), "It has no version that can be installed");
+    }
+
+    #[test]
+    fn a_catalogs_key_counts_as_long_as_each_change_is_signed_with_the_one_before() {
+        let [a, b, c, d] = std::array::from_fn(|_| Author::new());
+        let state = |remembered: Option<&Author>, history: &[Value], key: Option<&Author>| {
+            let catalog = json!({ "name": "x", "key": key.map(Author::key), "key_history": history, "extensions": [{ "id": "demo" }] });
+            let found = verified(catalog, remembered.map(Author::key).as_deref(), None).unwrap();
+            assert_eq!(found.offers.is_empty(), found.state == State::Changed);
+            found.state
+        };
+        let all = [json!("rubbish"), c.hands_over(&d), b.hands_over(&c), json!({ "key": 1 }), a.hands_over(&b)];
+        let forged = |step: Value, signature: String| json!({ "key": step["key"], "signed_by": step["signed_by"], "signature": signature });
+        for (what, remembered, history, key, expected) in [
+            ("no key", None, &[][..], None, State::Unsigned),
+            ("the first", None, &[], Some(&a), State::Signed),
+            ("the same", Some(&a), &[], Some(&a), State::Signed),
+            ("a signed change", Some(&a), &[a.hands_over(&b)], Some(&b), State::Signed),
+            ("several", Some(&a), &all, Some(&d), State::Signed),
+            ("the last of several", Some(&c), &all, Some(&d), State::Signed),
+            ("not signed", Some(&a), &[], Some(&b), State::Changed),
+            ("removed", Some(&a), &all, None, State::Changed),
+            ("back to an old one", Some(&d), &all, Some(&a), State::Changed),
+            ("a step is missing", Some(&a), &[a.hands_over(&b), c.hands_over(&d)], Some(&d), State::Changed),
+            ("ends before the key", Some(&a), &[a.hands_over(&b)], Some(&c), State::Changed),
+            ("a circle", Some(&a), &[a.hands_over(&b), b.hands_over(&a), a.hands_over(&a)], Some(&c), State::Changed),
+            ("by the new one", Some(&a), &[forged(a.hands_over(&b), b.sign(FOR_KEY, &b.key()))], Some(&b), State::Changed),
+            ("as a version", Some(&a), &[forged(a.hands_over(&b), a.sign(FOR_VERSION, &b.key()))], Some(&b), State::Changed),
+        ] {
+            assert_eq!(state(remembered, history, key), expected, "{what}");
+        }
+        // one entry that isn't signed doesn't hide the one that is, and thousands hold nothing up
+        let mut long = vec![forged(a.hands_over(&b), b.sign(FOR_KEY, &b.key())); 3000];
+        assert_eq!(state(Some(&a), &long, Some(&b)), State::Changed);
+        long.push(a.hands_over(&b));
+        assert_eq!(state(Some(&a), &long, Some(&b)), State::Signed);
+    }
+
+    #[test]
+    fn a_key_is_written_in_one_way() {
+        let zeros = "A".repeat(43);
+        let read = |key: &str| verified(json!({ "name": "x", "key": key }), None, None).map(|found| found.state);
+        assert_eq!(read(&format!("ed25519:{zeros}")), Ok(State::Signed));
+        // the last one has bits that no byte takes
+        for key in [
+            "".into(),
+            "ed25519:".into(),
+            zeros.clone(),
+            format!("ed25519:{zeros}="),
+            format!("ed25519: {zeros}"),
+            format!("ed25519:{zeros}A"),
+            format!("ed25519:+{}", &zeros[1..]),
+            format!("ed25519:{}B", &zeros[1..]),
+        ] {
+            assert_eq!(read(&key).unwrap_err(), "The key can't be read", "{key}");
+        }
+        for key in ["ED25519:x", "ml-dsa:x"] {
+            assert_eq!(read(key).unwrap_err(), "It needs a newer Tapedeck");
+        }
+    }
+
+    #[test]
+    fn the_built_in_key_counts_until_a_later_one_is_remembered() {
+        let [a, b] = std::array::from_fn(|_| Author::new());
+        let state = |remembered: Option<&str>, history: &[Value], key: Option<&Author>| {
+            verified(json!({ "name": "x", "key": key.map(Author::key), "key_history": history }), remembered, Some(&a.key())).unwrap().state
+        };
+        assert_eq!(state(None, &[], Some(&a)), State::Signed);
+        assert_eq!(state(None, &[], Some(&b)), State::Changed);
+        assert_eq!(state(None, &[], None), State::Changed);
+        assert_eq!(state(None, &[a.hands_over(&b)], Some(&b)), State::Signed);
+        let later = b.key();
+        assert_eq!(state(Some(&later), &[], Some(&b)), State::Signed);
+        assert_eq!(state(Some(&later), &[a.hands_over(&b)], Some(&a)), State::Changed);
+        // an admin has accepted that there is none any more
+        assert_eq!(state(Some(""), &[], None), State::Unsigned);
+        // what was remembered counts beside the built-in key it was remembered with
+        assert_eq!(slot(PRESET, None), PRESET);
+        assert_ne!(slot(PRESET, Some(&a.key())), slot(PRESET, Some(&b.key())));
+        assert_eq!(super::address(&slot(PRESET, Some(&a.key()))), Ok((PRESET.into(), Some(a.key()))));
+    }
+
+    #[tokio::test]
+    async fn a_catalog_whose_key_changed_installs_nothing_until_that_is_accepted() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let [first, second, third] = std::array::from_fn(|_| Author::new());
+        let publish = |author: &Author, history: Value, version: &str| {
+            let release = author.signs("bravo6", server.release("bravo6", version, "x"));
+            let catalog = json!({ "name": "Tests", "key": author.key(), "key_history": history, "extensions": [{ "id": "bravo6", "versions": [release] }] });
+            server.put("/catalog.json", catalog.to_string());
+        };
+        // on the list before it had a key: the first one is remembered, and told of once
+        let address = server.list(&s, json!([]));
+        look(&s, &address).await;
+        publish(&first, json!([]), "1.0.0");
+        for _ in 0..2 {
+            assert_eq!(look(&s, &address).await.state, Some(State::Signed));
+        }
+        assert_eq!(told(&s), [format!("catalog_key: Remembered the key of {address}: {}", first.key())]);
+        install(&s, &address, "bravo6").await.unwrap();
+        switch(&s, "bravo6", true);
+        let running = s.extensions.of("bravo6").unwrap();
+
+        publish(&second, json!([]), "1.1.0");
+        server.asked();
+        for _ in 0..2 {
+            check_updates(&s).await;
+        }
+        let shelf = look(&s, &address).await;
+        assert_eq!(
+            (shelf.state, shelf.key, shelf.remembered, shelf.extensions.len()),
+            (Some(State::Changed), Some(second.key()), Some(first.key()), 0)
+        );
+        assert_eq!(install(&s, &address, "bravo6").await.unwrap_err(), "The catalog's key has changed: accept the new one first");
+        // nothing was downloaded, what is installed goes on, and it was told once
+        assert_eq!(server.asked(), ["/catalog.json"; 4]);
+        assert!(Arc::ptr_eq(&running, &s.extensions.of("bravo6").unwrap()) && updates_itself(&s, &running));
+        let warning = format!(
+            "catalog_changed: {address} has another key, which isn't signed with the one before. Nothing is installed from it until you accept the new key under Settings › Extensions."
+        );
+        assert_eq!(told(&s)[1..], [warning.as_str()]);
+        assert_eq!((crate::notify::group("catalog_changed"), crate::notify::group("catalog_key")), (Some("problems"), None));
+
+        // not the one that was looked at any more
+        publish(&third, json!([]), "1.1.0");
+        let accept = async |key: Option<&Author>| super::accept(&s, &address, key.map(Author::key).as_deref()).await;
+        for shown in [Some(&second), None] {
+            assert_eq!(accept(shown).await.unwrap_err(), "The catalog has another key by now: compare it again");
+        }
+        assert_eq!(super::accept(&s, "https://example.com/x", None).await.unwrap_err(), NOT_LISTED);
+        assert_eq!(look(&s, &address).await.state, Some(State::Changed));
+        accept(Some(&third)).await.unwrap();
+        install(&s, &address, "bravo6").await.unwrap();
+        assert_eq!((version(&s, "bravo6").as_str(), told(&s).len()), ("1.1.0", 3));
+
+        // a change that is signed is taken over, over several steps, too
+        publish(&first, json!([second.hands_over(&first), third.hands_over(&second)]), "1.2.0");
+        install(&s, &address, "bravo6").await.unwrap();
+        assert_eq!(told(&s)[3..], [format!("catalog_key: {address} has a new key, signed with the one before: {}", first.key())]);
+        // from then on only that one counts
+        publish(&third, json!([]), "1.3.0");
+        assert_eq!(look(&s, &address).await.state, Some(State::Changed));
+        assert_eq!(told(&s)[4..], [warning.as_str()]);
+
+        let unsigned = json!([{ "id": "bravo6", "versions": [server.release("bravo6", "1.3.0", "x")] }]);
+        server.list(&s, unsigned);
+        let shelf = look(&s, &address).await;
+        assert_eq!((shelf.state, shelf.key, shelf.remembered), (Some(State::Changed), None, Some(first.key())));
+        assert!(told(&s)[5].starts_with(&format!("catalog_changed: {address} has no key any more. ")), "{:?}", told(&s));
+        accept(None).await.unwrap();
+        install(&s, &address, "bravo6").await.unwrap();
+        assert_eq!((look(&s, &address).await.state, version(&s, "bravo6").as_str()), (Some(State::Unsigned), "1.3.0"));
+        // should it get one again, that is its first
+        publish(&second, json!([]), "1.4.0");
+        assert_eq!(look(&s, &address).await.state, Some(State::Signed));
+        assert_eq!(told(&s)[6..], [format!("catalog_key: Remembered the key of {address}: {}", second.key())]);
+    }
+
+    #[tokio::test]
+    async fn a_key_that_cant_be_remembered_isnt_trusted() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let address = server.list(&s, json!([]));
+        server.put("/catalog.json", json!({ "name": "Tests", "key": Author::new().key() }).to_string());
+        s.db.lock().unwrap().pragma_update(None, "query_only", true).unwrap();
+        let shelf = look(&s, &address).await;
+        assert!(shelf.error.is_some() && shelf.state.is_none(), "{shelf:?}");
+    }
+
+    #[tokio::test]
+    async fn an_older_version_never_replaces_a_newer_one() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let anna = Author::new();
+        let publish = |version: &str| {
+            let release = anna.signs("charlie6", server.release("charlie6", version, version));
+            server.put(
+                "/catalog.json",
+                json!({ "name": "Tests", "key": anna.key(), "extensions": [{ "id": "charlie6", "versions": [release] }] }).to_string(),
+            );
+        };
+        let address = server.list(&s, json!([]));
+        publish("1.10.0");
+        install(&s, &address, "charlie6").await.unwrap();
+        publish("1.9.0");
+        assert_eq!(install(&s, &address, "charlie6").await.unwrap_err(), "The catalog only has an older version: 1.9.0");
+        // the same one, written in another way
+        publish("1.10");
+        install(&s, &address, "charlie6").await.unwrap();
+        assert_eq!(version(&s, "charlie6"), "1.10.0");
+    }
+
+    #[tokio::test]
+    async fn an_automatic_update_waits_until_the_version_is_known_for_some_days() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let first = server.release("delta6", "1.0.0", "x");
+        let address = server.list(&s, json!([{ "id": "delta6", "versions": [first] }]));
+        install(&s, &address, "delta6").await.unwrap();
+        switch(&s, "delta6", true);
+        let publish = |program: &str| {
+            server.list(&s, json!([{ "id": "delta6", "versions": [first, server.release("delta6", "1.1.0", program)] }]));
+            server.asked();
+        };
+        // the daily look, `days` after the last one
+        let after = async |days: i64| {
+            if let Some((what, at)) = s.setting("extension_seen_delta6").as_deref().and_then(|seen| seen.split_once(' ')) {
+                s.set_setting("extension_seen_delta6", &format!("{what} {}", at.parse::<i64>().unwrap() - days * 86400)).unwrap();
+            }
+            super::check_updates(&s).await;
+            server.asked()
+        };
+        publish("can't start");
+        assert_eq!(after(0).await, ["/catalog.json"]);
+        assert_eq!(told(&s), ["extension_update: DELTA6 has an update to 1.1.0"]);
+        assert_eq!(after(2).await, ["/catalog.json"]);
+        // another program under the same number is another version
+        publish("can't start either");
+        assert_eq!((after(2).await.len(), after(2).await.len()), (1, 1));
+        // the version is tried, and as it doesn't work, that shows
+        assert_eq!(after(1).await, ["/catalog.json", "/delta6-1.1.0"]);
+        assert!(told(&s)[1].starts_with("extension_failed: DELTA6 stays at 1.0.0"), "{:?}", told(&s));
+
+        // nobody has to wait who asks for it
+        server.list(&s, json!([{ "id": "delta6", "versions": [first, server.release("delta6", "1.2.0", "x")] }]));
+        install(&s, &address, "delta6").await.unwrap();
+        assert_eq!(version(&s, "delta6"), "1.2.0");
+    }
+
+    #[test]
+    fn a_backup_adds_keys_and_replaces_none() {
+        let s = crate::test_state();
+        let [ours, theirs] = std::array::from_fn(|_| Author::new().key());
+        set_for(&s, KEYS, "https://github.com/anna/x", Some(&ours)).unwrap();
+        let saved = json!({
+            "https://github.com/anna/x": theirs, "github.com/bea/x/": theirs, "https://github.com/carl/x": "", "https://github.com/dora/x": "ed25519:abc",
+            "http://example.com/x": theirs,
+        });
+        restore_keys(&s, &BTreeMap::from([(KEYS.to_string(), saved.to_string())])).unwrap();
+        let expected = [("https://github.com/anna/x", ours.as_str()), ("https://github.com/bea/x", &theirs)];
+        assert_eq!(by_address(&s, KEYS), expected.map(|(address, key)| (address.into(), key.into())).into());
+        for damaged in ["[]", "nonsense"] {
+            restore_keys(&s, &BTreeMap::from([(KEYS.to_string(), damaged.to_string())])).unwrap();
+        }
+        assert_eq!(by_address(&s, KEYS).len(), 2);
     }
 
     #[tokio::test]
@@ -815,26 +1495,74 @@ mod tests {
         assert_eq!((mixed.extensions[0].name.as_str(), mixed.extensions[0].version.as_deref()), ("ECHO1", Some("1.0.0")));
     }
 
-    #[tokio::test]
-    #[ignore = "runs python"]
-    async fn installs_what_the_documented_script_publishes() {
-        let (s, server) = (crate::test_state(), Server::start().await);
+    /// An author's folder as docs/extensions.md has it, whose program is on the server, too; it and the program. The extension has
+    /// an `id` of its own, as the other tests' demo is in the same table.
+    fn authors_folder(id: &str, server: &Server) -> (PathBuf, Vec<u8>) {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/examples");
-        let dir = crate::test_path("published");
+        let dir = crate::test_path(&format!("published-{id}"));
         std::fs::create_dir_all(dir.join("dist")).unwrap();
-        // under an id of its own, as the other tests' demo is in the same table
-        let read = |file: &str| std::fs::read_to_string(examples.join(file)).unwrap().replace("demo", "paper");
+        let read = |file: &str| std::fs::read_to_string(examples.join(file)).unwrap().replace("demo", id);
         std::fs::write(dir.join("catalog.json"), read("catalog/catalog.json")).unwrap();
         let example: Value = serde_json::from_str(&read("demo/installed.json")).unwrap();
         std::fs::write(dir.join("manifest.json"), example["manifest"].to_string()).unwrap();
         let program = std::fs::read(examples.join("demo/1.0.0/program")).unwrap();
         std::fs::write(dir.join("dist/any"), &program).unwrap();
         server.put("/files/any", program.clone());
+        (dir, program)
+    }
+
+    /// Runs the documented script there, with a yes to what it asks; whether it did it.
+    fn publishes(dir: &Path, version: &str, args: &[&str]) -> bool {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/examples/catalog/publish.py").canonicalize().unwrap();
+        let mut python = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" });
+        python.arg(script).args(args).current_dir(dir).env("CHANGES", format!("New in {version}\r\n")).env("KEY_PASSWORD", "of a test");
+        let mut running = python.stdin(std::process::Stdio::piped()).spawn().unwrap();
+        // one that asks nothing may have ended by now
+        let _ = std::io::Write::write_all(&mut running.stdin.take().unwrap(), b"y\n");
+        running.wait().unwrap().success()
+    }
+
+    #[tokio::test]
+    #[ignore = "runs python and openssl"]
+    async fn accepts_what_the_documented_script_signs() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let (dir, _) = authors_folder("papyrus", &server);
+        let files = format!("{}/files", server.base);
+        let address = server.list(&s, json!([]));
+        let publish = || server.put("/catalog.json", std::fs::read(dir.join("catalog.json")).unwrap());
+        for key in ["first.pem", "second.pem"] {
+            assert!(publishes(&dir, "", &["new-key", key]));
+            assert!(std::fs::read_to_string(dir.join(key)).unwrap().contains("ENCRYPTED"));
+        }
+        assert!(!publishes(&dir, "", &["new-key", "first.pem"]), "it was there");
+        assert!(publishes(&dir, "1.0.0", &["1.0.0", &files, "dist", "first.pem"]));
+        publish();
+        install(&s, &address, "papyrus").await.unwrap();
+        let shelf = look(&s, &address).await;
+        assert_eq!((shelf.state, shelf.remembered, version(&s, "papyrus").as_str()), (Some(State::Signed), None, "1.0.0"));
+
+        // from here on it takes a signature, of this key
+        assert!(
+            !publishes(&dir, "1.1.0", &["1.1.0", &files, "dist"]) && !publishes(&dir, "1.1.0", &["1.1.0", &files, "dist", "second.pem"])
+        );
+        assert!(publishes(&dir, "", &["change-key", "first.pem", "second.pem"]));
+        publish();
+        let shelf = look(&s, &address).await;
+        assert_eq!((shelf.state, shelf.extensions[0].version.as_deref()), (Some(State::Signed), Some("1.0.0")));
+        assert_eq!(told(&s)[1..], [format!("catalog_key: {address} has a new key, signed with the one before: {}", shelf.key.unwrap())]);
+        assert!(publishes(&dir, "1.1.0", &["1.1.0", &files, "dist", "second.pem"]));
+        publish();
+        install(&s, &address, "papyrus").await.unwrap();
+        assert_eq!(version(&s, "papyrus"), "1.1.0");
+    }
+
+    #[tokio::test]
+    #[ignore = "runs python"]
+    async fn installs_what_the_documented_script_publishes() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let (dir, program) = authors_folder("paper", &server);
         for version in ["1.0.0", "1.1.0", "1.1.0"] {
-            let script = examples.join("catalog/publish.py").canonicalize().unwrap();
-            let mut python = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" });
-            python.arg(script).args([version, &format!("{}/files", server.base), "dist"]).current_dir(&dir);
-            assert!(python.env("CHANGES", format!("New in {version}\r\n")).status().unwrap().success());
+            assert!(publishes(&dir, version, &[version, &format!("{}/files", server.base), "dist"]));
         }
         let published: Value = serde_json::from_slice(&std::fs::read(dir.join("catalog.json")).unwrap()).unwrap();
         let address = server.list(&s, published["extensions"].clone());
@@ -1287,7 +2015,7 @@ mod tests {
         install(&other, &address, "xray1").await.unwrap();
         let restore = |saved: &BTreeMap<String, String>| {
             other.set_settings(&super::super::restored(&other, saved)).unwrap();
-            super::super::use_restored(&other).unwrap();
+            super::super::use_restored(&other, saved).unwrap();
         };
         restore(&theirs);
         assert!(!on(&other) && other.setting(CATALOGS).is_some());
