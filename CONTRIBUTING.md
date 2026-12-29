@@ -26,7 +26,7 @@ Pull requests are squashed into one commit named after their title. The titles f
 | `feat: …` | something new for the people who use Tapedeck | minor version, 1.2.0 → 1.3.0 |
 | `fix: …`, `perf: …` | a fix, something faster | patch version, 1.2.0 → 1.2.1 |
 | `feat!: …`, `fix!: …` | a change that breaks an existing setup | major version, 1.2.0 → 2.0.0 (before 1.0, minor) |
-| `deps: …` | an update of something Tapedeck ships | patch version |
+| `revert: …`, `deps: …` | something taken back, an update of something Tapedeck ships | patch version |
 | `docs: …`, `refactor: …`, `style: …`, `test: …`, `build: …`, `ci: …`, `chore: …` | anything else | not in the changelog |
 
 An area in parentheses is optional: `fix(player): keep the volume between recordings`. Write the title for someone who reads the changelog and doesn't know the code.
