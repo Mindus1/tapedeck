@@ -6,13 +6,18 @@ Guidance for coding agents in this repository.
 
 Tapedeck records Twitch, YouTube and Kick live streams, other sites through Streamlink and yt-dlp, and more services through extensions: a Rust backend (`backend/`, axum + rusqlite) that polls each platform and runs `streamlink`/`ffmpeg`, and a Next.js UI (`web/`: one folder per page under `app/`, built from `app/_components/`). In production Next is a **static export** served by the Rust binary: one process, one port.
 
-## Before any change
+## Furēmu
 
-Nothing in this repository is changed with a coding agent until these skills are installed. If one is missing, stop: the user installs it by hand or has the agent do it (the commands are Claude Code's; in a shell, `claude plugin marketplace add …` and `claude plugin install …` replace the slash commands).
+Tapedeck always follows [Furēmu](https://github.com/Mindus1/furemu), the design system and handbook that all of Mindus' apps share. Read `docs/furemu.md` first; this file has only what is Tapedeck's own.
 
-- [humanizer](https://github.com/blader/humanizer): `/plugin marketplace add blader/humanizer`, then `/plugin install humanizer@humanizer`
-- [unslop](https://github.com/heydamir/unslop): `git clone https://github.com/heydamir/unslop`, then `mkdir -p ~/.claude/skills && cp -r unslop/skills/unslop ~/.claude/skills/`
-- [superpowers](https://github.com/obra/superpowers): `/plugin marketplace add obra/superpowers-marketplace`, then `/plugin install superpowers@superpowers-marketplace`
+@docs/furemu.md
+
+Tapedeck is older than Furēmu and a web app, so this counts instead:
+
+- **Look:** Tapedeck's own, in [`docs/design.md`](docs/design.md): its tokens, sizes, corners and pieces. No frame, no sheet, and the user can pick the accent. Furēmu's rules for behavior, focus, loading, errors and words hold here too.
+- **Commands and code:** those below. What is said there about GPUI, `themes/`, `check.sh` and installers is for desktop apps.
+- **Git hooks:** there are none, so don't set `core.hooksPath`. GitHub's rules protect `main` here.
+- **Skills:** nothing in this repository is changed with a coding agent until humanizer, unslop and superpowers are installed. If one is missing, stop: the user installs it, or has the agent do it. [How](https://github.com/Mindus1/furemu/blob/main/docs/engineering/agents.md#skills).
 
 ## Commands
 
@@ -39,10 +44,7 @@ pnpm exec playwright install --only-shell chromium   # once, after installing or
 
 ## Branches and releases
 
-- `main` can be released at any time. Work happens on short-lived branches cut from it, each merged back through a pull request that is squashed into one commit. No version branches, no release candidates.
-- A pull request's title is a [Conventional Commit](CONTRIBUTING.md#pull-requests) (`feat:`, `fix:` …), written for whoever reads the changelog: the changelog and the next version number come from it. Nobody edits version numbers or `CHANGELOG.md` by hand.
-- Release Please keeps a pull request open with the next release; merging it publishes the release and the image. Every change to `main` publishes the `edge` image. Details: `docs/development.md`.
-- No commit and no pull request names an AI tool as author, co-author or generator: no `Co-Authored-By` trailer, no "Generated with" line. A check refuses them.
+- Every change to `main` publishes the `edge` image; merging the release pull request publishes the release and its image. Details: [Development](docs/development.md#releases), titles: [Contributing](CONTRIBUTING.md#pull-requests).
 - Actions are pinned to commit SHAs with the tag in a comment.
 
 When the user names a milestone to implement:
@@ -144,30 +146,13 @@ Go through all steps without stopping to ask: merge each pull request only once 
 
 The design system is [`docs/design.md`](docs/design.md): tokens in `web/app/globals.css`, shared pieces in `web/app/_components/ui.tsx`, icons in `icons.tsx`. Read it before UI work. A new pattern goes into `ui.tsx` and the document, not inline on a page.
 
-- **Shared pieces first.** Buttons, fields, panels, dialogs, popovers, links, chips, key caps, progress bars, skeletons and spinners come from `ui.tsx`; no page writes their classes out again.
-- **Tokens only.** Colors and the two shadows (`shadow-sm` for a control's moving part, `shadow-pop` for what floats; a dialog has its backdrop) come from `globals.css`. No raw palette colors, no one-off values.
-- **Monospace is for code-like text:** paths, URLs, templates, commands, IDs, logs. Times, counts and key names use the UI font; digits are tabular everywhere.
-- **Icons** are drawn through `Icon` in `icons.tsx`: 24 grid, 1.75 stroke, round caps; a solid icon is the same outline filled. Sizes: `size-4`, `size-3.5` inside `text-xs` controls, `size-5` in the player bar and the mobile tab bar. One icon per meaning, and an icon-only control has an `aria-label`. The logo and the platform marks are the only other shapes.
-- **Nothing decorative.** No gradients, glows, blur, hover rings or extra shadows, and nothing that loops unless something is live. A border, shadow or color has to mean something.
-- **Radius by role:** key caps `rounded`, chips and badges `rounded-md`, controls and list rows `rounded-lg`, floating panels and boxes inside a card `rounded-xl`, cards and dialogs `rounded-2xl`. Nested, the inner radius is the outer radius minus the padding between them, as long as that padding is smaller than the outer radius.
-- **Contrast:** text 4.5:1, shapes and icons that carry state 3:1, in both themes (`tests/unit/contrast.test.ts` checks the tokens). Text is never dimmed with opacity; disabled is `opacity-50` on `fg` text, never stacked.
-- **Align by eye.** Center what looks centered, not its box: the play triangle sits right of the middle, the icon's side of a button has less padding. A nudge gets a comment saying what it corrects.
-- **Loading.** Whatever waits for data shows a skeleton in the shape of what comes, after 200 ms; never a blank area or an empty state. A control shows its action running (`ActionButton`).
-- **Motion is feedback.** What appears fades in, with a slight scale (dialogs) or rise (toasts, the save bar); menus only fade, so they don't move under the pointer, `ease-out`, 150 ms for feedback and 200 ms for entering; only color, opacity and transform animate, and `prefers-reduced-motion` turns it off.
-
 ## Code style
 
-- Comments explain *why*, never restate the code. No doc comments that repeat a signature, no change-log comments, no section banners.
-- No speculative abstractions, options, unused parameters, placeholder code or defensive checks for impossible states.
-- Small functions, intention-revealing names, decision logic pure and apart from I/O. Reuse what exists (`parse_channel`, `display_name`, `Schedule::wants`, `api()`, `button`, `ActionButton`, `ConfirmButton`, `Filter`).
+- Reuse what exists (`parse_channel`, `display_name`, `Schedule::wants`, `api()`, `button`, `ActionButton`, `ConfirmButton`, `Filter`). No defensive checks for impossible states.
 - Docs change only with behavior or setup. README is the short version; details in `docs/` (`api.md` lists every endpoint: keep it current).
-- Keep prose short, in code, commits and docs.
 
 ## Working in this repo
 
-- Answer the user concisely.
-- Analyze an issue in the code first: find its cause before changing anything.
-- Just do the job: don't stop to ask what this file or a sensible default already settles.
 - Next.js is v16: read `web/node_modules/next/dist/docs/` before writing Next code (`web/AGENTS.md`).
 - A running Tapedeck (compose service `tapedeck`) may be recording real streams. Don't rebuild, restart or send mutating API calls to it unless asked; test in a separate container (other tag, port, config and recordings, a DB copy with `schedules` cleared).
 - After a UI change, look at the whole page in a browser at 1920x1080, not just the changed spot, in light and dark and in its loading state (delay `/api/**` with `page.route`): fix misalignment, uneven spacing, wrapping text and unclear labels within the change, mention bigger issues. Screenshots go to `.playwright-mcp/`; close the browser afterwards.
