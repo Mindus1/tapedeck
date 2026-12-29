@@ -42,6 +42,7 @@ mod extensions;
 mod recordings;
 pub mod schedules;
 mod settings;
+mod shares;
 mod stats;
 pub mod system;
 pub mod vods;
@@ -51,6 +52,7 @@ pub use recordings::gaps_of;
 use recordings::*;
 use schedules::*;
 use settings::*;
+use shares::*;
 use stats::*;
 use system::*;
 use vods::*;
@@ -107,7 +109,7 @@ fn router() -> Router<St> {
         .route("/history/{id}/live.m3u8", get(live_playlist))
         .route("/history/{id}/play-link", post(create_play_link))
         .route("/shares", get(list_shares).post(create_share))
-        .route("/shares/{id}", delete(delete_share))
+        .route("/shares/{id}", put(edit_share).delete(delete_share))
         .merge(play_routes())
         .route("/history/{id}/skip-fetch", post(skip_fetch))
         .route("/history/{id}/stop-converting", post(stop_converting))
@@ -221,6 +223,13 @@ fn play_routes() -> Router<St> {
         .route("/play/{token}/subtitles.vtt", get(play_subtitles))
         .route("/play/{token}/live.m3u8", get(play_live))
         .route("/play/{token}/segments/{part}/{name}", get(play_segment))
+        .route("/play/{token}/unlock", post(play_unlock))
+        .route("/play/{token}/clips/{id}", get(play_clip))
+        .route("/play/{token}/chat", get(play_chat))
+        .route("/play/{token}/chat/search", get(play_chat_find))
+        .route("/play/{token}/chat/badges", get(play_badges))
+        .route("/play/{token}/heatmap", get(play_heatmap))
+        .route("/play/{token}/transcript", get(play_transcript))
         .layer(axum::middleware::from_fn(open_to_other_origins))
 }
 
@@ -938,10 +947,12 @@ pub(crate) mod tests {
             setup[key] = json!(value);
             setup
         };
-        let links = || crate::one::<i64>(&s, "SELECT COUNT(*) FROM play_links");
+        let links = || crate::one::<i64>(&s, "SELECT (SELECT COUNT(*) FROM play_links) + (SELECT COUNT(*) FROM shares)");
         crate::seed(
             &s,
-            "INSERT INTO play_links(token_hash, history_id, expires_at, shared) VALUES ('mpv', 1, 9e9, 0), ('aunt', 1, 9e9, 1)",
+            "INSERT INTO play_links(token_hash, history_id, expires_at) VALUES ('mpv', 1, 9e9);
+             INSERT INTO shares(id, token_hash, boxes, created_at) VALUES (1, 'aunt', '', 1);
+             INSERT INTO share_items(share_id, position, history_id) VALUES (1, 0, 1)",
         );
         // nobody it let in can have made these yet
         assert_eq!((set(with("client_id", "tape"), &admin).await, links()), (StatusCode::OK, 2));

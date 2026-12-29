@@ -255,6 +255,7 @@ export type HistoryEntry = {
   // admins only: whether anyone starred it (which keeps it from cleanup), and anyone but the asker
   starred_by_anyone?: boolean;
   starred_by_others?: boolean;
+  shares?: number; // admins only: how many share links open it or one of its clips
   deleted_at: number | null; // in the trash since
   source_gone_at: number | null; // its YouTube video or its Twitch or Kick VOD is gone since: this is the only copy
   profile_image_url: string | null;
@@ -301,26 +302,58 @@ export type Clip = {
   id: number;
   start: number;
   end: number;
-  file: string;
   name: string;
   bytes: number | null;
   outside?: boolean; // set by the watch page: the recording was trimmed or split since and no longer has this range
 };
 
-// What a shared link opens (/play/{token}/info): a recording, or one clip of it (its name is "" when nobody named it).
-export type ShareInfo = {
+// A recording, or one of its clips, that a share link opens.
+export type ShareItem = {
+  history_id: number;
+  clip_id: number | null;
   title: string | null;
-  channel: string;
+  display_name: string;
   started_at: number;
-  // null while the recording still runs
-  length: number | null;
-  clip: { name: string } | null;
-  subtitles: boolean;
-  expires_at: number;
+  trashed: boolean; // left out of the link until it is restored
+  clip_name: string | null;
+  clip_range: [start: number, end: number] | null; // where the clip is in the recording's video
 };
 
-// A shared link that still works, as /shares lists it: its token isn't kept, so only its target and dates.
-export type ShareLink = { id: number; clip_id: number | null; clip_name: string | null; created_at: number; expires_at: number };
+// A share link that still works, as /shares lists it.
+export type ShareLink = {
+  id: number;
+  token: string | null; // what opens it; not known of a link made before it was kept
+  note: string;
+  password: boolean;
+  download: boolean;
+  boxes: string[]; // what it shows beside the video (_lib/shares.ts)
+  created_at: number;
+  expires_at: number | null; // null: never
+  opens: number;
+  opened_at: number | null;
+  items: ShareItem[];
+};
+
+// A video of a share link: a recording, or one clip of it (its name is "" when nobody named it).
+type SharedVideo = { title: string | null; channel: string; started_at: number; length: number | null; clip: { name: string } | null };
+
+// What a share link opens (/play/{token}/info): one of its videos with what is shown beside it, and which others there are.
+// `/play/{token}.{id}/…` is about the one with that id.
+export type ShareInfo = SharedVideo & {
+  item: number;
+  items: (SharedVideo & { id: number })[];
+  subtitles: boolean;
+  download: boolean;
+  expires_at: number | null;
+  login: string;
+  user_id: string | null;
+  services: Service[]; // those its chat and gaps can be from, with what the page shows of them
+  stream_secs: number; // how long the stream went on, gaps included, which its viewers and gaps go by
+  chat: boolean; // whether it is shared, not whether there is any
+  highlights: boolean;
+  transcript: boolean;
+  clips: Clip[];
+} & Pick<HistoryDetail, "chapters" | "titles" | "viewers" | "gaps" | "summary">;
 
 // A moment clearly more people than usual wrote in chat at once: the burst is `from`–`to` in the video, `at` (a little
 // before it) is where to watch from, `strength` how many times busier than usual chat was.

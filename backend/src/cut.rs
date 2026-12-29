@@ -122,7 +122,7 @@ pub fn apply(db: &Connection, id: i64, cut: &Cut, plan: &Plan, bytes: i64, secon
     db.execute("DELETE FROM watch_progress WHERE history_id = ?1 AND position <= ?2", params![second, cut.at()])?;
     // moved, not copied: a clip is one file, and its share links open it only through its own recording
     db.execute("UPDATE clips SET history_id = ?2 WHERE history_id = ?1 AND start >= ?3", params![id, second, cut.at()])?;
-    db.execute("UPDATE play_links SET history_id = ?1 WHERE clip_id IN (SELECT id FROM clips WHERE history_id = ?1)", [second])?;
+    db.execute("UPDATE share_items SET history_id = ?1 WHERE clip_id IN (SELECT id FROM clips WHERE history_id = ?1)", [second])?;
     keep_after(db, second, cut, range, second_bytes)?;
     keep_before(db, id, cut, plan.first, bytes)?;
     Ok(Some(second))
@@ -1019,8 +1019,8 @@ mod tests {
         let db = seeded();
         db.execute_batch(
             "INSERT INTO stars(viewer, history_id) VALUES ('admin', 1), ('viewer', 1);
-             INSERT INTO play_links(token_hash, history_id, clip_id, shared, expires_at) VALUES ('recording', 1, NULL, 1, 9), ('player', 1, NULL, 0, 9),
-                ('clip 1', 1, 1, 1, 9), ('clip 3', 1, 3, 1, 9);
+             INSERT INTO play_links(token_hash, history_id, expires_at) VALUES ('player', 1, 9);
+             INSERT INTO share_items(share_id, position, history_id, clip_id) VALUES (1, 0, 1, NULL), (1, 1, 1, 1), (1, 2, 1, 3);
              INSERT INTO jobs(kind, history_id, created_at, updated_at) VALUES ('split', 1, 0, 0);
              INSERT INTO recording_parts(history_id, idx, dir, started_at) VALUES (1, 1, 'p1', 1000);",
         )
@@ -1045,7 +1045,8 @@ mod tests {
         assert_eq!(watched(&db, 2), ["viewer 2470.0 8"]);
         let by_recording = |table, what| rows(&db, &format!("SELECT history_id || ' ' || {what} FROM {table} ORDER BY history_id, {what}"));
         assert_eq!(by_recording("stars", "viewer"), ["1 admin", "1 viewer", "2 admin", "2 viewer"]);
-        assert_eq!(by_recording("play_links", "token_hash"), ["1 clip 1", "1 player", "1 recording", "2 clip 3"]);
+        assert_eq!(by_recording("play_links", "token_hash"), ["1 player"]);
+        assert_eq!(by_recording("share_items", "COALESCE(clip_id, 'whole')"), ["1 1", "1 whole", "2 3"]);
         assert_eq!(by_recording("jobs", "kind"), ["1 split"]);
         assert_eq!(by_recording("recording_parts", "dir"), ["1 p1"]);
     }
@@ -1097,6 +1098,7 @@ mod tests {
         let untouched = [
             ("activity", "what happened to the recording before stays true of it"),
             ("jobs", "a cut waits until the recording has no other, and its own goes on with the first half"),
+            ("play_links", "a player's link opens whatever the recording's file is, for some hours"),
             ("recording_parts", "only read until the recording is saved"),
         ];
         let db = crate::db::test_db();
@@ -1104,7 +1106,7 @@ mod tests {
             &db,
             "SELECT m.name FROM sqlite_master m, pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'history_id' ORDER BY m.name",
         );
-        let mut known: Vec<&str> = SHARED.into_iter().chain(["clips", "play_links"]).chain(untouched.map(|(table, _)| table)).collect();
+        let mut known: Vec<&str> = SHARED.into_iter().chain(["clips", "share_items"]).chain(untouched.map(|(table, _)| table)).collect();
         known.sort_unstable();
         assert_eq!(tables, known);
     }

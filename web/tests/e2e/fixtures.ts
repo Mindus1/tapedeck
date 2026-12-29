@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { SHARE_BOXES } from "../../app/_lib/shares";
 
 // this worker's backend (playwright.config.ts starts one for each)
 const WORKER = Number(process.env.TEST_PARALLEL_INDEX);
@@ -182,9 +183,11 @@ export const job = (id: number, kind: string, more: object = {}) => ({
   cost_usd: 0, not_before: 0, updated_at: 0, encoding: null, percent: null, bytes_per_sec: null, queue: "files", ...more,
 });
 
-// a week-long link to recording `history` or one of its clips
-export const shareToken = async (page: Page, history: number, clip?: number) =>
-  (await (await page.request.post("/api/shares", { data: { history, clip, days: 7 } })).json()).token as string;
+// a week-long link to recording `history` or one of its clips, which shows everything unless `more` says otherwise
+export const shareToken = async (page: Page, history: number, clip?: number, more: object = {}) => {
+  const data = { items: [{ history, clip }], expires_at: Math.floor(Date.now() / 1000) + 7 * 86400, boxes: SHARE_BOXES, ...more };
+  return (await (await page.request.post("/api/shares", { data })).json()).token as string;
+};
 
 // where the watch page plays a seeded recording from: its range says which file it is, since a cut replaces it
 export const mediaSrc = (id: number) => `/api/history/${id}/media?v=1790000000-1790000600-0`;

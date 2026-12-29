@@ -663,6 +663,9 @@ export function BarePlayer({
   subtitles,
   autoPlay,
   className = "",
+  videoRef: given,
+  onPosition,
+  onEnded,
   onError,
 }: {
   src: string;
@@ -670,10 +673,14 @@ export function BarePlayer({
   subtitles?: string;
   autoPlay?: boolean;
   className?: string;
+  videoRef?: RefObject<HTMLVideoElement | null>; // for what is beside it, which follows it (`onPosition`) and moves it
+  onPosition?: (secs: number) => void;
+  onEnded?: () => void;
   onError?: () => void;
 }) {
   const { t } = useT();
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const own = useRef<HTMLVideoElement>(null);
+  const videoRef = given ?? own;
   const root = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLTrackElement>(null);
   const menuId = useId();
@@ -730,8 +737,10 @@ export function BarePlayer({
         onTimeUpdate={(e) => {
           if (bar.resume.current) return;
           setTime(e.currentTarget.currentTime);
+          onPosition?.(e.currentTarget.currentTime);
           update(e.currentTarget);
         }}
+        onEnded={onEnded}
         onLoadedMetadata={(e) => {
           bar.goOn(e.currentTarget);
           update(e.currentTarget);

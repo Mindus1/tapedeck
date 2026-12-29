@@ -552,21 +552,56 @@ const de: Record<string, string> = {
   "This link no longer works": "Dieser Link funktioniert nicht mehr",
   "Share…": "Teilen…",
   Share: "Teilen",
+  "Share links ({n})…": "Freigaben ({n})…",
+  Shares: "Freigaben",
+  "Nothing is shared": "Nichts ist freigegeben",
+  "Share… in the menu of a recording makes a link that shows it to someone without an account. The links you made are listed here.":
+    "„Teilen…“ im Menü einer Aufnahme erstellt einen Link, der sie jemandem ohne Konto zeigt. Hier stehen alle erstellten Links.",
+  "Edit link": "Link bearbeiten",
+  "New link": "Neuer Link",
+  "Anyone who has a link can watch what it opens until it ends.": "Wer einen Link hat, kann bis zu seinem Ablauf ansehen, was er öffnet.",
+  "{name} and {n} more": "{name} und {n} weitere",
+  "Clip from {title}": "Clip aus {title}",
+  "in the trash": "im Papierkorb",
+  "In the trash: left out until it is restored": "Im Papierkorb: fehlt, bis sie wiederhergestellt ist",
   "Valid for": "Gültig für",
+  "Valid until": "Gültig bis",
+  "Until a date": "Bis zu einem Datum",
+  "Without an end": "Unbegrenzt",
+  "without an end": "unbegrenzt gültig",
+  "not opened yet": "noch nicht geöffnet",
+  "opened once, {date}": "einmal geöffnet, {date}",
+  "opened {n} times, last {date}": "{n}-mal geöffnet, zuletzt {date}",
+  "Download allowed": "Herunterladen erlaubt",
+  "Allow download": "Herunterladen erlauben",
+  "Adds a download button. Turned off, it is no copy protection: whoever can watch a video can also save it with some know-how.":
+    "Zeigt einen Knopf zum Herunterladen. Ausgeschaltet ist es kein Kopierschutz: Wer ein Video ansehen kann, kann es mit etwas Fachwissen auch speichern.",
+  "Optional. Until it is entered, the page doesn't even say what the link opens.":
+    "Optional. Bis es eingegeben ist, sagt die Seite nicht einmal, was der Link öffnet.",
+  "Internal note": "Interne Notiz",
+  "Only admins see it, for example whom the link is for.": "Sehen nur Admins, zum Beispiel für wen der Link ist.",
+  "Shown beside the video": "Neben dem Video",
+  "Chapters and titles": "Kapitel und Titel",
+  Videos: "Videos",
+  "Add a recording": "Aufnahme hinzufügen",
+  "Add a recording: search titles and channels": "Aufnahme hinzufügen: Titel und Kanäle durchsuchen",
+  "This link needs a password": "Dieser Link braucht ein Passwort",
+  Open: "Öffnen",
+  "Whoever sent you the link knows it.": "Wer dir den Link geschickt hat, kennt es.",
+  "This link needs its password": "Dieser Link braucht sein Passwort",
+  "End the share link too": "Auch die Freigabe beenden",
+  "End the {n} share links too": "Auch die {n} Freigaben beenden",
+  "A note is one line of at most 200 characters": "Eine Notiz ist eine Zeile mit höchstens 200 Zeichen",
+  "A link's end has to be in the future": "Das Ende eines Links muss in der Zukunft liegen",
+  "A link needs a recording to open": "Ein Link braucht eine Aufnahme, die er öffnet",
   "1 day": "1 Tag",
   "7 days": "7 Tage",
   "Create link": "Link erstellen",
-  Link: "Link",
-  "The link is shown only once. Anyone who has it can watch until it expires.":
-    "Der Link wird nur einmal angezeigt. Wer ihn hat, kann zusehen, bis er abläuft.",
-  "Changing a password or single sign-on, or signing out other browsers, ends every link.":
-    "Wer ein Passwort oder das Single Sign-on ändert oder andere Browser abmeldet, beendet damit alle Links.",
   "Active links": "Aktive Links",
   "Whole recording": "Ganze Aufnahme",
   "Created {date}": "Erstellt {date}",
   "valid until {date}": "gültig bis {date}",
   Revoke: "Widerrufen",
-  "A link is valid for 1, 7 or 30 days": "Ein Link gilt 1, 7 oder 30 Tage",
   "Only saved recordings can be shared": "Nur gespeicherte Aufnahmen lassen sich teilen",
   "Link not found": "Link nicht gefunden",
   "Clip not found": "Clip nicht gefunden",
@@ -574,8 +609,8 @@ const de: Record<string, string> = {
   "No device is waiting with this code": "Kein Gerät wartet mit diesem Code",
   "Too many wrong codes. Try again in 10 minutes.": "Zu viele falsche Codes. Versuch es in 10 Minuten noch einmal.",
   "No such device": "Dieses Gerät gibt es nicht",
-  "Without an admin password, anyone who gets this link can open the rest of Tapedeck too. Set one under {settings}.":
-    "Ohne Admin-Passwort kann jeder, der diesen Link bekommt, auch den Rest von Tapedeck öffnen. Setz eins unter {settings}.",
+  "Without an admin password, anyone who gets a link can open the rest of Tapedeck too. Set one under {settings}.":
+    "Ohne Admin-Passwort kann jeder, der einen Link bekommt, auch den Rest von Tapedeck öffnen. Setz eins unter {settings}.",
   "Nobody else can open a link to this computer's own address. Open Tapedeck by its network address to share it.":
     "Einen Link auf die eigene Adresse dieses Computers kann niemand sonst öffnen. Öffne Tapedeck über seine Netzwerkadresse, um ihn zu teilen.",
   "This file can't be played in the browser. Download it, or watch it in mpv.":
@@ -1194,8 +1229,8 @@ const de: Record<string, string> = {
     "Ein anderer Tab ist noch mit den Benachrichtigungen dieses Geräts beschäftigt",
   "The push service refused the message": "Der Push-Dienst hat die Nachricht abgelehnt",
 
-  "A password is needed to open this app. Changing one ends all shared links, and the notifications on every device, this one too.":
-    "Zum Öffnen dieser App ist ein Passwort nötig. Wer eines ändert, beendet damit alle geteilten Links und die Benachrichtigungen auf allen Geräten, auch auf diesem.",
+  "A password is needed to open this app. Changing one ends all links for players, and the notifications on every device, this one too.":
+    "Zum Öffnen dieser App ist ein Passwort nötig. Wer eines ändert, beendet damit alle Links für Player und die Benachrichtigungen auf allen Geräten, auch auf diesem.",
   "Anyone who can reach this app can change everything and delete recordings. Set an admin password to require a login.":
     "Wer Tapedeck erreicht, kann alles ändern und Aufnahmen löschen. Setz ein Admin-Passwort, um eine Anmeldung zu verlangen.",
   "New admin password": "Neues Admin-Passwort",
@@ -1215,8 +1250,8 @@ const de: Record<string, string> = {
   "No other browser is signed in": "Kein anderer Browser ist angemeldet",
   "1 other browser is signed in": "1 weiterer Browser ist angemeldet",
   "{n} other browsers are signed in": "{n} weitere Browser sind angemeldet",
-  "For example after logging in on a borrowed device. Signing them out also signs out linked devices and ends all shared links, and the notifications on every device, this one too.":
-    "Zum Beispiel nach der Anmeldung auf einem geliehenen Gerät. Wer sie abmeldet, meldet auch verknüpfte Geräte ab und beendet alle geteilten Links und die Benachrichtigungen auf allen Geräten, auch auf diesem.",
+  "For example after logging in on a borrowed device. Signing them out also signs out linked devices and ends all links for players, and the notifications on every device, this one too.":
+    "Zum Beispiel nach der Anmeldung auf einem geliehenen Gerät. Wer sie abmeldet, meldet auch verknüpfte Geräte ab und beendet alle Links für Player und die Benachrichtigungen auf allen Geräten, auch auf diesem.",
   "Sign out other browsers": "Andere Browser abmelden",
   "Linked devices": "Verknüpfte Geräte",
   "A TV or media player app shows a code. Enter it on {page} to sign the device in.":
@@ -1270,8 +1305,8 @@ const de: Record<string, string> = {
   "Shown on the login page as “Log in with …”.": "Steht auf der Anmeldeseite als „Anmelden mit …“.",
   "Turn on single sign-on": "Single Sign-on einschalten",
   "Turn off single sign-on": "Single Sign-on ausschalten",
-  "Turning it off, or changing its provider or groups, signs out everyone it let in and ends all shared links and player links.":
-    "Wer es ausschaltet oder Anbieter oder Gruppen ändert, meldet alle ab, die es hereingelassen hat, und beendet alle geteilten Links und Player-Links.",
+  "Turning it off, or changing its provider or groups, signs out everyone it let in and ends all links for players.":
+    "Wer es ausschaltet oder Anbieter oder Gruppen ändert, meldet alle ab, die es hereingelassen hat, und beendet alle Links für Player.",
   "Single sign-on turned off": "Single Sign-on ausgeschaltet",
   "Single sign-on is off": "Single Sign-on ist ausgeschaltet",
   "The login took too long. Try again.": "Die Anmeldung hat zu lange gedauert. Versuch es noch einmal.",

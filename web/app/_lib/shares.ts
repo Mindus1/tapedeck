@@ -1,0 +1,47 @@
+import type { Heatmap, HistoryDetail, HistoryEntry, ShareItem } from "./api";
+
+// What a share link can show beside the video, in the order it is offered; the names are the server's (api/shares.rs).
+export const SHARE_BOXES = ["chat", "highlights", "chapters", "viewers", "gaps", "transcript", "subtitles", "summary", "clips"] as const;
+export type ShareBox = (typeof SHARE_BOXES)[number];
+
+// Those a recording has something for. A clip's link leaves out what is about all of the recording.
+export function boxesWith(
+  h: Pick<HistoryDetail, "chapters" | "titles" | "viewers" | "gaps" | "transcript" | "summary">,
+  heat: Pick<Heatmap, "counts" | "highlights">,
+  clips: number,
+  ofClip: boolean,
+): ShareBox[] {
+  const has: Record<ShareBox, boolean> = {
+    chat: heat.counts.some((n) => n > 0),
+    highlights: heat.highlights.length > 0,
+    chapters: h.chapters.length > 0 || h.titles.length > 1,
+    viewers: h.viewers.length > 1,
+    gaps: h.gaps.length > 0,
+    transcript: h.transcript,
+    subtitles: h.transcript && !ofClip,
+    summary: h.summary != null && !ofClip,
+    clips: clips > 0 && !ofClip,
+  };
+  return SHARE_BOXES.filter((box) => has[box]);
+}
+
+// How long a link is valid: days from now, until a date that is picked, or without an end.
+export type Span = "1" | "7" | "30" | "until" | "never";
+
+// When it ends in unix seconds, null: never. `until` is a datetime-local field's value.
+export const endsAt = (span: Span, until: string, now: number) =>
+  span === "never" ? null : span === "until" ? Math.floor(new Date(until).getTime() / 1000) : Math.floor(now) + Number(span) * 86_400;
+
+// A moment as such a field has it: local time, to the minute.
+export function localInput(secs: number) {
+  const at = new Date(secs * 1000);
+  return new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+export const shareUrl = (origin: string, token: string) => `${origin}/share#${token}`;
+
+export const itemOf = (h: Pick<HistoryEntry, "id" | "title" | "display_name" | "started_at">): ShareItem => ({
+  history_id: h.id, clip_id: null, title: h.title, display_name: h.display_name, started_at: h.started_at, trashed: false, clip_name: null, clip_range: null,
+});
+
+export const sameItem = (a: ShareItem, b: ShareItem) => a.history_id === b.history_id && a.clip_id === b.clip_id;

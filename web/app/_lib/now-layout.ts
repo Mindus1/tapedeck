@@ -16,9 +16,9 @@ export function arrange(layout: NowLayout | null): { order: NowSection[]; hidden
   };
 }
 
-// the order with `section` one place up (-1) or down (1); at either end it stays
-export function move(order: NowSection[], section: NowSection, by: -1 | 1): NowSection[] {
-  const from = order.indexOf(section);
+// the order with `item` one place up (-1) or down (1); at either end it stays
+export function move<V>(order: V[], item: V, by: -1 | 1): V[] {
+  const from = order.indexOf(item);
   const to = from + by;
   if (to < 0 || to >= order.length) return order;
   const moved = [...order];

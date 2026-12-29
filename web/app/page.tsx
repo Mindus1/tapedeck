@@ -372,12 +372,12 @@ function useNextPlannedDays(groups: ChannelGroup[]) {
 // A row of video cards; running ones count their length by the second.
 function Cards({ entries }: { entries: HistoryEntry[] }) {
   const { act } = useActions();
-  const { admin } = useShell();
+  const { admin, share } = useShell();
   const { t } = useT();
   return (
     <ul className={`animate-fade ${cardGrid}`}>
       {entries.map((h) => (
-        <RecordingCard key={h.id} h={h} menu={entryMenu(h, act, t, admin)} />
+        <RecordingCard key={h.id} h={h} menu={entryMenu(h, act, t, admin, share)} />
       ))}
     </ul>
   );

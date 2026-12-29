@@ -325,7 +325,8 @@ export function Segmented<V extends string>({
 }
 
 // A write-only value: the server only tells whether one is saved. Replace types a new one; Remove (when
-// the value may be removed) marks it to be cleared on save, with Undo until then.
+// the value may be removed) marks it to be cleared on save, with Undo until then. `readable`: what is typed can be read, as
+// it is to be told to someone.
 export function SecretField({
   label,
   saved,
@@ -334,6 +335,7 @@ export function SecretField({
   removed,
   onRemove,
   placeholder,
+  readable,
 }: {
   label: string;
   saved: boolean;
@@ -342,6 +344,7 @@ export function SecretField({
   removed?: boolean;
   onRemove?: (removed: boolean) => void;
   placeholder?: string;
+  readable?: boolean;
 }) {
   // only while the field is empty: from then on its text keeps it open, until that is saved or dropped
   const [replacing, setReplacing] = useState(false);
@@ -373,9 +376,9 @@ export function SecretField({
     <span className="flex gap-2">
       <input
         className={field}
-        type="password"
+        type={readable ? "text" : "password"}
         aria-label={label}
-        autoComplete="new-password"
+        autoComplete={readable ? "off" : "new-password"}
         autoFocus={replacing}
         placeholder={placeholder}
         value={value}
@@ -793,12 +796,12 @@ export const Spinner = ({ className = "size-4 border-2" }: { className?: string 
 
 // A list's rows while it loads: a picture, a name and a line under it. Its frame waits as long as the blocks
 // (animate-wait), so a quick answer shows no empty frame either.
-export function RowsSkeleton({ n = 3, className = "" }: { n?: number; className?: string }) {
+export function RowsSkeleton({ n = 3, className = "", picture = true }: { n?: number; className?: string; picture?: boolean }) {
   return (
     <div aria-hidden className={`animate-wait ${rows} ${panel} ${className}`}>
       {Array.from({ length: n }, (_, i) => (
         <div key={i} className="flex items-center gap-3 px-4 py-3">
-          <Skeleton className="size-8 shrink-0 rounded-full" />
+          {picture && <Skeleton className="size-8 shrink-0 rounded-full" />}
           <div className="flex-1 space-y-2 py-0.5">
             <Skeleton className="h-3.5 w-40 max-w-1/2 rounded" />
             <Skeleton className="h-3 w-64 max-w-2/3 rounded" />
@@ -858,8 +861,14 @@ export function copyText(text: string): Promise<void> {
   return copied ? Promise.resolve() : Promise.reject(new Error("This browser didn't let the text be copied"));
 }
 
-// Copies `text` and says so on itself for a moment; a browser that refuses says why through `onError`.
-export function CopyButton({ text, onError, ...props }: Omit<ComponentProps<"button">, "onClick" | "type" | "onError"> & { text: string; onError: (message: string) => void }) {
+// Copies `text` and says so on itself for a moment; a browser that refuses says why through `onError`. `of`: what it copies,
+// where every row of a list has one.
+export function CopyButton({
+  text,
+  of,
+  onError,
+  ...props
+}: Omit<ComponentProps<"button">, "onClick" | "type" | "onError"> & { text: string; of?: string; onError: (message: string) => void }) {
   const { t } = useT();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -867,9 +876,10 @@ export function CopyButton({ text, onError, ...props }: Omit<ComponentProps<"but
     const timer = setTimeout(() => setCopied(false), 2000);
     return () => clearTimeout(timer);
   }, [copied]);
+  const says = copied ? t("Copied") : t("Copy");
   return (
-    <button type="button" {...props} onClick={() => copyText(text).then(() => setCopied(true), (e: Error) => onError(e.message))}>
-      {copied ? t("Copied") : t("Copy")}
+    <button type="button" aria-label={of && `${says}: ${of}`} {...props} onClick={() => copyText(text).then(() => setCopied(true), (e: Error) => onError(e.message))}>
+      {says}
     </button>
   );
 }

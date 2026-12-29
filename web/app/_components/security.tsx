@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-import { api, type Device, type Me, type Oidc, type System } from "../_lib/api";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { api, type Device, type Me, type Oidc, type ShareLink, type System } from "../_lib/api";
 import { relativeDate } from "../_lib/format";
 import { rich, useT } from "../_lib/i18n";
 import { useLive } from "../_lib/use-live";
@@ -16,9 +16,22 @@ export function AccessSection({ me, system }: { me: Me; system: System | null })
   const { t } = useT();
   const [admin, setAdmin] = useState("");
   const [viewer, setViewer] = useState("");
+  const [shares, setShares] = useState(0);
+  const loadShares = useCallback(async () => setShares((await api<ShareLink[]>("/shares")).length), []);
+  useLive(loadShares, ["history"], 60_000, true);
+  const [keepShares, setKeepShares] = useState(false);
+  // what ends the logins asks about the share links: some may be meant to stay
+  const query = keepShares ? "?keep_shares=true" : "";
+  const endShares = shares > 0 && (
+    <label className="flex items-center gap-2 text-sm">
+      <input type="checkbox" className={checkbox} checked={!keepShares} onChange={(e) => setKeepShares(!e.target.checked)} />
+      {shares === 1 ? t("End the share link too") : t("End the {n} share links too", { n: shares })}
+    </label>
+  );
   const save = (body: { admin?: string; viewer?: string }, done: string) =>
     act(async () => {
-      await api("/security/passwords", "PUT", body);
+      await api(`/security/passwords${query}`, "PUT", body);
+      await loadShares();
       if (body.admin != null) setAdmin("");
       if (body.viewer != null) setViewer("");
       return done;
@@ -30,7 +43,7 @@ export function AccessSection({ me, system }: { me: Me; system: System | null })
       <Card title={t("Login")}>
         <p className={`-mt-2 mb-4 text-sm ${me.protected ? "text-muted" : "text-warn"}`}>
           {me.protected
-            ? t("A password is needed to open this app. Changing one ends all shared links, and the notifications on every device, this one too.")
+            ? t("A password is needed to open this app. Changing one ends all links for players, and the notifications on every device, this one too.")
             : t("Anyone who can reach this app can change everything and delete recordings. Set an admin password to require a login.")}
         </p>
         <div className={rows}>
@@ -59,6 +72,7 @@ export function AccessSection({ me, system }: { me: Me; system: System | null })
               />
             </Row>
           )}
+          {endShares && <div className="py-4">{endShares}</div>}
           {me.protected && (
             <div className="flex flex-wrap gap-2 pt-4">
               {me.viewer_password_set && (
@@ -87,7 +101,7 @@ export function AccessSection({ me, system }: { me: Me; system: System | null })
           </p>
         )}
       </Card>
-      {me.protected && <SingleSignOn />}
+      {me.protected && <SingleSignOn query={query} endShares={endShares} />}
       {me.protected && (
         <Card title={t("Signed-in browsers")}>
           <div className={rows}>
@@ -101,13 +115,16 @@ export function AccessSection({ me, system }: { me: Me; system: System | null })
                     ? t("1 other browser is signed in")
                     : t("{n} other browsers are signed in", { n: others })
               }
-              hint={others > 0 && t("For example after logging in on a borrowed device. Signing them out also signs out linked devices and ends all shared links, and the notifications on every device, this one too.")}
+              hint={others > 0 && t("For example after logging in on a borrowed device. Signing them out also signs out linked devices and ends all links for players, and the notifications on every device, this one too.")}
             >
               {others > 0 && (
-                <ConfirmButton
-                  label={t("Sign out other browsers")}
-                  onConfirm={() => act(() => api("/security/sessions", "DELETE").then(() => t("Other browsers signed out")))}
-                />
+                <div className="flex flex-wrap items-center gap-3">
+                  {endShares}
+                  <ConfirmButton
+                    label={t("Sign out other browsers")}
+                    onConfirm={() => act(() => api(`/security/sessions${query}`, "DELETE").then(loadShares).then(() => t("Other browsers signed out")))}
+                  />
+                </div>
               )}
             </Row>
           </div>
@@ -166,7 +183,7 @@ function Devices() {
 
 // Any OpenID Connect provider; its groups decide who is admin and who only watches. Only next to the admin
 // password, which stays the way in when the provider is down. Applies at once, like the passwords.
-function SingleSignOn() {
+function SingleSignOn({ query, endShares }: { query: string; endShares: ReactNode }) {
   const { act } = useActions();
   const { t } = useT();
   const [saved, setSaved] = useState<Oidc | null>(null);
@@ -183,7 +200,7 @@ function SingleSignOn() {
   }, []);
   const save = (body: Oidc | null, done: string) =>
     act(async () => {
-      const o = await api<Oidc>("/security/oidc", "PUT", body);
+      const o = await api<Oidc>(`/security/oidc${query}`, "PUT", body);
       setSaved(o);
       setForm({ ...o, client_secret: "" });
       return done;
@@ -245,9 +262,11 @@ function SingleSignOn() {
           </div>
           {on && (
             <p className="pt-4 text-xs text-muted">
-              {t("Turning it off, or changing its provider or groups, signs out everyone it let in and ends all shared links and player links.")}
+              {t("Turning it off, or changing its provider or groups, signs out everyone it let in and ends all links for players.")}
             </p>
           )}
+          {/* also turned on again: whom it lets in changes then, too */}
+          {endShares && <div className="pt-4">{endShares}</div>}
           <div className="flex flex-wrap items-center gap-2 pt-4">
             <SubmitButton className={button.primary} running={saving}>{on ? t("Save") : t("Turn on single sign-on")}</SubmitButton>
             {on && (

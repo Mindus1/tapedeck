@@ -523,7 +523,7 @@ pub(super) async fn import_settings(
     services::extension::use_restored(&s)?;
     s.changed("services");
     if !oidc.is_empty() {
-        auth::save_oidc(&s, &headers, &oidc)?;
+        auth::save_oidc(&s, &headers, &oidc, &auth::Shares::ENDED)?;
     }
     write_settings(&s, checked).await?;
     let channels = add_restored(&s, channels, left_out)?;

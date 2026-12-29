@@ -1,6 +1,6 @@
 // System tests: the parts every page shares, Now, the calendar, Activity and dialogs.
 import type { Locator, Page } from "@playwright/test";
-import { answerWith, expect, job, meAs, nextFrame, schedule, seedRecording, showTab, stubChannels, test, YOUTUBE } from "./fixtures";
+import { answerWith, expect, job, meAs, nextFrame, schedule, seedRecording, shareToken, showTab, stubChannels, test, YOUTUBE } from "./fixtures";
 
 test("every page and settings section renders without script errors", async ({ page, errors }) => {
   test.slow();
@@ -195,7 +195,7 @@ test("a long word in a title or a channel's name breaks instead of widening the 
   await expect(title).toBeVisible();
   // the card clips what is wider than it
   expect(await title.evaluate((p) => p.scrollWidth - p.clientWidth), "card").toBe(0);
-  const { token } = await (await page.request.post("/api/shares", { data: { history: id, days: 1 } })).json();
+  const token = await shareToken(page, id);
   const shared = await visitor.newPage();
   await shared.setViewportSize({ width: 390, height: 844 });
   await shared.goto(`/share#${token}`);

@@ -434,6 +434,24 @@ const STEPS: &[&str] = &[
     "CREATE TABLE channel_pages(login TEXT PRIMARY KEY, url TEXT NOT NULL);",
     // 45: finished jobs stay, a few for each recording, and Settings asks for each recording whether it has one
     "CREATE INDEX jobs_history ON jobs(history_id);",
+    // 46: share links in tables of their own (api/shares.rs), as one may open several recordings: with their token, so that
+    // they can be copied again (NULL for those made before, whose token nobody kept), and an end or none. `boxes` is what they
+    // show beside the video, comma-separated; the ones made before showed its subtitles. A link goes with its last item.
+    "CREATE TABLE shares(id INTEGER PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, token TEXT, note TEXT NOT NULL DEFAULT '',
+        password TEXT, download INTEGER NOT NULL DEFAULT 0, boxes TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER,
+        opens INTEGER NOT NULL DEFAULT 0, opened_at INTEGER);
+     CREATE TABLE share_items(id INTEGER PRIMARY KEY, share_id INTEGER NOT NULL, position INTEGER NOT NULL, history_id INTEGER NOT NULL,
+        clip_id INTEGER);
+     CREATE INDEX share_items_share ON share_items(share_id);
+     CREATE INDEX share_items_history ON share_items(history_id);
+     INSERT INTO shares(id, token_hash, boxes, created_at, expires_at)
+        SELECT rowid, token_hash, 'subtitles', COALESCE(created_at, 0), expires_at FROM play_links WHERE shared;
+     INSERT INTO share_items(share_id, position, history_id, clip_id) SELECT rowid, 0, history_id, clip_id FROM play_links WHERE shared;
+     CREATE TRIGGER share_emptied AFTER DELETE ON share_items WHEN NOT EXISTS(SELECT 1 FROM share_items WHERE share_id = OLD.share_id)
+        BEGIN DELETE FROM shares WHERE id = OLD.share_id; END;
+     DELETE FROM play_links WHERE shared;
+     ALTER TABLE play_links DROP COLUMN shared;
+     ALTER TABLE play_links DROP COLUMN clip_id;",
 ];
 
 #[cfg(test)]
@@ -626,9 +644,9 @@ mod tests {
 
     #[test]
     fn an_update_that_fails_halfway_leaves_the_database_as_it_was() {
-        let db = super::test_db();
-        // two versions back, where the last step finds what it makes there already
-        db.execute_batch("DROP TABLE channel_pages; PRAGMA user_version = 43;").unwrap();
+        // step 44 goes through, 45 finds what it makes there already
+        let db = at_version(43);
+        db.execute_batch("CREATE INDEX jobs_history ON jobs(history_id)").unwrap();
         assert!(migrate(&db).is_err());
         let left =
             "SELECT (SELECT user_version FROM pragma_user_version) || EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'channel_pages')";
@@ -661,6 +679,25 @@ mod tests {
         super::STEPS[..steps].iter().for_each(|step| db.execute_batch(step).unwrap());
         db.execute_batch(&format!("PRAGMA user_version = {steps}")).unwrap();
         db
+    }
+
+    #[test]
+    fn share_links_made_before_they_had_their_own_tables_go_on() {
+        let db = at_version(45);
+        db.execute_batch(
+            "INSERT INTO play_links(token_hash, history_id, expires_at, shared, clip_id, created_at) VALUES
+                ('player', 1, 9, 0, NULL, 3), ('whole', 1, 10, 1, NULL, 4), ('clip', 2, 11, 1, 7, 5);",
+        )
+        .unwrap();
+        migrate(&db).unwrap();
+        let links = "SELECT token_hash || ' ' || history_id || ' ' || COALESCE(clip_id, '-') || ' ' || created_at || '-' || expires_at || ' ' || boxes
+                     FROM shares s JOIN share_items i ON i.share_id = s.id WHERE token IS NULL AND NOT download AND password IS NULL ORDER BY s.id";
+        let rows = rows::<String>;
+        assert_eq!(rows(&db, links), ["whole 1 - 4-10 subtitles", "clip 2 7 5-11 subtitles"]);
+        assert_eq!(rows(&db, "SELECT token_hash FROM play_links"), ["player"]);
+        // a link goes with its last recording
+        db.execute("DELETE FROM share_items WHERE history_id = 1", []).unwrap();
+        assert_eq!(rows(&db, "SELECT token_hash FROM shares"), ["clip"]);
     }
 
     #[test]

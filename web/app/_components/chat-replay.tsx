@@ -3,9 +3,8 @@ import { api, type BadgePicture, type ChatMessage } from "../_lib/api";
 import { chatKeys, clock, serverText } from "../_lib/format";
 import { type T, useT } from "../_lib/i18n";
 import { nameColor } from "../_lib/name-color";
-import { chatPlatform, type Platform, serviceName, serviceOf } from "../_lib/services";
+import { chatPlatform, type Platform, serviceName, serviceOf, services } from "../_lib/services";
 import { CheckIcon, CloseIcon, GemIcon, GiftIcon, PlatformIcon, RibbonIcon, SearchIcon, ShieldIcon, VideoIcon } from "./icons";
-import { useShell } from "./shell";
 import { atEnd, button, Filter, marked, panel, SearchField, Skeleton } from "./ui";
 
 type EmoteMap = Map<string, string>; // emote name → image URL
@@ -208,7 +207,8 @@ const followsOn = (w: { from: number; to: number }, secs: number) => secs >= w.f
 // The chat as it was at the current point of the video, loaded a few minutes at a time. Its search lists the messages
 // of the whole recording that have the words typed, in place of the replay; one of them plays the video from there.
 export function ChatReplay({
-  id,
+  from,
+  recording,
   platform,
   userId,
   position,
@@ -219,7 +219,8 @@ export function ChatReplay({
   onSeek,
   onLeave,
 }: {
-  id: number;
+  from: string; // the recording's or the share link's path in the API
+  recording: number; // what the names' colors go by where a service sends none
   platform: Platform;
   userId: string | null;
   position: number;
@@ -230,7 +231,6 @@ export function ChatReplay({
   onSeek?: (secs: number) => void;
   onLeave?: () => void; // theater mode: a way out beside the chat, which on a phone may be all there is to tap
 }) {
-  const { services } = useShell();
   // `full`: the endpoint's limit cut the window short, at `to`
   const [loaded, setLoaded] = useState<{ from: number; to: number; full: boolean; messages: ChatMessage[] } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -250,7 +250,7 @@ export function ChatReplay({
     let current = true;
     const timer = setTimeout(
       () =>
-        api<ChatMessage[]>(`/history/${id}/chat/search?${new URLSearchParams({ q: searched })}`).then(
+        api<ChatMessage[]>(`${from}/chat/search?${new URLSearchParams({ q: searched })}`).then(
           (messages) => current && setFound({ term: searched, messages }),
           (e: Error) => current && setFound({ term: searched, messages: [], error: e.message }),
         ),
@@ -260,7 +260,7 @@ export function ChatReplay({
       current = false;
       clearTimeout(timer);
     };
-  }, [id, searched]);
+  }, [from, searched]);
 
   useEffect(() => {
     thirdPartyEmotes(platform, userId).then(setEmotes);
@@ -268,11 +268,11 @@ export function ChatReplay({
   useEffect(() => {
     let current = true;
     // without them the badges have Tapedeck's own labels
-    api<Record<string, BadgePicture>>(`/history/${id}/chat/badges`).then((map) => current && setBadges(new Map(Object.entries(map))), () => {});
+    api<Record<string, BadgePicture>>(`${from}/chat/badges`).then((map) => current && setBadges(new Map(Object.entries(map))), () => {});
     return () => {
       current = false;
     };
-  }, [id]);
+  }, [from]);
 
   // A window from where it plays to five minutes ahead, with the messages before it that fill the list, so the list is
   // as full after a jump as it is while playing, and the next window still has what the list shows. A new one once
@@ -287,7 +287,7 @@ export function ChatReplay({
     let missed = false;
     const load = () => {
       missed = false;
-      api<ChatMessage[]>(`/history/${id}/chat?from=${start}&to=${start + WINDOW}&earlier=${LIST}`).then(
+      api<ChatMessage[]>(`${from}/chat?from=${start}&to=${start + WINDOW}&earlier=${LIST}`).then(
         (messages) => {
           if (!current) return;
           setFailed(null);
@@ -323,7 +323,7 @@ export function ChatReplay({
       current = false;
       clearInterval(timer);
     };
-  }, [id, needed, start, live, videoRef]);
+  }, [from, needed, start, live, videoRef]);
 
   // a simulcast's chat has the messages of each of its platforms
   const [only, setOnly] = useState<Only>("all");
@@ -372,7 +372,7 @@ export function ChatReplay({
             options={(
               [
                 ["all", t("All messages")],
-                ...services.map((s) => [s.id, serviceName(s.id, t)]),
+                ...services().map((s) => [s.id, serviceName(s.id, t)]),
                 ["chat", t("Chat only")],
                 ["paid", platforms.has("youtube") ? t("Super Chats") : t("Paid messages")],
               ] as [Only, string][]
@@ -446,7 +446,7 @@ export function ChatReplay({
                 onClick={() => onSeek?.(m.at)}
                 className="block w-full rounded-lg px-2 py-1 text-left break-words enabled:hover:bg-raised disabled:cursor-default"
               >
-                <Message m={m} recording={id} merged={foundMerged} emotes={emotes} badges={badges} found={foundWords} t={t} />
+                <Message m={m} recording={recording} merged={foundMerged} emotes={emotes} badges={badges} found={foundWords} t={t} />
               </button>
             </li>
           ))}
@@ -469,7 +469,7 @@ export function ChatReplay({
           {shown.length === 0 && !failed && covered && position >= loaded!.from && <li className="text-muted">{t("No chat at this point")}</li>}
           {shown.map((m, i) => (
             <li key={shownKeys[i]} className={`break-words ${m.kind ? `-mx-2 rounded-lg px-2 py-1.5 ${KIND_STYLE[m.kind]}` : ""}`}>
-              <Message m={m} recording={id} merged={merged} emotes={emotes} badges={badges} t={t} />
+              <Message m={m} recording={recording} merged={merged} emotes={emotes} badges={badges} t={t} />
             </li>
           ))}
         </ol>

@@ -6,7 +6,7 @@ import { useActions } from "../_components/actions";
 import { libraryHidden } from "../_components/appearance";
 import { cardGrid, CardsSkeleton, entryMenu, RecordingCard, recordingActions, StatusFilter, WatchedFilter } from "../_components/entry";
 import { SelectionBar, useSelection } from "../_components/selection";
-import { CalendarIcon, ChartIcon, PlusIcon, StarIcon, TrashIcon } from "../_components/icons";
+import { CalendarIcon, ChartIcon, PlusIcon, ShareIcon, StarIcon, TrashIcon } from "../_components/icons";
 import { useShell } from "../_components/shell";
 import {
   button,
@@ -92,7 +92,7 @@ export default function LibraryPage() {
 
 function Library() {
   const { act, toast } = useActions();
-  const { admin, openRecord } = useShell();
+  const { admin, openRecord, share } = useShell();
   const { t, lang } = useT();
   // the view is what the address says (libraryFilter), so it can be bookmarked; a change replaces the address
   const [params, setQuery] = useQuery();
@@ -256,11 +256,17 @@ function Library() {
               <ChartIcon />
               <span className="max-sm:sr-only">{t("Statistics")}</span>
             </Link>
-            {/* where the sidebar, which has it, gives way to the tabs */}
+            {/* where the sidebar, which has them, gives way to the tabs */}
             <Link href="/calendar" className={`${button.secondary} md:hidden`}>
               <CalendarIcon />
               <span className="max-sm:sr-only">{t("Calendar")}</span>
             </Link>
+            {admin && (
+              <Link href="/shares" className={`${button.secondary} md:hidden`}>
+                <ShareIcon />
+                <span className="max-sm:sr-only">{t("Shares")}</span>
+              </Link>
+            )}
           </>
         }
       >
@@ -311,7 +317,7 @@ function Library() {
                     key={h.id}
                     h={h}
                     dated={!day}
-                    menu={entryMenu(h, act, t, admin)}
+                    menu={entryMenu(h, act, t, admin, share)}
                     select={admin ? selection.box(h.id) : undefined}
                   />
                 ))}
@@ -327,7 +333,7 @@ function Library() {
       <SelectionBar
         items={entries.filter((h) => selection.selected.has(h.id))}
         total={entries.length}
-        actions={recordingActions(t, trash)}
+        actions={recordingActions(t, trash, share)}
         onAll={selection.all}
         onClear={selection.clear}
       />
