@@ -899,6 +899,7 @@ const de: Record<string, string> = {
   "{twin} already records these streams. This channel's chat is saved with it.":
     "{twin} nimmt diese Streams schon auf. Der Chat dieses Kanals wird mitgespeichert.",
   "All messages": "Alle Nachrichten",
+  "Chat only": "Nur Chat",
   "Super Chats": "Super Chats",
   "Paid messages": "Bezahlte Nachrichten",
   Show: "Anzeigen",
