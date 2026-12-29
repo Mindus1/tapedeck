@@ -16,6 +16,7 @@ Tapedeck is older than Furēmu and a web app, so this counts instead:
 
 - **Look:** Tapedeck's own, in [`docs/design.md`](docs/design.md): its tokens, sizes, corners and pieces. No frame, no sheet, and the user can pick the accent. Furēmu's rules for behavior, focus, loading, errors and words hold here too.
 - **Commands and code:** those below. What is said there about GPUI, `themes/`, `check.sh` and installers is for desktop apps.
+- **Git hooks:** there are none, so don't set `core.hooksPath`. GitHub's rules protect `main` here.
 - **Skills:** nothing in this repository is changed with a coding agent until humanizer, unslop and superpowers are installed. If one is missing, stop: the user installs it, or has the agent do it. [How](https://github.com/Mindus1/furemu/blob/main/docs/engineering/agents.md#skills).
 
 ## Commands
