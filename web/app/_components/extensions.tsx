@@ -47,6 +47,8 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
     };
   }, [state]);
 
+  // by one that isn't on the list any more, nothing is updated
+  const updates = (catalog: string | null) => catalog != null && catalogs.includes(catalog);
   const from = (address: string) => shelves[address]?.name ?? short(address);
   const waiting = catalogs.some((address) => !shelves[address]);
   const offers = catalogs.flatMap((address) => (shelves[address]?.extensions ?? []).map((offer) => ({ ...offer, address })));
@@ -95,6 +97,11 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
         }
       >
         {installed.length + broken.length === 0 && <p className="text-sm text-muted">{t("No extensions installed.")}</p>}
+        {installed.some((e) => updates(e.catalog)) && (
+          <p id="auto-update-trust" className="mb-4 text-sm text-muted">
+            {t("An extension runs with Tapedeck's rights: updating it automatically trusts whoever runs its catalog with every future version, not only the one you looked at. A version with new settings still waits for you.")}
+          </p>
+        )}
         <ul className={rows}>
           {installed.map(({ id, name, version, catalog, auto_update, problem }) => {
             const offer = offers.find((offer) => offer.address === catalog && offer.id === id);
@@ -122,14 +129,14 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
                     : offer?.refused && t("No updates: {reason}", { reason: serverText(offer.refused, t) })
                 }
                 below={
-                  catalog != null &&
-                  catalogs.includes(catalog) && (
-                    <Row
-                      id={autoUpdateRow(id)}
-                      label={t("Update automatically")}
-                      hint={t("An extension runs with Tapedeck's rights: this trusts whoever runs the catalog {catalog} with every future version of {name}, not only the one you looked at. A version with new settings still waits for you.", { catalog: short(catalog), name })}
-                    >
-                      <Toggle checked={auto_update} onChange={(on) => updateItself(id, on)} />
+                  updates(catalog) && (
+                    <Row id={autoUpdateRow(id)} label={t("Update automatically")}>
+                      <Toggle
+                        label={`${t("Update automatically")}: ${name}`}
+                        aria-describedby="auto-update-trust"
+                        checked={auto_update}
+                        onChange={(on) => updateItself(id, on)}
+                      />
                     </Row>
                   )
                 }
