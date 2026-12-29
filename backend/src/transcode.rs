@@ -1374,7 +1374,9 @@ mod tests {
         let dir = crate::test_path("transcode-trashed");
         s.set_setting("download_path", &dir.to_string_lossy()).unwrap();
         s.set_setting("transcode_codec", "hevc").unwrap();
-        let rec = video(&dir, "rec.mp4", &["-qp", "0", "-t", "120"]);
+        // long enough to be caught at it: ffmpeg tells how far it is every half second
+        crate::test_video(120, &dir, &["-qp", "0", "rec.mp4"]);
+        let rec = dir.join("rec.mp4");
         let bytes = std::fs::metadata(&rec).unwrap().len();
         saved(&s, 1, "chan", 0, &rec);
         crate::jobs::enqueue(&s, "transcode_now", 1).unwrap();
