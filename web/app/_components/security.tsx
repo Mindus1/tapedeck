@@ -265,7 +265,8 @@ function SingleSignOn({ query, endShares }: { query: string; endShares: ReactNod
               {t("Turning it off, or changing its provider or groups, signs out everyone it let in and ends all links for players.")}
             </p>
           )}
-          {on && endShares && <div className="pt-4">{endShares}</div>}
+          {/* also turned on again: whom it lets in changes then, too */}
+          {endShares && <div className="pt-4">{endShares}</div>}
           <div className="flex flex-wrap items-center gap-2 pt-4">
             <SubmitButton className={button.primary} running={saving}>{on ? t("Save") : t("Turn on single sign-on")}</SubmitButton>
             {on && (

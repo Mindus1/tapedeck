@@ -652,9 +652,10 @@ pub async fn check_password<T: Send + 'static>(given: String, stored: Vec<(T, St
 pub struct Attempt {
     client: IpAddr,
     from: String,
-    /// When the failure before this one was, and this one.
+    /// When the failure before this one was.
     before: i64,
-    at: i64,
+    /// How many there are with this one, and when it was.
+    counted: (u32, i64),
     locks: bool,
 }
 
@@ -670,7 +671,7 @@ impl Attempt {
         }
         let before = f.1;
         *f = (f.0 + 1, now());
-        Ok(Attempt { client: client(address), from: shown_address(address), before, at: f.1, locks: locked(f.0, f.1, now()) })
+        Ok(Attempt { client: client(address), from: shown_address(address), before, counted: *f, locks: locked(f.0, f.1, now()) })
     }
 
     pub fn failed(&self, s: &St) {
@@ -681,14 +682,14 @@ impl Attempt {
     }
 
     /// Takes back only this attempt: whoever knows a lesser password could otherwise reset the count between guesses at the
-    /// admin's. Its time goes too, or it would start a lock (and keep the count from expiring) as if it had failed.
-    // ponytail: a failure in the same second from the same client loses its time; a list of times if that matters
+    /// admin's. Its time goes too, or it would start a lock (and keep the count from expiring) as if it had failed; but not
+    /// if others came while it was checked, or the time before it would let those expire.
     pub fn take_back(&self, s: &St) {
         if let Some(f) = s.login_failures.lock().unwrap().get_mut(&self.client) {
-            f.0 = f.0.saturating_sub(1);
-            if f.1 == self.at {
+            if *f == self.counted {
                 f.1 = self.before;
             }
+            f.0 = f.0.saturating_sub(1);
         }
     }
 }
@@ -1677,6 +1678,26 @@ mod tests {
         assert_eq!(db.query_row("SELECT COUNT(*) FROM sessions WHERE role = 'viewer'", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
         // and so does a device they linked that hasn't fetched its token yet
         assert_eq!(db.query_row("SELECT role FROM device_codes", [], |r| r.get::<_, String>(0)).unwrap(), "viewer");
+    }
+
+    #[test]
+    fn a_right_password_takes_back_no_attempt_but_its_own() {
+        let s = crate::test_state();
+        let start = || Attempt::start(&s, &HeaderMap::new(), &Extensions::new());
+        // wrong ones in the same second, while the right one is checked
+        let right = start().ok().unwrap();
+        for _ in 0..3 {
+            start().ok().unwrap().failed(&s);
+        }
+        right.take_back(&s);
+        assert!(start().is_ok() && start().is_ok());
+        assert_eq!(start().err().map(|(code, _)| code), Some(StatusCode::TOO_MANY_REQUESTS));
+        // alone, it leaves nothing
+        let s = crate::test_state();
+        for _ in 0..9 {
+            Attempt::start(&s, &HeaderMap::new(), &Extensions::new()).ok().unwrap().take_back(&s);
+        }
+        assert_eq!(s.login_failures.lock().unwrap().values().next(), Some(&(0, 0)));
     }
 
     #[test]

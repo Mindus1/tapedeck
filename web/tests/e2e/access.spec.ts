@@ -342,9 +342,19 @@ test("one link has several recordings, which play one after the other", async ({
   await expect(list.nth(1)).toHaveAttribute("aria-current", "true");
   await list.nth(0).click();
   await expect(heading).toHaveText("Second of three");
-  // picking a video of the link doesn't count as opening it again
+  // the keyboard stays in the list
+  await list.nth(1).focus();
+  await stranger.keyboard.press("Enter");
+  await expect(heading).toHaveText("Third of three");
+  await expect(list.nth(1)).toBeFocused();
+  // one that goes to the trash meanwhile leaves the others
+  await page.request.delete(`/api/history/${id}?delete_file=true`);
+  await stranger.locator("video").dispatchEvent("error");
+  await expect(heading).toHaveText("Second of three");
+  await expect(stranger.getByRole("heading", { name: "Videos" })).toHaveCount(0);
+  await page.request.post(`/api/history/${id}/restore`);
   await page.goto("/shares");
-  await expect(page.getByRole("listitem").filter({ hasText: "Third of three" }).first()).toContainText("opened once");
+  await expect(page.getByRole("listitem").filter({ hasText: "Third of three" }).first()).toContainText(/opened (once|2 times)/);
 });
 
 test("what a link shows beside the video follows it and moves it", async ({ page, visitor }) => {
@@ -364,6 +374,32 @@ test("what a link shows beside the video follows it and moves it", async ({ page
   await clip.getByRole("button").click();
   await expect(stranger.getByRole("dialog", { name: "Shared along" }).locator("video")).toHaveAttribute("src", /\/clips\/\d+$/);
   expect(asked).toEqual([]);
+});
+
+test("the player of a shared video stays as it is when its chat comes later", async ({ page, visitor }) => {
+  const id = seedRecording({ title: "Chat comes late", chat: [{ at: 0, user: "moss_beard", text: "here now" }] });
+  const stranger = await visitor.newPage();
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await stranger.route("**/heatmap", async (route) => (await held, route.continue()));
+  await stranger.goto(`/share#${await shareToken(page, id)}`);
+  const video = stranger.locator("video");
+  await expect(stranger.getByRole("slider", { name: "Seek" })).toHaveAttribute("aria-valuemax", "150");
+  await video.evaluate((v: HTMLVideoElement) => void (v.currentTime = 60));
+  release();
+  await expect(stranger.getByText("here now")).toBeVisible();
+  expect(await video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBe(60);
+});
+
+test("the Share dialog goes with the page it was opened on", async ({ page }) => {
+  const id = seedRecording({ title: "Left behind" });
+  await page.goto(`/watch?id=${id}`);
+  await openShare(page);
+  await shareDialog(page).getByRole("link", { name: /Login and access/ }).click();
+  await expect(page.getByRole("heading", { name: "Login and access" })).toBeVisible();
+  await expect(shareDialog(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Left behind" })).toBeVisible();
+  await expect(shareDialog(page)).toHaveCount(0);
 });
 
 test("the Shares page is an admin's, and leads there from the Library on a phone", async ({ page }) => {

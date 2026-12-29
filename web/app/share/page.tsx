@@ -10,6 +10,7 @@ import { Chapters, ClipDialog, Clips, Highlights, SummaryCard, Transcript, Viewe
 import { api, ApiError, type Clip, type ShareInfo } from "../_lib/api";
 import { clipOutside, dateTime, duration, serverText } from "../_lib/format";
 import { useT } from "../_lib/i18n";
+import { keepFocus } from "../_lib/keep-focus";
 import { platformOf, setServices } from "../_lib/services";
 
 type Shown = ShareInfo & { token: string };
@@ -21,29 +22,37 @@ export default function SharePage() {
   // whether the video shown plays by itself: the next one of a list, or one picked from it
   const [playOn, setPlayOn] = useState(false);
 
-  // `item`: one of its videos, else the first, which is what counts as opening the link
-  const show = useCallback((token: string, item?: number) => {
-    const { promise, resolve } = Promise.withResolvers<boolean>();
-    ask(item == null ? token : `${token}.${item}`).then(
-      (info) => {
-        if (!current(token)) return resolve(true);
-        if (info.locked) setShared("locked");
-        else {
-          setServices(info.services);
-          setShared({ ...info, token });
-        }
-        resolve(true);
-      },
-      (e) => {
-        // No fragment and a refused token end the same way: nothing tells whether a link existed. A request that didn't get
-        // an answer (offline, the server restarting) proves nothing.
-        const over = !token || refused(e);
-        if (current(token) && over) setShared("dead");
-        resolve(over);
-      },
-    );
-    return promise;
+  // which question was the last: the answer to one before it no longer counts
+  const asked = useRef(0);
+
+  // Shows the link's first video, which is what counts as opening it, or the one with the id `item`. Whether it was answered.
+  const show = useCallback(async (token: string, item?: number) => {
+    const turn = ++asked.current;
+    const late = () => turn !== asked.current || !current(token);
+    try {
+      const info = await ask(item == null ? token : `${token}.${item}`).catch((e) => {
+        // taken out of the link, or in the trash by now: the others still play
+        if (item == null || !refused(e) || late()) throw e;
+        return ask(token);
+      });
+      if (late()) return true;
+      if (info.locked) setShared("locked");
+      else {
+        setServices(info.services);
+        setShared({ ...info, token });
+      }
+      return true;
+    } catch (e) {
+      // No fragment and a refused token end the same way: nothing tells whether a link existed. A request that didn't get an
+      // answer (offline, the server restarting) proves nothing.
+      const over = !token || refused(e);
+      if (over && !late()) setShared("dead");
+      return over;
+    }
   }, []);
+
+  // picking a video takes the button that was pressed away for a moment
+  useEffect(keepFocus, []);
 
   useEffect(() => {
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -90,11 +99,11 @@ export default function SharePage() {
           {...shared}
           playOn={playOn}
           onPick={(item) => pick(shared, item)}
-          // a link that ends while it plays only stalls the video: whether it is dead, info tells, unless it can't be asked
+          // a link that ends while it plays only stalls the video: what is left of it, info tells, unless it can't be asked
           onError={() =>
             ask(`${shared.token}.${shared.item}`).then(
               (info) => info.locked && current(shared.token) && setShared("locked"),
-              (e) => refused(e) && current(shared.token) && setShared("dead"),
+              (e) => refused(e) && show(shared.token, shared.item),
             )
           }
         />
@@ -111,8 +120,10 @@ const refused = (e: unknown) => e instanceof ApiError && e.status < 500;
 // an answer for a link pasted over since it was asked for: it no longer counts
 const current = (token: string) => token === location.hash.slice(1);
 
-// as wide as the watch page's player beside the sidebar at 1920 px, for a video on its own
-const alone = "mx-auto flex min-h-0 w-full max-w-320 flex-1 flex-col gap-4 px-4 pb-6 md:px-6";
+// for a video on its own: as wide as the watch page's player beside the sidebar at 1920 px, and it gives way to what else
+// has to fit the window's height
+const alone = "mx-auto flex min-h-0 w-full max-w-320 flex-1 flex-col px-4 pb-6 md:px-6";
+const givingWay = "flex min-h-0 flex-1 flex-col gap-4";
 
 function Shared({ playOn, onPick, onError, ...s }: Shown & { playOn: boolean; onPick: (item: number) => void; onError: () => void }) {
   const { t, lang } = useT();
@@ -139,8 +150,19 @@ function Shared({ playOn, onPick, onError, ...s }: Shown & { playOn: boolean; on
   const roomy = beside || below;
   const next = s.items[s.items.findIndex((i) => i.id === s.item) + 1];
 
-  const player = (
-    <>
+  // One tree for both layouts: what is beside the video may come late, and a player elsewhere in it would start over.
+  return (
+    <main
+      className={
+        !roomy
+          ? alone
+          : `mx-auto grid w-full gap-6 px-4 pb-8 md:px-6 ${
+              // the rows: the player's is as tall as it is, and what is beside it runs on past that
+              beside ? "max-w-420 xl:grid-cols-[minmax(0,1fr)_20rem] xl:grid-rows-[auto_1fr]" : "max-w-320"
+            }`
+      }
+    >
+      <div className={roomy ? "min-w-0 space-y-4" : givingWay}>
       <div className="flex shrink-0 animate-fade flex-wrap items-end justify-between gap-x-4 gap-y-3">
         <div className="min-w-0 space-y-1">
           <h1 className="text-xl font-medium wrap-anywhere">{name}</h1>
@@ -171,17 +193,7 @@ function Shared({ playOn, onPick, onError, ...s }: Shown & { playOn: boolean; on
       {s.expires_at != null && (
         <p className="shrink-0 animate-fade text-sm text-muted">{t("This link is valid until {date}", { date: dateTime(s.expires_at, lang) })}</p>
       )}
-    </>
-  );
-  if (!roomy) return <main className={alone}>{player}</main>;
-  return (
-    <main
-      className={`mx-auto grid w-full gap-6 px-4 pb-8 md:px-6 ${
-        // the rows: the player's is as tall as it is, and what is beside it runs on past that
-        beside ? "max-w-420 xl:grid-cols-[minmax(0,1fr)_20rem] xl:grid-rows-[auto_1fr]" : "max-w-320"
-      }`}
-    >
-      <div className="min-w-0 space-y-4">{player}</div>
+      </div>
       {beside && (
         // on a phone it comes right under the player
         <aside className="min-w-0 space-y-6 xl:col-start-2 xl:row-span-2 xl:row-start-1">
@@ -322,12 +334,14 @@ function Locked({ onOpen }: { onOpen: () => Promise<unknown> }) {
 function ShareSkeleton() {
   return (
     <main className={alone}>
-      <div aria-hidden className="shrink-0 space-y-2">
-        <Skeleton className="h-7 w-2/3 rounded-lg" />
-        <Skeleton className="h-4 w-64 max-w-2/3 rounded" />
+      <div aria-hidden className={givingWay}>
+        <div className="shrink-0 space-y-2">
+          <Skeleton className="h-7 w-2/3 rounded-lg" />
+          <Skeleton className="h-4 w-64 max-w-2/3 rounded" />
+        </div>
+        <Skeleton className="aspect-video min-h-40 w-full rounded-2xl" />
+        <Skeleton className="h-4 w-56 max-w-2/3 shrink-0 rounded" />
       </div>
-      <Skeleton className="aspect-video min-h-40 w-full rounded-2xl" />
-      <Skeleton className="h-4 w-56 max-w-2/3 shrink-0 rounded" />
     </main>
   );
 }

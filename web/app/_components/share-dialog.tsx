@@ -323,7 +323,8 @@ function ShareForm({
       note: d.note,
       password: d.unlocked ? "" : d.password || undefined,
       download: d.download,
-      boxes: d.boxes,
+      // what wasn't there to choose isn't shared once the recording gets it
+      boxes: d.boxes.filter((box) => offered?.some((o) => o === box)),
     };
     try {
       await onSaved(await api<ShareLink>(d.link ? `/shares/${d.link.id}` : "/shares", d.link ? "PUT" : "POST", body));
@@ -423,7 +424,7 @@ function ShareForm({
         <button type="button" className={button.secondary} onClick={onCancel}>
           {t("Cancel")}
         </button>
-        <SubmitButton className={button.primary} running={saving} disabled={d.items.length === 0}>
+        <SubmitButton className={button.primary} running={saving} disabled={offered == null}>
           {d.link ? t("Save") : t("Create link")}
         </SubmitButton>
       </div>

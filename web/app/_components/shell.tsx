@@ -60,16 +60,19 @@ export function Shell({ children }: { children: ReactNode }) {
 }
 
 function AppShell({ children }: { children: ReactNode }) {
+  const path = usePathname();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   const [storage, setStorage] = useState<Storage | null>(null);
   const [live, setLive] = useState(0);
   const [recordOpen, setRecordOpen] = useState(false);
   const openRecord = useCallback(() => setRecordOpen(true), []);
-  const [sharing, setSharing] = useState<{ items: ShareItem[]; link?: ShareLink } | null>(null);
-  const share = useCallback<Share>((items, link) => setSharing({ items, link }), []);
+  const [sharing, setSharing] = useState<{ items: ShareItem[]; link?: ShareLink; on: string } | null>(null);
+  const share = useCallback<Share>((items, link) => setSharing({ items, link, on: location.pathname }), []);
+  // it is about something on the page it was opened on, and goes with it
+  if (sharing && sharing.on !== path) setSharing(null);
   // the watch page gives its player all the width beside the sidebar; the others read better as a column
-  const wide = usePathname() === "/watch";
+  const wide = path === "/watch";
 
   const load = useCallback(async () => {
     const [s, st, r] = await Promise.all([api<Settings>("/settings"), api<Storage>("/storage"), api<Recording[]>("/recordings")]);
@@ -132,7 +135,7 @@ function AppShell({ children }: { children: ReactNode }) {
             </div>
           </SettingsDraftKeeper>
           <RecordDialog open={recordOpen} onClose={() => setRecordOpen(false)} />
-          {sharing && <ShareDialog {...sharing} onClose={() => setSharing(null)} />}
+          {sharing && <ShareDialog items={sharing.items} link={sharing.link} onClose={() => setSharing(null)} />}
         </UnsavedGuard>
       </ShellContext>
     </ActionsProvider>
