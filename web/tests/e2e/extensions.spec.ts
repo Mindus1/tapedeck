@@ -205,9 +205,9 @@ test("an update that waits is marked until it is installed, and can be left to T
   await expect(section).toContainText("Update available: Demo 1.1.0");
   await section.click();
 
-  const own = panelOf(page, "Installed").getByRole("switch", { name: "Update automatically" });
+  const own = panelOf(page, "Installed").getByRole("switch", { name: "Update automatically: Demo" });
   await expect(own).not.toBeChecked();
-  await expect(own).toHaveAccessibleDescription(/this trusts whoever runs the catalog 127\.0\.0\.1:\d+\/catalog\.json with every future version of Demo/);
+  await expect(own).toHaveAccessibleDescription(/trusts whoever runs its catalog with every future version/);
   await own.click();
   await expect(own).toBeChecked();
   await page.reload();
@@ -237,6 +237,20 @@ test("an update that waits is marked until it is installed, and can be left to T
   await expect(mark).toHaveCount(0);
   expect(errors).toEqual([]);
   shop.close();
+});
+
+test("what updating automatically means is said once, for all extensions", async ({ page }) => {
+  const [listed, gone] = ["https://github.com/anna/extensions", "https://github.com/bea/extensions"];
+  const own = (id: string, name: string, catalog: string) => ({ id, name, version: "1.0.0", catalog, auto_update: false, problem: null, settings: [] });
+  const installed = [own("one", "One", listed), own("two", "Two", listed), own("three", "Three", gone)];
+  await answerWith(page, "**/api/extensions", { catalogs: [listed], installed });
+  await answer(page, shelf(listed, "Anna's"));
+  await page.goto("/settings?section=extensions");
+  const panel = panelOf(page, "Installed");
+  await expect(panel.getByText("trusts whoever runs its catalog", { exact: false })).toHaveCount(1);
+  await expect(panel.getByRole("switch")).toHaveCount(2);
+  for (const name of ["One", "Two"])
+    await expect(panel.getByRole("switch", { name: `Update automatically: ${name}` })).toHaveAccessibleDescription(/trusts whoever runs its catalog/);
 });
 
 test("a catalog that can't be read says why, and the others still work", async ({ page }) => {
