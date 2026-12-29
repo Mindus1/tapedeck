@@ -1067,6 +1067,19 @@ fn set_result(s: &St, id: i64, status: &str, file: Option<&Path>, ended_at: i64,
 /// (one without video goes, see `close_part`), before the poller can start the next part.
 pub fn leftovers(s: &St) -> Vec<(i64, bool)> {
     let db = s.db.lock().unwrap();
+    // the closed ones too: Tapedeck 0.3.0 and earlier left their playlists as they were
+    let parts: Vec<String> = db
+        .prepare(
+            "SELECT p.dir FROM recording_parts p JOIN history h ON h.id = p.history_id
+             WHERE h.status IN ('recording', 'processing') AND p.from_vod = 0",
+        )
+        .and_then(|mut st| st.query_map([], |r| r.get(0))?.collect())
+        .unwrap();
+    for dir in parts {
+        if let Err(e) = capture::list_the_rest(Path::new(&dir)) {
+            warn!("{dir}: its playlist stays incomplete: {e}");
+        }
+    }
     let open: Vec<(i64, String, i64)> = db
         .prepare("SELECT history_id, dir, started_at FROM recording_parts WHERE ended_at IS NULL")
         .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect())
@@ -1564,6 +1577,37 @@ mod tests {
         // a restart that got no video goes; a recording's only part stays, though it recorded nothing
         assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM recording_parts WHERE history_id = 1"), 1);
         assert_eq!(one::<i64>(&s, "SELECT ended_at FROM recording_parts WHERE history_id = 2"), 400);
+    }
+
+    #[test]
+    #[ignore = "runs ffmpeg"]
+    fn lists_again_what_a_restart_left_out_of_a_playlist() {
+        let s = crate::test_state();
+        let dir = crate::test_path("emptied-playlist");
+        let part = dir.join("p1");
+        crate::test_video(9, &part, &["-f", "segment", "-segment_time", "2", "-segment_list", "index.m3u8", "seg%05d.ts"]);
+        let whole = std::fs::read_to_string(part.join("index.m3u8")).unwrap();
+        let listed = capture::listed(&part);
+        seed(
+            &s,
+            &format!(
+                "INSERT INTO history(id, login, file, started_at, status) VALUES (1, 'chan', '{d}', 1000, 'recording');
+                 INSERT INTO recording_parts(history_id, idx, dir, started_at) VALUES (1, 1, '{d}/p1', 1000);",
+                d = dir.display()
+            ),
+        );
+        // told to end twice, ffmpeg leaves nothing in it; killed, what it had before the last segment. The part is still open
+        // the first time, and closed by then the others.
+        let killed = &whole[..whole.rfind("#EXTINF").unwrap()];
+        for left in ["", "\0\0\0\0", killed] {
+            std::fs::write(part.join("index.m3u8"), left).unwrap();
+            leftovers(&s);
+            let again = capture::listed(&part);
+            assert_eq!(again.len(), listed.len(), "{left:?}");
+            for ((secs, name), (expected, file)) in again.iter().zip(&listed) {
+                assert!(name == file && (secs - expected).abs() < 0.1, "{left:?}: {name} {secs}, not {file} {expected}");
+            }
+        }
     }
 
     #[tokio::test]
