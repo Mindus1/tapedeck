@@ -318,6 +318,7 @@ export type ShareItem = {
   title: string | null;
   display_name: string;
   started_at: number;
+  status: HistoryStatus; // the recording's: until it is saved, the link shows it live, or not at all if that failed
   trashed: boolean; // left out of the link until it is restored
   clip_name: string | null;
   clip_range: [start: number, end: number] | null; // where the clip is in the recording's video

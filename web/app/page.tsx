@@ -15,6 +15,7 @@ import { type Activity, type Announced, api, type HistoryEntry, type NowLayout, 
 import { announcedText, channelHref, clock, dayLabel, duration, isoDate, liveHref, size, usualText, watchHref } from "./_lib/format";
 import { useT } from "./_lib/i18n";
 import { arrange, type NowSection } from "./_lib/now-layout";
+import { itemOf } from "./_lib/shares";
 import { useKept, useLive, useNow } from "./_lib/use-live";
 
 export default function NowPage() {
@@ -178,7 +179,7 @@ export default function NowPage() {
 // more are plain cards.
 function LiveCard({ r }: { r: Recording }) {
   const { act } = useActions();
-  const { admin } = useShell();
+  const { admin, share } = useShell();
   const { t, lang } = useT();
   const stop = (remove = false) => act(() => stopRecording(r.login, t, remove));
   // the server leaves out a start it can't trust (a stream running for days, another site's)
@@ -211,6 +212,7 @@ function LiveCard({ r }: { r: Recording }) {
             label={t("More for {name}", { name: r.display_name })}
             items={[
               { label: t("Open channel"), href: channelHref(r.login) },
+              ...(share ? [{ label: t("Share…"), onClick: () => share([itemOf(runningEntry(r))]) }] : []),
               ...(admin ? [{ label: t("Stop and remove schedule"), danger: true, onClick: () => stop(true) }] : []),
             ]}
           />

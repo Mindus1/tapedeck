@@ -4,12 +4,14 @@ import type { Heatmap, HistoryDetail, HistoryEntry, ShareItem } from "./api";
 export const SHARE_BOXES = ["chat", "highlights", "chapters", "viewers", "gaps", "transcript", "subtitles", "summary", "clips"] as const;
 export type ShareBox = (typeof SHARE_BOXES)[number];
 
-// Those a recording has something for. A clip's link leaves out what is about all of the recording.
+// Those a recording has something for, and those its link has already (`kept`), which may be from when it was still running. A
+// clip's link leaves out what is about all of the recording.
 export function boxesWith(
   h: Pick<HistoryDetail, "chapters" | "titles" | "viewers" | "gaps" | "transcript" | "summary">,
   heat: Pick<Heatmap, "counts" | "highlights">,
   clips: number,
   ofClip: boolean,
+  kept: string[] = [],
 ): ShareBox[] {
   const has: Record<ShareBox, boolean> = {
     chat: heat.counts.some((n) => n > 0),
@@ -22,7 +24,7 @@ export function boxesWith(
     summary: h.summary != null && !ofClip,
     clips: clips > 0 && !ofClip,
   };
-  return SHARE_BOXES.filter((box) => has[box]);
+  return SHARE_BOXES.filter((box) => has[box] || (!ofClip && kept.includes(box)));
 }
 
 // How long a link is valid: days from now, until a date that is picked, or without an end.
@@ -40,8 +42,9 @@ export function localInput(secs: number) {
 
 export const shareUrl = (origin: string, token: string) => `${origin}/share#${token}`;
 
-export const itemOf = (h: Pick<HistoryEntry, "id" | "title" | "display_name" | "started_at">): ShareItem => ({
-  history_id: h.id, clip_id: null, title: h.title, display_name: h.display_name, started_at: h.started_at, trashed: false, clip_name: null, clip_range: null,
+export const itemOf = (h: Pick<HistoryEntry, "id" | "title" | "display_name" | "started_at" | "status">): ShareItem => ({
+  history_id: h.id, clip_id: null, title: h.title, display_name: h.display_name, started_at: h.started_at, status: h.status, trashed: false,
+  clip_name: null, clip_range: null,
 });
 
 export const sameItem = (a: ShareItem, b: ShareItem) => a.history_id === b.history_id && a.clip_id === b.clip_id;

@@ -602,7 +602,9 @@ const de: Record<string, string> = {
   "Created {date}": "Erstellt {date}",
   "valid until {date}": "gültig bis {date}",
   Revoke: "Widerrufen",
-  "Only saved recordings can be shared": "Nur gespeicherte Aufnahmen lassen sich teilen",
+  "Only running and saved recordings can be shared": "Nur laufende und gespeicherte Aufnahmen lassen sich teilen",
+  "Everyone watching live loads the video from this server, so a slow upload affects all of them.":
+    "Wer live zusieht, lädt das Video von diesem Server. Ein langsamer Upload trifft deshalb alle, die zusehen.",
   "Link not found": "Link nicht gefunden",
   "Clip not found": "Clip nicht gefunden",
   "Bookmark not found": "Lesezeichen nicht gefunden",

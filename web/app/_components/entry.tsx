@@ -44,7 +44,7 @@ import {
   Thumbnail,
 } from "./ui";
 
-const statusNames = (t: T): Record<HistoryStatus, string> => ({
+export const statusNames = (t: T): Record<HistoryStatus, string> => ({
   recording: t("Recording"),
   processing: t("Processing"),
   done: t("Done"),
@@ -359,6 +359,8 @@ const settled = (h: HistoryEntry) => h.deleted_at == null && isFinished(h) && !m
 // is a failed one's from before recordings were kept in parts.)
 export const hasVideo = (h: HistoryEntry) => /\.(mp4|ts)$/.test(h.file ?? "");
 export const savedMp4 = (h: HistoryEntry) => settled(h) && h.status === "done" && !!h.file?.endsWith(".mp4");
+// What a link can open: a running one is watched live, and saved under the same link.
+export const shareable = (h: HistoryEntry) => savedMp4(h) || (h.deleted_at == null && !isFinished(h));
 
 // Marking a saved recording watched or not without playing it puts the asker at its end or back at its start. One not
 // started can only become watched, one watched only unwatched, one started either.
@@ -378,7 +380,7 @@ export function recordingActions(t: T, trash: boolean, share: Share | undefined)
       { label: t("Delete for good"), danger: true, applies: inTrash, run: (h) => api(`/history/${h.id}`, "DELETE") },
     ];
   return [
-    ...(share ? [{ label: t("Share…"), applies: savedMp4, open: (picked: HistoryEntry[]) => share(picked.map(itemOf)) }] : []),
+    ...(share ? [{ label: t("Share…"), applies: shareable, open: (picked: HistoryEntry[]) => share(picked.map(itemOf)) }] : []),
     { label: t("Transcribe"), applies: (h) => savedMp4(h) && !h.transcript, run: (h) => api(`/history/${h.id}/transcribe`, "POST") },
     { label: t("Summarize"), applies: (h) => h.transcript, run: (h) => api(`/history/${h.id}/summarize`, "POST") },
     { label: t("Transcode now"), applies: (h) => savedMp4(h) && !h.transcode && !h.transcoded, run: (h) => api(`/history/${h.id}/transcode`, "POST") },
@@ -456,7 +458,7 @@ export function entryMenu(
       onClick: () => act(() => stopConverting(h.id, t)),
     }),
     ...item(admin && card && canSaveAgain(h), { label: t("Try saving again"), onClick: () => act(() => saveAgain(h.id, t)) }),
-    ...item(mp4 && !!share, { label: h.shares ? t("Share links ({n})…", { n: h.shares }) : t("Share…"), onClick: () => share?.([itemOf(h)]) }),
+    ...item(shareable(h) && !!share, { label: h.shares ? t("Share links ({n})…", { n: h.shares }) : t("Share…"), onClick: () => share?.([itemOf(h)]) }),
     ...item(admin && mp4, {
       label: h.transcript ? t("Transcribe again") : t("Transcribe"),
       onClick: () => act(() => api(`/history/${h.id}/transcribe`, "POST").then(() => t("Transcript queued. It shows on the recording's page when it's done."))),

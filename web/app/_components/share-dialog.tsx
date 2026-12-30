@@ -7,12 +7,12 @@ import { move } from "../_lib/now-layout";
 import { reachable } from "../_lib/player";
 import { useNow } from "../_lib/use-live";
 import { boxesWith, endsAt, itemOf, localInput, sameItem, SHARE_BOXES, type ShareBox, shareUrl, type Span } from "../_lib/shares";
-import { savedMp4 } from "./entry";
+import { shareable, statusNames } from "./entry";
 import { ChevronIcon, CloseIcon, DownloadIcon, LockIcon, PlusIcon } from "./icons";
 import { useShell } from "./shell";
 import {
   badge, button, caption, checkbox, ConfirmButton, CopyButton, Dialog, DialogClose, field, link, menuItem, Row, rows, SearchField, SecretField,
-  Select, Skeleton, SubmitButton, Toggle, useSubmit,
+  Select, Skeleton, statusStyle, SubmitButton, Toggle, useSubmit,
 } from "./ui";
 
 // What a link's video is called: a clip nobody named goes by its range, as in its row.
@@ -46,7 +46,7 @@ const draftOf = (link: ShareLink | null, items: ShareItem[]): Draft => ({
   boxes: link?.boxes ?? [...SHARE_BOXES],
 });
 
-// Links that show saved recordings and clips to someone without an account. For one recording or clip that has links
+// Links that show recordings and clips to someone without an account. For one recording or clip that has links
 // already, it lists them first; else, for several and for a `link` to change, it is the form.
 export function ShareDialog({ items, link: changed, onClose }: { items: ShareItem[]; link?: ShareLink; onClose: () => void }) {
   const { t } = useT();
@@ -88,7 +88,8 @@ export function ShareDialog({ items, link: changed, onClose }: { items: ShareIte
     if (only) await reload();
     else setLinks([made]);
   };
-  const name = linkName({ items: draft?.items.length ? draft.items : items }, t);
+  const videos = draft?.items ?? items;
+  const name = linkName({ items: videos }, t);
   const title = draft?.link ? t("Edit link") : t("Share");
 
   return (
@@ -108,6 +109,11 @@ export function ShareDialog({ items, link: changed, onClose }: { items: ShareIte
         <DialogClose />
       </div>
       {!changed && <ShareWarnings />}
+      {videos.some((i) => i.status === "recording") && (
+        <p className="text-sm text-pretty text-muted">
+          {t("Everyone watching live loads the video from this server, so a slow upload affects all of them.")}
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-sm text-danger">
           {serverText(error, t)}
@@ -276,24 +282,25 @@ export function ShareRow({
   );
 }
 
-// The boxes to choose from: those the one recording has something for; several offer all. null until that is known.
-function useOffered(items: ShareItem[]): readonly ShareBox[] | null {
+// The boxes to choose from: those the one saved recording has something for or its `link` shows. Several offer all, as does one
+// that isn't saved yet, which may get anything. null until that is known.
+function useOffered(items: ShareItem[], link: ShareLink | null): readonly ShareBox[] | null {
   const [found, setFound] = useState<{ of: string; boxes: readonly ShareBox[] } | null>(null);
-  const id = items.length === 1 ? items[0].history_id : null;
+  const id = items.length === 1 && items[0].status === "done" ? items[0].history_id : null;
   const ofClip = items.length === 1 && items[0].clip_id != null;
   const of = `${id}-${ofClip}`;
   useEffect(() => {
     if (id == null) return;
     let current = true;
     Promise.all([api<HistoryDetail>(`/history/${id}`), api<Heatmap>(`/history/${id}/heatmap`), api<Clip[]>(`/history/${id}/clips`)]).then(
-      ([h, heat, clips]) => current && setFound({ of, boxes: boxesWith(h, heat, clips.length, ofClip) }),
+      ([h, heat, clips]) => current && setFound({ of, boxes: boxesWith(h, heat, clips.length, ofClip, link?.boxes) }),
       // one that turns out to be empty is better than one that can't be turned off
       () => current && setFound({ of, boxes: SHARE_BOXES }),
     );
     return () => {
       current = false;
     };
-  }, [id, ofClip, of]);
+  }, [id, ofClip, of, link]);
   return id == null ? SHARE_BOXES : found?.of === of ? found.boxes : null;
 }
 
@@ -310,7 +317,7 @@ function ShareForm({
 }) {
   const { t } = useT();
   const [error, setError] = useState("");
-  const offered = useOffered(d.items);
+  const offered = useOffered(d.items, d.link);
   const now = useNow(60_000);
   const set = (change: Partial<Draft>) => onDraft({ ...d, ...change });
   const save = async () => {
@@ -444,8 +451,8 @@ function Videos({ items, onItems }: { items: ShareItem[]; onItems: (items: Share
     let current = true;
     const timer = setTimeout(
       () =>
-        api<HistoryEntry[]>(`/history?${new URLSearchParams({ q: searched, status: "done", limit: "20" })}`).then(
-          (list) => current && setFound({ term: searched, items: list.filter(savedMp4).map(itemOf) }),
+        api<HistoryEntry[]>(`/history?${new URLSearchParams({ q: searched, status: "recording,processing,done", limit: "20" })}`).then(
+          (list) => current && setFound({ term: searched, items: list.filter(shareable).map(itemOf) }),
           (e: Error) => current && setFound({ term: searched, items: [], error: e.message }),
         ),
       250,
@@ -473,6 +480,7 @@ function Videos({ items, onItems }: { items: ShareItem[]; onItems: (items: Share
                 </span>
                 <span className="block truncate text-xs text-muted">{item.trashed ? t("In the trash: left out until it is restored") : about(item)}</span>
               </span>
+              <StateChip item={item} />
               <button type="button" className={button.smallIcon} disabled={i === 0} aria-label={t("Move {name} up", { name })} onClick={() => onItems(move(items, item, -1))}>
                 <ChevronIcon className="size-3.5 -rotate-90" />
               </button>
@@ -523,6 +531,12 @@ function Videos({ items, onItems }: { items: ShareItem[]; onItems: (items: Share
   );
 }
 
+// That a link's recording is still running or being saved, or couldn't be.
+function StateChip({ item: { status } }: { item: ShareItem }) {
+  const { t } = useT();
+  return status !== "done" && <span className={`${badge} shrink-0 ${statusStyle[status]}`}>{statusNames(t)[status]}</span>;
+}
+
 // The videos of a link by name, each leading to its page.
 export function ShareTitle({ items }: { items: ShareItem[] }) {
   const { t } = useT();
@@ -538,7 +552,8 @@ export function ShareTitle({ items }: { items: ShareItem[] }) {
             {" · "}
             {i.clip_id == null ? i.display_name : t("Clip from {title}", { title: i.title || t("Untitled stream") })}
             {i.trashed && ` · ${t("in the trash")}`}
-          </span>
+          </span>{" "}
+          <StateChip item={i} />
         </li>
       ))}
       {items.length > shown.length && <li className="text-muted">{t("and {n} more", { n: items.length - shown.length })}</li>}

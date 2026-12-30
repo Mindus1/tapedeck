@@ -3,6 +3,7 @@ import type { Page, Route } from "@playwright/test";
 import {
   answerWith, confirm, expect, job, meAs, menuOf, nextFrame, panelOf, PIXEL, schedule, seedClip, seedRecording, shareToken, stubChannels, test,
 } from "./fixtures";
+import { SHARE_BOXES } from "../../app/_lib/shares";
 
 test("a phone logs out under Settings, which the sidebar isn't there for", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -570,6 +571,48 @@ test("a link's list of videos is on the left, and under the player where that wo
   await expect(last).toHaveAttribute("aria-current", "true");
   await expect(last).toBeInViewport();
   await expect(stranger.locator("[data-player]")).toBeInViewport({ ratio: 1 });
+});
+
+test("a running recording is shared from its menu, on its own and with a saved one", async ({ page }) => {
+  const id = seedRecording({ title: "Still going", running: true });
+  seedRecording({ title: "Going since yesterday" });
+  const dialog = shareDialog(page);
+  const note = dialog.getByText("Everyone watching live loads the video from this server", { exact: false });
+  // the wide card of the only one that is running
+  await page.goto("/");
+  await (await menuOf(page, "More for VexaPlays")).getByText("Share…", { exact: true }).click();
+  await expect(note).toBeVisible();
+  // whatever it may get
+  await expect(dialog.getByRole("checkbox")).toHaveCount(SHARE_BOXES.length);
+  await createLink(page);
+  const [{ token }] = await sharesOf(page, id);
+  const shown = await (await page.request.get(`/api/play/${token}/info`)).json();
+  expect([shown.status, shown.boxes]).toEqual(["recording", [...SHARE_BOXES]]);
+
+  await page.goto("/library?q=going");
+  for (const title of ["Still going", "Going since yesterday"]) await page.getByRole("checkbox", { name: `Select ${title}` }).check();
+  await page.getByRole("region", { name: "Selection" }).getByRole("button", { name: "Share…" }).click();
+  const videos = dialog.getByRole("region", { name: "Videos" }).getByRole("list").first().getByRole("listitem");
+  await expect(videos).toHaveCount(2);
+  await expect(videos.filter({ hasText: "Still going" })).toContainText("Recording");
+  await expect(videos.filter({ hasText: "Going since yesterday" })).not.toContainText("Recording");
+  await expect(note).toBeVisible();
+  await dialog.getByRole("button", { name: "Create link" }).click();
+  await expect(dialog.getByRole("button", { name: /^Edit: .+ and 1 more$/ })).toBeVisible();
+
+  // the list says so too, and the search for more finds running ones
+  await page.goto("/shares");
+  const row = page.getByRole("main").getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Edit: .+ and 1 more$/ }) });
+  await expect(row.getByRole("listitem").filter({ hasText: "Still going" })).toContainText("Recording");
+  await row.getByRole("button", { name: /^Edit: / }).click();
+  const edit = page.getByRole("dialog", { name: "Edit link" });
+  const affects = edit.getByText("a slow upload affects all of them", { exact: false });
+  await expect(affects).toBeVisible();
+  await edit.getByRole("button", { name: "Remove: Still going" }).click();
+  await expect(affects).toHaveCount(0);
+  await edit.getByRole("textbox", { name: "Add a recording" }).fill("still");
+  await edit.getByRole("button", { name: "Add: Still going" }).click();
+  await expect(affects).toBeVisible();
 });
 
 test("the Share dialog goes with the page it was opened on", async ({ page }) => {

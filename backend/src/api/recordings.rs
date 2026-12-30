@@ -628,6 +628,8 @@ pub(super) async fn history_media(
             .query_row("SELECT file FROM history WHERE id = ?1 AND status IN ('done', 'failed')", [id], |r| r.get(0))
             .optional()?
             .flatten()
+            // one that couldn't be joined keeps its parts, and their folder is no video
+            .filter(|file| !std::path::Path::new(file).is_dir())
             .ok_or_else(|| not_found("No finished recording"))?;
     serve_file(std::path::PathBuf::from(file), q.download, None, req).await
 }

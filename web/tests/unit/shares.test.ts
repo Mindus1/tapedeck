@@ -22,6 +22,9 @@ test("a link offers only the boxes its recording has something for", () => {
   // one title has nothing to jump between
   assert.deepEqual(boxesWith({ ...nothing, titles: [chapter] }, quiet, 0, false), []);
   assert.deepEqual(boxesWith({ ...nothing, titles: [chapter, chapter] }, quiet, 0, false), ["chapters"]);
+  // what a link has from when its recording was still running stays its own, also with nothing in it yet
+  assert.deepEqual(boxesWith(nothing, quiet, 0, false, ["transcript", "chat"]), ["chat", "transcript"]);
+  assert.deepEqual(boxesWith(nothing, quiet, 0, true, ["summary"]), []);
 });
 
 test("a link ends after some days, at a picked time or never", () => {
