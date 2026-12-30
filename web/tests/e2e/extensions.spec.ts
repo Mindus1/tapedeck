@@ -14,11 +14,14 @@ const program = readFileSync(join(DEMO, "1.0.0", "program"));
 
 type Version = { version: string; changes?: string; manifest: object; files: { any: { url: string; sha256: string } } };
 
-// Someone with a key, who signs versions of the example extension.
-function author() {
-  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+// Someone with a key, who signs versions of the example extension. Of an ML-DSA key, people see the fingerprint.
+function author(kind: "ed25519" | "ml-dsa-65") {
+  const { publicKey, privateKey } = generateKeyPairSync(kind as "ed25519");
+  const { x, pub } = publicKey.export({ format: "jwk" }) as { x?: string; pub: string };
+  const key = `${kind}:${x ?? pub}`;
   return {
-    key: `ed25519:${publicKey.export({ format: "jwk" }).x}`,
+    key,
+    shown: x ? key : `sha256:${createHash("sha256").update(pub, "base64url").digest("base64url")}`,
     signed: (version: Version) => {
       const text = JSON.stringify({ id: "demo", ...version, files: { any: version.files.any.sha256 } });
       return { ...version, signed: text, signature: sign(null, Buffer.from(`tapedeck-extension-v1\n${text}`), privateKey).toString("base64url") };
@@ -132,7 +135,7 @@ test("an extension is installed from a catalog, updated and removed", async ({ p
 });
 
 test("a signed catalog installs nothing once its key has changed, until that is accepted", async ({ page }) => {
-  const [anna, bea, carl] = [author(), author(), author()];
+  const [anna, bea, carl] = [author("ml-dsa-65"), author("ed25519"), author("ml-dsa-65")];
   const shop = await catalog();
   shop.signedBy(anna);
   shop.publish("1.0.0");
@@ -140,13 +143,13 @@ test("a signed catalog installs nothing once its key has changed, until that is 
   const catalogs = panelOf(page, "Catalogs");
   const address = catalogs.getByRole("textbox", { name: "Address of the catalog" });
   const add = catalogs.getByRole("button", { name: "Add", exact: true });
-  await address.fill(`${shop.address}#key=${bea.key}`);
+  await address.fill(`${shop.address}#key=${bea.shown}`);
   await add.click();
   await expect(catalogs.getByRole("alert").getByText("The catalog doesn't have the key that is named in its address")).toBeVisible();
-  await address.fill(`${shop.address}#key=${anna.key}`);
+  await address.fill(`${shop.address}#key=${anna.shown}`);
   await add.click();
   const found = catalogs.getByRole("group", { name: "Try-outs" });
-  await expect(found.getByText(`Signed with ${anna.key}`)).toBeVisible();
+  await expect(found.getByText(`Signed with ${anna.shown}`)).toBeVisible();
   // whoever adds it still has to compare the key
   await expect(found.getByText("Verified")).toHaveCount(0);
   // with another one by the time it is added, it isn't
@@ -157,9 +160,9 @@ test("a signed catalog installs nothing once its key has changed, until that is 
   await found.getByRole("button", { name: "Add catalog" }).click();
   await expect(page.getByText("Try-outs added")).toBeVisible();
   const row = catalogs.getByRole("listitem").filter({ hasText: shop.address.replace("http://", "") });
-  await expect(row.getByText(`Signed with ${anna.key}`)).toBeVisible();
+  await expect(row.getByText(`Signed with ${anna.shown}`)).toBeVisible();
   await expect(row.getByText("Verified")).toBeVisible();
-  await expect(row.getByRole("button", { name: "Copy" })).toHaveAccessibleDescription(`Signed with ${anna.key}`);
+  await expect(row.getByRole("button", { name: "Copy" })).toHaveAccessibleDescription(`Signed with ${anna.shown}`);
   await panelOf(page, "Available").getByRole("button", { name: "Install" }).click();
   await expect(page.getByText("Demo installed")).toBeVisible();
 
@@ -171,8 +174,8 @@ test("a signed catalog installs nothing once its key has changed, until that is 
   await page.reload();
   const installed = panelOf(page, "Installed");
   await expect(row.getByRole("alert")).toContainText("This catalog has another key than before");
-  await expect(row.getByText(`Old key ${anna.key}`)).toBeVisible();
-  await expect(row.getByText(`New key ${bea.key}`)).toBeVisible();
+  await expect(row.getByText(`Old key ${anna.shown}`)).toBeVisible();
+  await expect(row.getByText(`New key ${bea.shown}`)).toBeVisible();
   await expect(row.getByText("Verified")).toHaveCount(0);
   await expect(installed.getByText("No updates: its catalog's key has changed")).toBeVisible();
   await expect(installed.getByRole("button", { name: /^Update to/ })).toHaveCount(0);
@@ -185,17 +188,17 @@ test("a signed catalog installs nothing once its key has changed, until that is 
   };
   await accept("Accept the new key: Try-outs");
   await expect(page.getByText("The catalog has another key by now: compare it again")).toBeVisible();
-  await expect(row.getByText(`New key ${carl.key}`)).toBeVisible();
+  await expect(row.getByText(`New key ${carl.shown}`)).toBeVisible();
   await accept("Accept the new key: Try-outs");
   await expect(page.getByText("New key accepted")).toBeVisible();
-  await expect(row.getByText(`Signed with ${carl.key}`)).toBeVisible();
+  await expect(row.getByText(`Signed with ${carl.shown}`)).toBeVisible();
   await installed.getByRole("button", { name: "Update to 1.1.0" }).click();
   await expect(page.getByText("Demo updated to 1.1.0")).toBeVisible();
 
   // or while the page is open, and once more before the first change was accepted
   shop.signedBy(bea);
   await lookedAt();
-  await expect(row.getByText(`New key ${bea.key}`)).toBeVisible();
+  await expect(row.getByText(`New key ${bea.shown}`)).toBeVisible();
   shop.signedBy(null);
   await lookedAt();
   await expect(row.getByRole("alert")).toContainText("This catalog was signed and isn't any more");

@@ -11,7 +11,7 @@ use crate::{
 };
 use aws_lc_rs::{
     digest,
-    signature::{ED25519, UnparsedPublicKey},
+    signature::{ED25519, ML_DSA_65, UnparsedPublicKey, VerificationAlgorithm},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use reqwest::Url;
@@ -51,6 +51,8 @@ const WAIT_SECS: i64 = 3 * 86400;
 /// What a signature is for comes first in what is signed, so that one can't pass as the other.
 const FOR_VERSION: &str = "tapedeck-extension-v1";
 const FOR_KEY: &str = "tapedeck-key-v1";
+/// What a key's fingerprint begins with.
+const FINGERPRINT: &str = "sha256:";
 const FILE: &str = "catalog.json";
 /// How big a catalog and a program may be.
 const CATALOG_MAX: usize = 10 * 1024 * 1024;
@@ -178,11 +180,11 @@ pub struct Shelf {
     pub name: Option<String>,
     pub error: Option<String>,
     pub state: Option<State>,
-    /// The catalog's own key.
+    /// The catalog's own key, as people get to see it (`readable`).
     pub key: Option<String>,
     /// Whether signatures were checked with it and fit: a key alone proves nothing.
     pub verified: bool,
-    /// The one it had, if it has changed.
+    /// The one it had, if it has changed, as people get to see it.
     pub remembered: Option<String>,
     pub extensions: Vec<Available>,
 }
@@ -241,7 +243,7 @@ fn repository(url: &Url) -> Option<(String, String, Option<String>)> {
 pub fn address(input: &str) -> Result<(String, Option<String>), String> {
     let (input, fragment) = input.trim().split_once('#').unwrap_or((input.trim(), ""));
     let key = fragment.split(['&', '#']).find_map(|part| part.strip_prefix("key=")).map(str::to_string);
-    key.as_deref().map(key_bytes).transpose()?;
+    key.as_deref().map(names_a_key).transpose()?;
     let input = if input.contains("://") { input.to_string() } else { format!("https://{input}") };
     let url = Url::parse(&input)
         .ok()
@@ -307,20 +309,47 @@ async fn fetch(address: &str) -> Result<Catalog, String> {
     Ok(catalog)
 }
 
-/// The bytes of a public key. Each can be written in one way only, so keys are compared as they are written.
-fn key_bytes(key: &str) -> Result<Vec<u8>, String> {
-    let (algorithm, bytes) = key.split_once(':').ok_or("The key can't be read")?;
-    if algorithm != "ed25519" {
-        return Err(NEWER_TAPEDECK.into());
+/// What signatures are checked with, by the kind that a public key begins with, and the key's bytes. Each key can be written in
+/// one way only, so they are compared as they are written.
+fn read_key(key: &str) -> Result<(&'static dyn VerificationAlgorithm, Vec<u8>), String> {
+    let (kind, bytes) = key.split_once(':').ok_or("The key can't be read")?;
+    let (algorithm, length): (&dyn VerificationAlgorithm, _) = match kind {
+        "ed25519" => (&ED25519, 32),
+        "ml-dsa-65" => (&ML_DSA_65, 1952),
+        _ => return Err(NEWER_TAPEDECK.into()),
+    };
+    Ok((algorithm, decoded(bytes, length)?))
+}
+
+/// The bytes of a key or a fingerprint, which has exactly so many.
+fn decoded(text: &str, length: usize) -> Result<Vec<u8>, String> {
+    B64.decode(text).ok().filter(|bytes| bytes.len() == length).ok_or_else(|| "The key can't be read".into())
+}
+
+/// What stands in for a key that is too long to read, compare or put into an address; none for one that isn't. It is only ever
+/// compared with that of a whole key, and nothing is remembered by it.
+fn fingerprint(key: &str) -> Option<String> {
+    let (_, bytes) = read_key(key).ok().filter(|(_, bytes)| bytes.len() > digest::SHA256_OUTPUT_LEN)?;
+    Some(format!("{FINGERPRINT}{}", B64.encode(digest::digest(&digest::SHA256, &bytes))))
+}
+
+/// A key as people get to see it. Two that look the same are the same, also if one is only known by its fingerprint.
+fn readable(key: &str) -> String {
+    fingerprint(key).unwrap_or_else(|| key.to_string())
+}
+
+/// Whether that is a key or a fingerprint.
+fn names_a_key(named: &str) -> Result<(), String> {
+    match named.strip_prefix(FINGERPRINT) {
+        Some(sum) => decoded(sum, digest::SHA256_OUTPUT_LEN).map(drop),
+        None => read_key(named).map(drop),
     }
-    let bytes = B64.decode(bytes).ok().filter(|bytes| bytes.len() == 32);
-    bytes.ok_or_else(|| "The key can't be read".into())
 }
 
 /// Whether `text` was signed with the private half of `key`, for `purpose`.
 fn is_signed(key: &str, purpose: &str, text: &str, signature: &str) -> bool {
-    let (Ok(key), Ok(signature)) = (key_bytes(key), B64.decode(signature)) else { return false };
-    UnparsedPublicKey::new(&ED25519, key).verify(format!("{purpose}\n{text}").as_bytes(), &signature).is_ok()
+    let (Ok((algorithm, key)), Ok(signature)) = (read_key(key), B64.decode(signature)) else { return false };
+    UnparsedPublicKey::new(algorithm, key).verify(format!("{purpose}\n{text}").as_bytes(), &signature).is_ok()
 }
 
 /// Whether the changes of keys lead from one to the other, each signed with the key before. Every key is gone on from once, so
@@ -341,13 +370,21 @@ fn leads(history: &[Step], from: &str, to: &str) -> bool {
     false
 }
 
-/// What of a catalog may be installed. `remembered` is the key it had last, if there was one, `built_in` the one that Tapedeck
-/// brings for it. With neither, the first key there is counts.
-fn verify(catalog: Catalog, remembered: Option<&str>, built_in: Option<&str>) -> Result<Checked, String> {
+/// What of a catalog may be installed. `named` is the key in its address, if there is one, `remembered` the one it had last, if
+/// there was one, `built_in` the one that Tapedeck brings for it. With none of them, the first key there is counts.
+fn verify(catalog: Catalog, named: Option<&str>, remembered: Option<&str>, built_in: Option<&str>) -> Result<Checked, String> {
     let Catalog { name, key, key_history, extensions } = catalog;
-    key.as_deref().map(key_bytes).transpose()?;
+    key.as_deref().map(read_key).transpose()?;
     let known = remembered.or(built_in).filter(|key| !key.is_empty());
     let history: Vec<Step> = key_history.into_iter().filter_map(|step| serde_json::from_value(step).ok()).collect();
+    if let Some(named) = named {
+        // a fingerprint outlasts a change of keys, as it may be an earlier one's
+        let earlier = history.iter().map(|step| &step.signed_by).find(|key| fingerprint(key).as_deref() == Some(named));
+        let fits = |key: &str| readable(key) == readable(named) || earlier.is_some_and(|earlier| leads(&history, earlier, key));
+        if !key.as_deref().is_some_and(fits) {
+            return Err("The catalog doesn't have the key that is named in its address".into());
+        }
+    }
     let state = match (key.as_deref(), known) {
         (None, None) => State::Unsigned,
         (Some(key), known) if known.is_none_or(|known| leads(&history, known, key)) => State::Signed,
@@ -360,8 +397,9 @@ fn verify(catalog: Catalog, remembered: Option<&str>, built_in: Option<&str>) ->
 /// A catalog with anything at all in it.
 #[cfg(fuzzing)]
 pub fn check_catalog(input: &Value) {
-    let Ok(catalog) = serde_json::from_value(input.clone()) else { return };
-    let Ok(found) = verify(catalog, None, None) else { return };
+    let Ok(catalog) = serde_json::from_value::<Catalog>(input.clone()) else { return };
+    let named = catalog.key.as_deref().map(readable);
+    let Ok(found) = verify(catalog, named.as_deref(), None, None) else { return };
     found.offers.iter().for_each(|offer| drop(offer.newest()));
 }
 
@@ -425,21 +463,19 @@ fn listed(s: &St, address: &str) -> bool {
     catalogs(s).iter().any(|listed| listed == address)
 }
 
-/// Reads the catalog at `address`, which has to have the key `named` if there is one. For one on the list, or `adding` to it, its
-/// key is remembered.
+/// Reads the catalog at `address`, which has to have the key that is `named` with it, if there is one. For one on the list, or
+/// `adding` to it, its key is remembered.
 async fn read(s: &St, address: &str, named: Option<&str>, adding: bool) -> Result<Checked, String> {
     let catalog = fetch(address).await?;
-    if named.is_some() && catalog.key.as_deref() != named {
-        return Err("The catalog doesn't have the key that is named in its address".into());
-    }
     let built_in = built_in(address);
     // two that read it at once would each remember what they saw
     let _alone = s.extensions.keys.lock().unwrap();
     let remembered = by_address(s, KEYS).remove(&slot(address, built_in));
-    let checked = verify(catalog, remembered.as_deref(), built_in)?;
+    let checked = verify(catalog, named, remembered.as_deref(), built_in)?;
     if adding || listed(s, address) {
         // whoever named the key has seen it
-        take_note(s, address, &checked, named.is_some())?;
+        let seen = named.is_some() && checked.key.as_deref().map(readable) == named.map(readable);
+        take_note(s, address, &checked, seen)?;
     }
     Ok(checked)
 }
@@ -473,6 +509,7 @@ fn take_note(s: &St, address: &str, found: &Checked, quiet: bool) -> Result<(), 
     }
     set_for(s, KEYS, &slot(address, built_in(address)), Some(key))?;
     if !quiet {
+        let key = readable(key);
         let text = match &found.known {
             Some(_) => format!("{called} has a new key, signed with the one before: {key}"),
             None => format!("Remembered the key of {called}: {key}"),
@@ -489,9 +526,8 @@ pub async fn meet(s: &St, address: &str, named: Option<&str>) -> Result<(), Stri
 
 /// The catalogs on the list whose changed key was warned of and isn't accepted yet, each with the key it has now, empty for none.
 pub fn changed(s: &St) -> BTreeMap<String, String> {
-    let mut changed = by_address(s, WARNED);
-    changed.retain(|address, _| listed(s, address));
-    changed
+    let warned = by_address(s, WARNED).into_iter().filter(|(address, _)| listed(s, address));
+    warned.map(|(address, key)| (address, readable(&key))).collect()
 }
 
 /// Whether a catalog still counts with the key that a version of it was checked with. While that was loaded or tried out, it may
@@ -509,14 +545,16 @@ pub async fn accept(s: &St, address: &str, shown: Option<&str>) -> Result<(), St
     if !listed(s, address) {
         return Err(NOT_LISTED.into());
     }
-    shown.map(key_bytes).transpose()?;
-    if fetch(address).await?.key.as_deref() != shown {
+    shown.map(names_a_key).transpose()?;
+    let key = fetch(address).await?.key;
+    key.as_deref().map(read_key).transpose()?;
+    if key.as_deref().map(readable) != shown.map(readable) {
         return Err("The catalog has another key by now: compare it again".into());
     }
     let _alone = s.extensions.keys.lock().unwrap();
-    set_for(s, KEYS, &slot(address, built_in(address)), Some(shown.unwrap_or_default()))?;
+    set_for(s, KEYS, &slot(address, built_in(address)), Some(key.as_deref().unwrap_or_default()))?;
     set_for(s, WARNED, address, None)?;
-    info!("extension catalog {}: accepted {}", without_secrets(address), shown.unwrap_or("that it has no key"));
+    info!("extension catalog {}: accepted {}", without_secrets(address), key.map_or("that it has no key".into(), |key| readable(&key)));
     Ok(())
 }
 
@@ -526,7 +564,7 @@ pub(super) fn restore_keys(s: &St, saved: &BTreeMap<String, String>) -> rusqlite
     let _alone = s.extensions.keys.lock().unwrap();
     let valid = |(at, key): (String, String)| {
         let (address, built_in) = address(&at).ok()?;
-        key_bytes(&key).ok().map(|_| (slot(&address, built_in.as_deref()), key))
+        read_key(&key).ok().map(|_| (slot(&address, built_in.as_deref()), key))
     };
     let mut keys: BTreeMap<String, String> = theirs.into_iter().filter_map(valid).collect();
     keys.extend(by_address(s, KEYS));
@@ -624,8 +662,8 @@ pub async fn look(s: &St, address: &str, named: Option<&str>) -> Shelf {
     let fits_key = found.offers.iter().any(|offer| !offer.releases.is_empty()) && !found.offers.iter().any(|offer| offer.none_signed);
     shelf.verified = found.state == State::Signed && fits_key;
     shelf.extensions = found.offers.into_iter().map(show).collect();
-    let remembered = found.known.filter(|_| found.state == State::Changed);
-    Shelf { name: Some(found.name), state: Some(found.state), key: found.key, remembered, ..shelf }
+    let remembered = found.known.filter(|_| found.state == State::Changed).as_deref().map(readable);
+    Shelf { name: Some(found.name), state: Some(found.state), key: found.key.as_deref().map(readable), remembered, ..shelf }
 }
 
 /// Puts the newest version of the extension `id` from `catalog` into service, in place of the one that is installed. What
@@ -1025,7 +1063,7 @@ pub async fn remove(s: &St, id: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::{one, seed, services::Platform, until};
-    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
     use serde_json::json;
     use std::{
         collections::HashMap,
@@ -1046,19 +1084,47 @@ mod tests {
     }
 
     /// An author's key pair.
-    struct Author(Ed25519KeyPair);
+    enum Author {
+        Ed25519(Ed25519KeyPair),
+        MlDsa(PqdsaKeyPair),
+    }
 
     impl Author {
         fn new() -> Author {
-            Author(Ed25519KeyPair::generate().unwrap())
+            Author::Ed25519(Ed25519KeyPair::generate().unwrap())
+        }
+
+        fn ml_dsa() -> Author {
+            Author::MlDsa(PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap())
         }
 
         fn key(&self) -> String {
-            format!("ed25519:{}", B64.encode(self.0.public_key()))
+            match self {
+                Author::Ed25519(pair) => format!("ed25519:{}", B64.encode(pair.public_key())),
+                Author::MlDsa(pair) => format!("ml-dsa-65:{}", B64.encode(pair.public_key())),
+            }
+        }
+
+        /// The one of the bytes in its key.
+        fn fingerprint(&self) -> String {
+            let key = self.key();
+            let bytes = B64.decode(key.split_once(':').unwrap().1).unwrap();
+            format!("sha256:{}", B64.encode(digest::digest(&digest::SHA256, &bytes)))
+        }
+
+        fn signature(&self, bytes: &[u8]) -> Vec<u8> {
+            match self {
+                Author::Ed25519(pair) => pair.sign(bytes).as_ref().into(),
+                Author::MlDsa(pair) => {
+                    let mut signature = vec![0; 3309];
+                    assert_eq!(pair.sign(bytes, &mut signature), Ok(3309));
+                    signature
+                }
+            }
         }
 
         fn sign(&self, purpose: &str, text: &str) -> String {
-            B64.encode(self.0.sign(format!("{purpose}\n{text}").as_bytes()))
+            B64.encode(self.signature(format!("{purpose}\n{text}").as_bytes()))
         }
 
         /// `release` as a version of `id`, with this author's signature.
@@ -1078,7 +1144,7 @@ mod tests {
     }
 
     fn verified(catalog: Value, remembered: Option<&str>, built_in: Option<&str>) -> Result<Checked, String> {
-        verify(serde_json::from_value(catalog).unwrap(), remembered, built_in)
+        verify(serde_json::from_value(catalog).unwrap(), None, remembered, built_in)
     }
 
     /// Where the server never answers.
@@ -1140,6 +1206,7 @@ mod tests {
 
     #[test]
     fn a_catalog_is_known_by_one_address() {
+        let anna = Author::ml_dsa();
         for (input, address, file) in [
             (
                 "https://github.com/anna/extensions",
@@ -1162,15 +1229,24 @@ mod tests {
             assert_eq!(super::address(input), Ok((address.into(), None)), "{input}");
             assert_eq!((super::address(address), source(address).as_str()), (Ok((address.into(), None)), file));
             // the key is no part of it
-            let key = Author::new().key();
             let input = input.split('#').next().unwrap().trim();
-            for fragment in ["", "a&", "readme#"] {
-                assert_eq!(super::address(&format!(" {input}#{fragment}key={key} ")), Ok((address.into(), Some(key.clone()))), "{input}");
+            for (fragment, key) in ["", "a&", "readme#"].into_iter().zip([Author::new().key(), anna.key(), anna.fingerprint()]) {
+                assert_eq!(super::address(&format!(" {input}#{fragment}key={key} ")), Ok((address.into(), Some(key))), "{input}");
             }
         }
-        for (key, why) in [("", "The key can't be read"), ("ed25519:abc", "The key can't be read"), ("ed448:abc", NEWER_TAPEDECK)] {
-            assert_eq!(super::address(&format!("https://github.com/anna/x#key={key}")).unwrap_err(), why, "{key}");
+        let fingerprint = anna.fingerprint();
+        for key in [
+            "",
+            "ed25519:abc",
+            "ml-dsa-65:abc",
+            "sha256:",
+            &format!("{fingerprint}="),
+            &fingerprint[..fingerprint.len() - 1],
+            &format!("sha256:{}", sum(b"in hex")),
+        ] {
+            assert_eq!(super::address(&format!("https://github.com/anna/x#key={key}")).unwrap_err(), "The key can't be read", "{key}");
         }
+        assert_eq!(super::address("https://github.com/anna/x#key=ed448:abc").unwrap_err(), NEWER_TAPEDECK);
         for input in [
             "",
             "extensions",
@@ -1219,7 +1295,22 @@ mod tests {
 
     #[test]
     fn only_what_its_author_signed_is_in_a_signed_catalog() {
-        let (anna, eve) = (Author::new(), Author::new());
+        offers_only_what_anna_signed(Author::new(), Author::new());
+    }
+
+    #[test]
+    fn a_catalog_signed_with_ml_dsa_has_only_what_its_author_signed() {
+        offers_only_what_anna_signed(Author::ml_dsa(), Author::ml_dsa());
+    }
+
+    #[test]
+    fn a_signature_of_another_kind_than_the_key_doesnt_count() {
+        offers_only_what_anna_signed(Author::ml_dsa(), Author::new());
+        offers_only_what_anna_signed(Author::new(), Author::ml_dsa());
+    }
+
+    /// Of a catalog with anna's key, with eve as someone else.
+    fn offers_only_what_anna_signed(anna: Author, eve: Author) {
         let here = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
         let plain = |version: &str| {
             json!({ "version": version, "changes": "New", "manifest": { "api": 1, "id": "demo", "prefix": "demo", "name": "Demo", "qualities": ["best"] },
@@ -1257,6 +1348,7 @@ mod tests {
         let text = good["signed"].as_str().unwrap();
         let signature = good["signature"].as_str().unwrap();
         let signed = |text: &str| json!({ "signed": text, "signature": anna.sign(FOR_VERSION, text), "files": good["files"] });
+        let bytes = B64.decode(signature).unwrap();
         for (what, version) in [
             ("not at all", plain("1.1.0")),
             ("another version", with("signed", text.replace("1.1.0", "1.2.0"))),
@@ -1265,7 +1357,9 @@ mod tests {
             ("by someone else", eve.signs("demo", plain("1.1.0"))),
             ("for another extension", anna.signs("echo", plain("1.1.0"))),
             ("as a key", with("signature", anna.sign(FOR_KEY, text))),
-            ("without its purpose", with("signature", B64.encode(anna.0.sign(text.as_bytes())))),
+            ("without its purpose", with("signature", B64.encode(anna.signature(text.as_bytes())))),
+            ("a byte short", with("signature", B64.encode(&bytes[1..]))),
+            ("a byte longer", with("signature", B64.encode([&bytes[..], &[0]].concat()))),
             ("padded", with("signature", format!("{signature}=="))),
             ("empty", with("signature", String::new())),
             ("no JSON", signed("demo 1.1.0")),
@@ -1280,7 +1374,15 @@ mod tests {
 
     #[test]
     fn a_catalogs_key_counts_as_long_as_each_change_is_signed_with_the_one_before() {
-        let [a, b, c, d] = std::array::from_fn(|_| Author::new());
+        follows_only_signed_changes(std::array::from_fn(|_| Author::new()));
+    }
+
+    #[test]
+    fn a_catalog_goes_over_to_ml_dsa_and_on_to_another_key_of_that_kind() {
+        follows_only_signed_changes([Author::new(), Author::ml_dsa(), Author::ml_dsa(), Author::ml_dsa()]);
+    }
+
+    fn follows_only_signed_changes([a, b, c, d]: [Author; 4]) {
         let state = |remembered: Option<&Author>, history: &[Value], key: Option<&Author>| {
             let catalog = json!({ "name": "x", "key": key.map(Author::key), "key_history": history, "extensions": [{ "id": "demo" }] });
             let found = verified(catalog, remembered.map(Author::key).as_deref(), None).unwrap();
@@ -1315,24 +1417,46 @@ mod tests {
     }
 
     #[test]
+    fn after_a_change_only_the_new_key_signs() {
+        let [old, new] = [Author::new(), Author::ml_dsa()];
+        let release = |author: &Author, version: &str| {
+            let manifest = json!({ "api": 1, "id": "demo", "prefix": "demo", "name": "Demo", "qualities": ["best"] });
+            let files = json!({ "any": { "url": "https://x.test/p", "sha256": "aa" } });
+            author.signs("demo", json!({ "version": version, "manifest": manifest, "files": files }))
+        };
+        let newest = |versions: &[Value]| {
+            let catalog = json!({ "name": "x", "key": new.key(), "key_history": [old.hands_over(&new)], "extensions": [{ "id": "demo", "versions": versions }] });
+            let found = verified(catalog, Some(&old.key()), None).unwrap();
+            assert_eq!(found.state, State::Signed);
+            found.offers[0].newest().map(|(release, _)| release.version)
+        };
+        assert_eq!(newest(&[release(&old, "1.1.0"), release(&new, "1.0.0")]).as_deref(), Ok("1.0.0"));
+        assert_eq!(newest(&[release(&old, "1.1.0")]).unwrap_err(), "It has no version that is signed with the catalog's key");
+    }
+
+    #[test]
     fn a_key_is_written_in_one_way() {
-        let zeros = "A".repeat(43);
         let read = |key: &str| verified(json!({ "name": "x", "key": key }), None, None).map(|found| found.state);
-        assert_eq!(read(&format!("ed25519:{zeros}")), Ok(State::Signed));
-        // the last one has bits that no byte takes
-        for key in [
-            "".into(),
-            "ed25519:".into(),
-            zeros.clone(),
-            format!("ed25519:{zeros}="),
-            format!("ed25519: {zeros}"),
-            format!("ed25519:{zeros}A"),
-            format!("ed25519:+{}", &zeros[1..]),
-            format!("ed25519:{}B", &zeros[1..]),
-        ] {
-            assert_eq!(read(&key).unwrap_err(), "The key can't be read", "{key}");
+        for (kind, length, other) in [("ed25519", 43, 2603), ("ml-dsa-65", 2603, 43)] {
+            let zeros = "A".repeat(length);
+            assert_eq!(read(&format!("{kind}:{zeros}")), Ok(State::Signed));
+            // the last one has bits that no byte takes
+            for key in [
+                "".into(),
+                format!("{kind}:"),
+                zeros.clone(),
+                format!("{kind}:{zeros}="),
+                format!("{kind}: {zeros}"),
+                format!("{kind}:{zeros}A"),
+                format!("{kind}:+{}", &zeros[1..]),
+                format!("{kind}:{}B", &zeros[1..]),
+                format!("{kind}:{}", "A".repeat(other)),
+            ] {
+                assert_eq!(read(&key).unwrap_err(), "The key can't be read", "{key}");
+            }
         }
-        for key in ["ED25519:x", "ml-dsa:x"] {
+        // a fingerprint is none
+        for key in ["ED25519:x", "ml-dsa:x", "ML-DSA-65:x", "ml-dsa-87:x", &format!("sha256:{}", "A".repeat(43))] {
             assert_eq!(read(key).unwrap_err(), "It needs a newer Tapedeck");
         }
     }
@@ -1353,7 +1477,7 @@ mod tests {
         // an admin has accepted that there is none any more
         assert_eq!(state(Some(""), &[], None), State::Unsigned);
         // the key that Tapedeck brings can be read, and is for its own catalog alone
-        assert_eq!(built_in(PRESET).map(key_bytes).map(|key| key.is_ok()), Some(true));
+        assert_eq!(built_in(PRESET).map(read_key).map(|key| key.is_ok()), Some(true));
         assert_eq!(built_in("https://github.com/anna/x"), None);
         // what was remembered counts beside the built-in key it was remembered with
         assert_eq!(slot(PRESET, None), PRESET);
@@ -1467,6 +1591,86 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_fingerprint_in_an_address_fits_the_catalogs_key_and_those_that_led_to_it() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let [a, b, c] = std::array::from_fn(|_| Author::ml_dsa());
+        let short = Author::new();
+        let forged = json!({ "key": c.key(), "signed_by": a.key(), "signature": c.sign(FOR_KEY, &c.key()) });
+        let of_its_text = format!("sha256:{}", B64.encode(digest::digest(&digest::SHA256, c.key().as_bytes())));
+        for (what, named, history, key, expected) in [
+            ("right", c.fingerprint(), vec![], Some(&c), true),
+            ("wrong", a.fingerprint(), vec![], Some(&c), false),
+            ("of an earlier key", a.fingerprint(), vec![b.hands_over(&c), a.hands_over(&b)], Some(&c), true),
+            ("of an earlier key, with a step missing", a.fingerprint(), vec![a.hands_over(&b)], Some(&c), false),
+            ("of an earlier key that didn't sign", a.fingerprint(), vec![forged], Some(&c), false),
+            ("of a later key", b.fingerprint(), vec![a.hands_over(&b)], Some(&a), false),
+            ("of the key as it is written", of_its_text, vec![], Some(&c), false),
+            ("of no key", c.fingerprint(), vec![], None, false),
+            ("of a key that is short itself", short.fingerprint(), vec![], Some(&short), false),
+            ("the whole key", c.key(), vec![], Some(&c), true),
+            ("an earlier key", short.key(), vec![short.hands_over(&c)], Some(&c), false),
+        ] {
+            let catalog = json!({ "name": "Tests", "key": key.map(Author::key), "key_history": history });
+            server.put("/catalog.json", catalog.to_string());
+            let error = super::look(&s, &format!("{}/catalog.json", server.base), Some(&named)).await.error;
+            assert_eq!(error, (!expected).then(|| "The catalog doesn't have the key that is named in its address".into()), "{what}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_long_key_is_remembered_whole_and_shown_by_its_fingerprint() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let [first, second, third] = [Author::new(), Author::ml_dsa(), Author::ml_dsa()];
+        let publish = |author: &Author, history: Value, version: &str| {
+            let release = author.signs("foxtrot8", server.release("foxtrot8", version, "x"));
+            let catalog = json!({ "name": "Tests", "key": author.key(), "key_history": history, "extensions": [{ "id": "foxtrot8", "versions": [release] }] });
+            server.put("/catalog.json", catalog.to_string());
+        };
+        let address = server.list(&s, json!([]));
+        let remembered = |s: &St| by_address(s, KEYS).remove(&address);
+        publish(&first, json!([]), "1.0.0");
+        look(&s, &address).await;
+        publish(&second, json!([first.hands_over(&second)]), "1.0.0");
+        let shelf = look(&s, &address).await;
+        assert_eq!((shelf.state, shelf.key, shelf.verified), (Some(State::Signed), Some(second.fingerprint()), true));
+        assert_eq!(told(&s)[1..], [format!("catalog_key: {address} has a new key, signed with the one before: {}", second.fingerprint())]);
+        assert_eq!(remembered(&s), Some(second.key()));
+        install(&s, &address, "foxtrot8").await.unwrap();
+
+        publish(&third, json!([]), "1.1.0");
+        let shelf = look(&s, &address).await;
+        assert_eq!(
+            (shelf.state, shelf.key, shelf.remembered),
+            (Some(State::Changed), Some(third.fingerprint()), Some(second.fingerprint()))
+        );
+        assert_eq!(changed(&s), BTreeMap::from([(address.clone(), third.fingerprint())]));
+        for shown in [Some(second.fingerprint()), None] {
+            let refused = accept(&s, &address, shown.as_deref()).await.unwrap_err();
+            assert_eq!(refused, "The catalog has another key by now: compare it again");
+        }
+        assert_eq!(remembered(&s), Some(second.key()));
+        accept(&s, &address, Some(&third.fingerprint())).await.unwrap();
+        assert_eq!(remembered(&s), Some(third.key()));
+        install(&s, &address, "foxtrot8").await.unwrap();
+        assert_eq!(version(&s, "foxtrot8"), "1.1.0");
+
+        // a catalog can't have a fingerprint for its key, whoever accepts that
+        server.put("/catalog.json", json!({ "name": "Tests", "key": second.fingerprint() }).to_string());
+        assert_eq!(accept(&s, &address, Some(&second.fingerprint())).await.unwrap_err(), NEWER_TAPEDECK);
+        assert_eq!(remembered(&s), Some(third.key()));
+
+        // whoever names an earlier one hasn't seen the key that it led to
+        publish(&third, json!([second.hands_over(&third)]), "1.1.0");
+        for (named, told_of) in
+            [(&second, vec![format!("catalog_key: Remembered the key of {address}: {}", third.fingerprint())]), (&third, vec![])]
+        {
+            let other = crate::test_state();
+            meet(&other, &address, Some(&named.fingerprint())).await.unwrap();
+            assert_eq!((remembered(&other), told(&other)), (Some(third.key()), told_of));
+        }
+    }
+
+    #[tokio::test]
     async fn a_key_that_changes_while_a_version_is_loaded_stops_it() {
         let (s, server) = (crate::test_state(), Server::start().await);
         let [first, second] = std::array::from_fn(|_| Author::new());
@@ -1576,9 +1780,11 @@ mod tests {
     #[test]
     fn a_backup_adds_keys_and_replaces_none() {
         let s = crate::test_state();
-        let [ours, theirs] = std::array::from_fn(|_| Author::new().key());
+        let [ours, theirs] = std::array::from_fn(|_| Author::ml_dsa().key());
         set_for(&s, KEYS, "https://github.com/anna/x", Some(&ours)).unwrap();
+        // a fingerprint is no key to check anything with
         let saved = json!({
+            "https://github.com/emil/x": Author::ml_dsa().fingerprint(),
             "https://github.com/anna/x": theirs, "github.com/bea/x/": theirs, "https://github.com/carl/x": "", "https://github.com/dora/x": "ed25519:abc",
             "http://example.com/x": theirs,
         });
@@ -1642,13 +1848,21 @@ mod tests {
 
     /// Runs the documented script there, with a yes to what it asks; whether it did it.
     fn publishes(dir: &Path, version: &str, args: &[&str]) -> bool {
+        runs(dir, version, args).inspect_err(|why| println!("{why}")).is_ok()
+    }
+
+    /// The same; what it said, or why it didn't do it.
+    fn runs(dir: &Path, version: &str, args: &[&str]) -> Result<String, String> {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/examples/catalog/publish.py").canonicalize().unwrap();
         let mut python = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" });
         python.arg(script).args(args).current_dir(dir).env("CHANGES", format!("New in {version}\r\n")).env("KEY_PASSWORD", "of a test");
-        let mut running = python.stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let piped = std::process::Stdio::piped;
+        let mut running = python.stdin(piped()).stdout(piped()).stderr(piped()).spawn().unwrap();
         // one that asks nothing may have ended by now
         let _ = std::io::Write::write_all(&mut running.stdin.take().unwrap(), b"y\n");
-        running.wait().unwrap().success()
+        let done = running.wait_with_output().unwrap();
+        let text = |bytes| String::from_utf8_lossy(bytes).into_owned();
+        if done.status.success() { Ok(text(&done.stdout)) } else { Err(text(&done.stderr)) }
     }
 
     #[tokio::test]
@@ -1685,6 +1899,84 @@ mod tests {
         assert_eq!(version(&s, "papyrus"), "1.1.0");
     }
 
+    #[tokio::test]
+    #[ignore = "runs python and openssl"]
+    async fn accepts_what_the_documented_script_signs_with_ml_dsa() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let (dir, _) = authors_folder("parchment", &server);
+        let files = format!("{}/files", server.base);
+        let address = server.list(&s, json!([]));
+        let publish = |catalog: &[u8]| server.put("/catalog.json", catalog);
+        let written = || std::fs::read(dir.join("catalog.json")).unwrap();
+        assert!(publishes(&dir, "", &["new-key", "old.pem"]) && publishes(&dir, "1.0.0", &["1.0.0", &files, "dist", "old.pem"]));
+        publish(&written());
+        install(&s, &address, "parchment").await.unwrap();
+
+        let said = match runs(&dir, "", &["new-key", "new.pem", "ml-dsa-65"]) {
+            Ok(said) => said,
+            Err(why) => {
+                // as on GitHub's runner. The rest is covered by the fixture that was made with a newer one
+                let minor =
+                    why.trim().rsplit_once("that needs OpenSSL 3.5 or newer, and this is 3.").map(|(_, minor)| minor.parse::<u32>());
+                assert!(matches!(minor, Some(Ok(0..5))), "{why}");
+                println!("SKIPPED: publish.py with ML-DSA, as this computer's OpenSSL is too old for it");
+                return;
+            }
+        };
+        assert!(std::fs::read_to_string(dir.join("new.pem")).unwrap().contains("ENCRYPTED"));
+        assert!(publishes(&dir, "", &["change-key", "old.pem", "new.pem"]));
+        assert!(publishes(&dir, "1.1.0", &["1.1.0", &files, "dist", "new.pem"]));
+        publish(&written());
+        install(&s, &address, "parchment").await.unwrap();
+        assert_eq!(version(&s, "parchment"), "1.1.0");
+        // both come to the same fingerprint, and an address can name it
+        let key = look(&s, &address).await.key.unwrap();
+        assert!(key.starts_with("sha256:") && said.trim().ends_with(&key), "{key}: {said}");
+        assert_eq!(told(&s)[1..], [format!("catalog_key: {address} has a new key, signed with the one before: {key}")]);
+
+        // a signature is another one each time, and still known as this key's
+        assert_eq!(runs(&dir, "", &["sign", "new.pem"]).unwrap_err().trim(), "Every version is signed");
+        // what it hasn't signed gets no signature of the next key either
+        let mut catalog: Value = serde_json::from_slice(&written()).unwrap();
+        let versions = catalog["extensions"][0]["versions"].as_array_mut().unwrap();
+        let mut forged = versions[0].clone();
+        forged["signed"] = forged["signed"].as_str().unwrap().replace("1.1.0", "1.2.0").into();
+        let mut padded = versions[0].clone();
+        padded["signature"] = format!("{}==", padded["signature"].as_str().unwrap()).into();
+        let theirs = [forged["signature"].clone(), padded["signature"].clone()];
+        versions.extend([forged, padded]);
+        std::fs::write(dir.join("catalog.json"), catalog.to_string()).unwrap();
+        assert!(
+            publishes(&dir, "", &["new-key", "newest.pem", "ml-dsa-65"]) && publishes(&dir, "", &["change-key", "new.pem", "newest.pem"])
+        );
+        let catalog: Value = serde_json::from_slice(&written()).unwrap();
+        let signature = |version: usize| &catalog["extensions"][0]["versions"][version]["signature"];
+        assert_eq!([signature(2), signature(3)], [&theirs[0], &theirs[1]]);
+        publish(catalog.to_string().as_bytes());
+        // over both changes at once
+        let first = catalog["key_history"][0]["signed_by"].as_str();
+        let found = verify(serde_json::from_value(catalog.clone()).unwrap(), Some(&key), first, None).unwrap();
+        assert_eq!((found.state, found.offers[0].releases.len()), (State::Signed, 2));
+    }
+
+    /// The fixture is a catalog that publish.py signed with an Ed25519 key and then went over to an ML-DSA one, with OpenSSL 3.5.
+    /// Its "fingerprint" is what new-key said.
+    #[test]
+    fn a_catalog_that_went_over_to_ml_dsa_with_openssl_is_signed() {
+        let json = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/extension/catalog.json")).unwrap();
+        let catalog: Value = serde_json::from_slice(&json).unwrap();
+        let (fingerprint, old) = (catalog["fingerprint"].as_str(), catalog["key_history"][0]["signed_by"].as_str());
+        let read = |catalog: &Value| verify(serde_json::from_value(catalog.clone()).unwrap(), fingerprint, old, None);
+        let found = read(&catalog).unwrap();
+        assert_eq!((found.state, found.offers[0].releases[0].version.as_str()), (State::Signed, "1.0.0"));
+        assert_eq!(found.key.as_deref().map(readable).as_deref(), fingerprint);
+
+        let mut changed = catalog.clone();
+        let signed = changed["extensions"][0]["versions"][0]["signed"].as_str().unwrap().replace("1.0.0", "1.0.1");
+        changed["extensions"][0]["versions"][0]["signed"] = signed.into();
+        assert!(read(&changed).unwrap().offers[0].releases.is_empty());
+    }
+
     /// As the catalog that Tapedeck comes with is made: by hand, with programs under any name, also other people's.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "runs python and openssl"]
@@ -1711,7 +2003,7 @@ mod tests {
         assert!(publishes(&dir, "", &["sign", "key.pem"]));
         assert!(!publishes(&dir, "", &["sign", "key.pem"]), "all are signed by now");
         let catalog: Value = serde_json::from_slice(&std::fs::read(dir.join("catalog.json")).unwrap()).unwrap();
-        let found = verify(serde_json::from_value(catalog.clone()).unwrap(), None, catalog["key"].as_str()).unwrap();
+        let found = verify(serde_json::from_value(catalog.clone()).unwrap(), None, None, catalog["key"].as_str()).unwrap();
         assert_eq!((found.state, found.offers[0].releases.len()), (State::Signed, 2));
         let address = server.list(&s, json!([]));
         server.put("/catalog.json", catalog.to_string());

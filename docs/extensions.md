@@ -425,7 +425,7 @@ For the next version, change the files and write the next release. Whoever has y
 
 Whoever can write to a catalog can publish a program of their own in it, with a checksum that fits. A signature prevents that: you sign each version with a private key that stays with you, and a Tapedeck that knows your public key installs nothing else from your catalog. Older versions of Tapedeck ignore the signatures and go on as before.
 
-`publish.py` signs with OpenSSL 3 (`brew install openssl@3` on macOS, whose own `openssl` is another program).
+`publish.py` signs with OpenSSL 3, or 3.5 for an [ML-DSA key](#two-kinds-of-keys) (`brew install openssl@3` on macOS, whose own `openssl` is another program).
 
 **Make a key**, once, outside the repository. It asks for a password and says what your public key is:
 
@@ -467,11 +467,27 @@ python3 publish.py new-key ~/new-key.pem
 python3 publish.py change-key ~/tapedeck-key.pem ~/new-key.pem
 ```
 
-This signs the new key with the old one, notes that in `key_history`, and signs the versions in the catalog again. Tapedeck takes the new key over by itself and says so under *Activity*. Leave all entries in `key_history`: a Tapedeck that was off for months follows them one by one.
+The new key can be of [the other kind](#two-kinds-of-keys). This signs it with the old one, notes that in `key_history`, and signs the versions in the catalog again. Tapedeck takes the new key over by itself and says so under *Activity*. Leave all entries in `key_history`: a Tapedeck that was off for months follows them one by one.
 
 **If the key is lost**, make a new one, take `key` and `key_history` out of `catalog.json`, and publish and sign your versions again. Everyone who has your catalog gets a warning, and nothing from it until they accept the new key in *Settings › Extensions*. So publish the new key where they can compare it, and say why it changed.
 
 **If it was stolen**, change it at once, and tell people: whoever has the old key and gets at your catalog can sign a change to a key of their own. Look through what `change-key` shows before you say yes, as the thief may have signed versions in your catalog.
+
+### Two kinds of keys
+
+`new-key` makes an Ed25519 key. With `ml-dsa-65` at the end it makes an ML-DSA-65 key, which is also safe from quantum computers:
+
+```bash
+python3 publish.py new-key ~/new-key.pem ml-dsa-65
+```
+
+**Stay with Ed25519 for now.** No quantum computer can break it today, and Tapedeck 0.4.0 and 0.5.0 don't know ML-DSA: for a catalog with such a key they say "It needs a newer Tapedeck". What people have installed from it goes on there, but gets no updates until they update Tapedeck.
+
+**Change to ML-DSA** with `change-key` once most people have a newer Tapedeck, but while Ed25519 is still safe. Later, an attacker could sign a change of keys as well.
+
+An ML-DSA key is about 2,600 characters long, so its fingerprint is shown in its place, by `publish.py` and in Tapedeck: `sha256:` and 43 characters. Give people that one to compare, and the address `https://github.com/<you>/<repository>#key=sha256:…`. The address also works after later changes of keys, for as long as `key_history` leads from that key to the current one. An address with an Ed25519 key fits only that key, so replace yours after the change.
+
+An ML-DSA signature takes 4.4 KB for each version, an Ed25519 one 86 bytes. With many versions, look at your catalog's size: there is a [limit](#the-catalog).
 
 ## The catalog
 
@@ -511,12 +527,12 @@ This signs the new key with the old one, notes that in `key_history`, and signs 
 | `version` | Numbers with dots. Tapedeck offers the highest one whose manifest has an `api` it knows, so keep the old versions in the file for people with an older Tapedeck. |
 | `manifest` | The [manifest](#the-manifest) of that version. |
 | `files` | The program for each system, as `<os>-<architecture>` (`linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `macos-aarch64`), or `any`. `url` has to be `https` (or on the computer Tapedeck runs on, to try it out), and `sha256` is the file's checksum: a download with another one isn't installed. |
-| `key` | Optional: your public key, `ed25519:` and its 32 bytes. With it, every version needs `signed` and `signature`. |
+| `key` | Optional: your public key, `ed25519:` and its 32 bytes or `ml-dsa-65:` and its 1,952 bytes. With it, every version needs `signed` and `signature`. |
 | `key_history` | Each change of keys: the new `key`, the one before as `signed_by`, and its `signature` of `tapedeck-key-v1`, a line break and the new key. |
 | `signed` | What you signed, as a text that is itself JSON: `id`, `version`, `changes`, `manifest`, and `files` with each system's checksum. In a catalog with a key, Tapedeck takes all of this only from here. The fields beside it are for versions of Tapedeck that don't know signatures, except for each file's `url`. |
-| `signature` | The Ed25519 signature of `tapedeck-extension-v1`, a line break and the text in `signed`. |
+| `signature` | The signature of `tapedeck-extension-v1`, a line break and the text in `signed`. Like the one in `key_history`, it is of the kind of the key it was made with: Ed25519, or ML-DSA-65 with an empty context. |
 
-Keys and signatures are in base64url without padding.
+Keys and signatures are in base64url without padding. So is a fingerprint, the SHA-256 of an ML-DSA key's 1,952 bytes.
 
 - A repository's catalog is read from its default branch. An address with `/tree/<branch>` takes that branch instead.
 - A catalog can be 10 MB, a program 100 MB. Tapedeck 0.5.0 and older can't read a catalog over 1 MB at all, so keep yours below that for as long as people use them, for example by leaving out old versions of your extensions.
