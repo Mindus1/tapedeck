@@ -41,6 +41,8 @@
    enters. What appears fades in, with a slight scale (on top of the page) or rise (at the page's edge). Not inline:
    the base rules below read these variables too. */
 @theme {
+  /* where a shared video's page (105rem at most) has room for the sidebar's 15rem beside it */
+  --breakpoint-3xl: 120rem;
   /* every transition eases out; Tailwind's own default eases in too, which starts a hover's answer late */
   --default-transition-timing-function: var(--ease-out);
   --animate-pop: pop 150ms var(--ease-out);

@@ -266,7 +266,7 @@ test("finds a frame on the preview sheets: one every 10 s, 100 to a sheet", () =
   assert.deepEqual(previewSpot(1005), { sheet: 2, col: 0, row: 0 });
   // the last column and row sit at the sheet's far edge, whatever the box's size
   // the URL carries when the sheets were made, so a sheet made again isn't taken from the cache
-  assert.deepEqual(previewBackground(7, 1700000000, 1990), {
+  assert.deepEqual(previewBackground("/history/7", 1700000000, 1990), {
     backgroundImage: "url(/api/history/7/previews/2?v=1700000000)",
     backgroundSize: "1000% 1000%",
     backgroundPosition: "100% 100%",

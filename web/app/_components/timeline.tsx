@@ -57,7 +57,7 @@ export function Tip({ x, width, children }: { x: number; width: number; children
 // Loads all of a recording's preview sheets once `near` (where playback starts) is set, nearest first, so a quick move
 // along the seek bar finds them there. One at a time: the browser opens few connections per server, and the video's
 // own requests need them.
-export function usePreviewSheets(id: number, version: number, count: number, near: number | null) {
+export function usePreviewSheets(from: string, version: number, count: number, near: number | null) {
   const kept = useRef<HTMLImageElement[]>([]);
   const started = near != null;
   // read once at the start: a position that moves on later doesn't start the loading over
@@ -71,25 +71,25 @@ export function usePreviewSheets(id: number, version: number, count: number, nea
       if (stopped || sheet == null) return;
       const image = new Image();
       image.onload = image.onerror = next;
-      image.src = previewUrl(id, version, sheet);
+      image.src = previewUrl(from, version, sheet);
       kept.current.push(image);
     };
     next();
     return () => {
       stopped = true;
     };
-  }, [id, version, count, started]);
+  }, [from, version, count, started]);
 }
 
 // A recording's chat activity; read again while it records, as its chat grows, and when another file with other times is
 // played (`changes` counts them), not while gaps are filled in for one: what plays until then has the old times. A failed
 // read keeps what the last one found, so the chat beside the video doesn't blink out.
 export function useHeatmap(from: string | null, recording: boolean, changes: number) {
-  const [heat, setHeat] = useState<Heatmap | null>(null);
+  const [read, setRead] = useState<{ from: string; heat: Heatmap } | null>(null);
   useEffect(() => {
     if (!from) return;
     let current = true;
-    const load = () => api<Heatmap>(`${from}/heatmap`).then((h) => current && setHeat(h), () => {});
+    const load = () => api<Heatmap>(`${from}/heatmap`).then((heat) => current && setRead({ from, heat }), () => {});
     load();
     // a bucket is 30 s of chat
     const timer = recording ? setInterval(() => document.hidden || load(), 30_000) : undefined;
@@ -98,7 +98,7 @@ export function useHeatmap(from: string | null, recording: boolean, changes: num
       clearInterval(timer);
     };
   }, [from, recording, changes]);
-  return heat;
+  return read && read.from === from ? read.heat : null;
 }
 
 // The player's seek bar: what is played and buffered, chapters (named on hover), gaps, a marked clip and chat
@@ -127,7 +127,7 @@ export function SeekBar({
   chapters?: Chapter[];
   gaps?: Gap[];
   login?: string; // whose recording it is, for what its service calls a gap
-  previews?: { id: number; version: number; count: number };
+  previews?: { from: string; version: number; count: number };
   heat?: Heatmap | null;
   clip?: Partial<Range>;
   bookmarks?: Bookmark[];
@@ -152,7 +152,7 @@ export function SeekBar({
   const inHighlight = (bucket: number) =>
     !!heat?.highlights.some((x) => x.from < (bucket + 1) * heat.bucket && x.to > bucket * heat.bucket);
   const spot = previewSpot(pointed ?? 0);
-  const frame = pointed != null && previews && spot.sheet <= previews.count ? previewBackground(previews.id, previews.version, pointed) : null;
+  const frame = pointed != null && previews && spot.sheet <= previews.count ? previewBackground(previews.from, previews.version, pointed) : null;
   const current = chapterAt(chapters, shown);
   const pointedGap = pointed != null ? gapAt(pointed) : undefined;
   const pointedChapter = pointed != null ? chapterAt(chapters, pointed) : undefined;
@@ -188,6 +188,14 @@ export function SeekBar({
       // on a touch screen the bar takes taps and drags 44 px high, upwards: the buttons are below it
       className="group/seek relative h-5 cursor-pointer touch-none pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-top-6 pointer-coarse:after:bottom-0"
     >
+      {/* a share link's highlights without its chat: when they were, not how busy the chat was */}
+      {heat?.counts.length === 0 && heat.highlights.length > 0 && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-full h-5" aria-hidden>
+          {heat.highlights.map((x) => (
+            <span key={x.at} className="absolute bottom-0 h-full min-w-1 bg-accent" style={{ left: pct(x.from), width: pct(from + x.to - x.from) }} />
+          ))}
+        </div>
+      )}
       {/* chat activity per 30 s with the highlights in the accent color, and when Super Chats were paid */}
       {heat && heat.counts.some((n) => n > 0) && (
         <div className="pointer-events-none absolute inset-x-0 bottom-full flex h-5 items-end" aria-hidden>

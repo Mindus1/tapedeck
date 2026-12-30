@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatReplay } from "../_components/chat-replay";
 import { DownloadIcon, LogoMark } from "../_components/icons";
-import { BarePlayer } from "../_components/player";
+import { Player } from "../_components/player";
+import { theaterGrid, useTheater } from "../_components/theater";
 import { useHeatmap } from "../_components/timeline";
 import { button, Empty, field, Label, panel, Skeleton, SubmitButton, useSubmit, useTitle } from "../_components/ui";
 import { Chapters, ClipDialog, Clips, Highlights, SummaryCard, Transcript, ViewersAndGaps } from "../_components/watch-panels";
@@ -51,7 +52,7 @@ export default function SharePage() {
     }
   }, []);
 
-  // picking a video takes the button that was pressed away for a moment
+  // as in the app's shell: what had the focus can go, such as the player for the next video's
   useEffect(keepFocus, []);
 
   useEffect(() => {
@@ -80,11 +81,14 @@ export default function SharePage() {
     show(s.token, item);
   };
 
+  // the list of videos as the app's sidebar, with the name at its top
+  const sidebar = shared != null && typeof shared === "object" && shared.items.length > 1;
+
   return (
     // as tall as the window, so a player on its own shrinks to keep its controls in sight (a phone held sideways included);
     // what doesn't fit even then scrolls, as does what is beside it
-    <div className="flex h-dvh flex-col overflow-y-auto">
-      <header className="flex shrink-0 items-center gap-2.5 px-4 py-4 font-semibold md:px-6">
+    <div className={`flex h-dvh flex-col overflow-y-auto ${sidebar ? "3xl:pt-6 3xl:pl-60" : ""}`}>
+      <header className={`flex shrink-0 items-center gap-2.5 px-4 py-4 font-semibold md:px-6 ${sidebar ? "3xl:fixed 3xl:top-0 3xl:left-0 3xl:z-10" : ""}`}>
         <LogoMark />
         Tapedeck
       </header>
@@ -94,8 +98,6 @@ export default function SharePage() {
         <Locked onOpen={() => show(location.hash.slice(1))} />
       ) : shared ? (
         <Shared
-          // a new page for another link or video: the old one's state was about the old file
-          key={`${shared.token}.${shared.item}`}
           {...shared}
           playOn={playOn}
           onPick={(item) => pick(shared, item)}
@@ -128,8 +130,17 @@ const givingWay = "flex min-h-0 flex-1 flex-col gap-4";
 function Shared({ playOn, onPick, onError, ...s }: Shown & { playOn: boolean; onPick: (item: number) => void; onError: () => void }) {
   const { t, lang } = useT();
   const video = useRef<HTMLVideoElement>(null);
+  const [theater, onTheater] = useTheater(s.token);
   const [position, setPosition] = useState(0);
   const [clip, setClip] = useState<Clip | null>(null);
+  // Another of the link's videos: these were about the one before. The page itself stays, and with it theater mode and
+  // what is fullscreen.
+  const [item, setItem] = useState(s.item);
+  if (item !== s.item) {
+    setItem(s.item);
+    setPosition(0);
+    setClip(null);
+  }
   const from = `/play/${encodeURIComponent(s.token)}.${s.item}`;
   const heat = useHeatmap(s.chat || s.highlights ? from : null, false, 0);
   // the same function throughout, for the transcript's list
@@ -142,78 +153,104 @@ function Shared({ playOn, onPick, onError, ...s }: Shown & { playOn: boolean; on
   const name = s.clip?.name || stream;
   useTitle(name);
 
-  const hasChat = !!heat?.counts.some((n) => n > 0);
+  // in theater mode its place is kept until it is known, so that the video doesn't grow and shrink as the next one starts
+  const hasChat = heat ? heat.counts.some((n) => n > 0) : theater && s.chat;
   const several = s.items.length > 1;
   const graphs = s.viewers.length > 1 || s.gaps.length > 0;
-  const beside = several || hasChat || !!heat?.highlights.length || s.chapters.length > 0 || s.titles.length > 1 || graphs || s.summary != null;
+  const beside = hasChat || !!heat?.highlights.length || s.chapters.length > 0 || s.titles.length > 1 || graphs || s.summary != null;
   const below = s.clips.length > 0 || s.transcript;
-  const roomy = beside || below;
+  const roomy = several || beside || below;
   const next = s.items[s.items.findIndex((i) => i.id === s.item) + 1];
 
-  // One tree for both layouts: what is beside the video may come late, and a player elsewhere in it would start over.
+  // One tree for all layouts, theater mode included: what is beside the video may come late, and a player elsewhere in it
+  // would start over.
   return (
     <main
+      data-theater={theater || undefined}
       className={
-        !roomy
-          ? alone
-          : `mx-auto grid w-full gap-6 px-4 pb-8 md:px-6 ${
-              // the rows: the player's is as tall as it is, and what is beside it runs on past that
-              beside ? "max-w-420 xl:grid-cols-[minmax(0,1fr)_20rem] xl:grid-rows-[auto_1fr]" : "max-w-320"
-            }`
+        theater
+          ? theaterGrid(hasChat)
+          : !roomy
+            ? `animate-fade ${alone}`
+            : `mx-auto grid w-full animate-fade gap-6 px-4 pb-8 md:px-6 ${
+                // the rows: the player's and the list's are as tall as they are, and what is beside them runs on past that
+                beside ? `max-w-420 xl:grid-cols-[minmax(0,1fr)_20rem] ${several ? "xl:grid-rows-[auto_auto_1fr]" : "xl:grid-rows-[auto_1fr]"}` : "max-w-320"
+              }`
       }
     >
-      <div className={roomy ? "min-w-0 space-y-4" : givingWay}>
-      <div className="flex shrink-0 animate-fade flex-wrap items-end justify-between gap-x-4 gap-y-3">
-        <div className="min-w-0 space-y-1">
-          <h1 className="text-xl font-medium wrap-anywhere">{name}</h1>
-          {s.clip?.name && <p className="text-fg-2">{stream}</p>}
-          <p className="text-sm text-muted">
-            {s.channel} · {dateTime(s.started_at, lang)}
-          </p>
+      <div className={theater ? "min-h-0 min-w-0" : roomy ? "min-w-0 space-y-4" : givingWay}>
+        <div hidden={theater} className="flex shrink-0 flex-wrap items-end justify-between gap-x-4 gap-y-3">
+          <div className="min-w-0 space-y-1">
+            <h1 className="text-xl font-medium wrap-anywhere">{name}</h1>
+            {s.clip?.name && <p className="text-fg-2">{stream}</p>}
+            <p className="text-sm text-muted">
+              {s.channel} · {dateTime(s.started_at, lang)}
+            </p>
+          </div>
+          {s.download && (
+            <a href={`/api${from}/media?download=true`} download className={button.secondary}>
+              <DownloadIcon />
+              {t("Download")}
+            </a>
+          )}
         </div>
-        {s.download && (
-          <a href={`/api${from}/media?download=true`} download className={button.secondary}>
-            <DownloadIcon />
-            {t("Download")}
-          </a>
+        {/* what goes fullscreen, so that it stays when the player is the next video's */}
+        <div className={theater ? "h-full" : roomy ? undefined : "flex min-h-40 flex-col"}>
+          <Player
+            key={s.item}
+            h={s}
+            from={from}
+            videoRef={video}
+            live={false}
+            fromLive={false}
+            start={0}
+            playing={playOn}
+            heat={heat}
+            theater={theater}
+            onTheater={onTheater}
+            onPosition={setPosition}
+            onEnded={next && (() => onPick(next.id))}
+            onError={onError}
+            // what is beside it scrolls past, but the whole video still fits the window
+            className={roomy ? "max-h-[calc(100dvh-2rem)]" : ""}
+          />
+        </div>
+        {s.expires_at != null && (
+          <p hidden={theater} className="shrink-0 text-sm text-muted">
+            {t("This link is valid until {date}", { date: dateTime(s.expires_at, lang) })}
+          </p>
         )}
       </div>
-      <BarePlayer
-        src={`/api${from}/media`}
-        title={name}
-        subtitles={s.subtitles ? `/api${from}/subtitles.vtt` : undefined}
-        autoPlay={playOn}
-        videoRef={video}
-        onPosition={setPosition}
-        onEnded={next && (() => onPick(next.id))}
-        onError={onError}
-        // what is beside it scrolls past, but the whole video still fits the window
-        className={`animate-fade rounded-2xl ${roomy ? "max-h-[calc(100dvh-2rem)]" : "min-h-40"}`}
-      />
-      {s.expires_at != null && (
-        <p className="shrink-0 animate-fade text-sm text-muted">{t("This link is valid until {date}", { date: dateTime(s.expires_at, lang) })}</p>
-      )}
-      </div>
+      {several && <Playlist {...s} hidden={theater} onPick={onPick} />}
       {beside && (
-        // on a phone it comes right under the player
-        <aside className="min-w-0 space-y-6 xl:col-start-2 xl:row-span-2 xl:row-start-1">
-          {several && <Playlist {...s} onPick={onPick} />}
+        // on a phone it comes right under the player, or under the list
+        <aside key={s.item} hidden={theater && !hasChat} className={theater ? "min-h-0" : "min-w-0 space-y-6 xl:col-start-2 xl:row-span-full"}>
           {hasChat && (
-            <ChatReplay from={from} recording={s.item} platform={platformOf(s.login)} userId={s.user_id} position={position} live={false} videoRef={video} fill={false} onSeek={seek} />
+            <ChatReplay
+              from={from}
+              recording={s.item}
+              platform={platformOf(s.login)}
+              userId={s.user_id}
+              position={position}
+              live={false}
+              videoRef={video}
+              fill={theater}
+              onLeave={theater ? () => onTheater(false) : undefined}
+              onSeek={seek}
+            />
           )}
-          {s.chapters.length > 0 && <Chapters title={t("Chapters")} chapters={s.chapters} position={position} onSeek={seek} />}
-          {!!heat?.highlights.length && (
-            // the frames beside them are the seek bar's previews, which a link doesn't open
-            <Highlights highlights={heat.highlights} recording={{ id: 0, previews: 0, previews_at: 0 }} position={position} onSeek={seek} />
-          )}
-          {/* one title has nothing to jump between */}
-          {s.titles.length > 1 && <Chapters title={t("Titles")} chapters={s.titles} position={position} onSeek={seek} />}
-          {graphs && <ViewersAndGaps viewers={s.viewers} gaps={s.gaps} login={s.login} length={s.stream_secs} onSeek={seek} />}
-          {s.summary && <SummaryCard summary={s.summary} onSeek={seek} />}
+          <div hidden={theater} className="space-y-6">
+            {s.chapters.length > 0 && <Chapters title={t("Chapters")} chapters={s.chapters} position={position} onSeek={seek} />}
+            {!!heat?.highlights.length && <Highlights from={from} highlights={heat.highlights} recording={s} position={position} onSeek={seek} />}
+            {/* one title has nothing to jump between */}
+            {s.titles.length > 1 && <Chapters title={t("Titles")} chapters={s.titles} position={position} onSeek={seek} />}
+            {graphs && <ViewersAndGaps viewers={s.viewers} gaps={s.gaps} login={s.login} length={s.stream_secs} onSeek={seek} />}
+            {s.summary && <SummaryCard summary={s.summary} onSeek={seek} />}
+          </div>
         </aside>
       )}
       {below && (
-        <div className="min-w-0 space-y-6">
+        <div key={`below ${s.item}`} hidden={theater} className="min-w-0 space-y-6">
           {s.clips.length > 0 && (
             <Clips
               clips={s.clips.map((c) => ({ ...c, outside: outside(c, s) }))}
@@ -236,30 +273,49 @@ function Shared({ playOn, onPick, onError, ...s }: Shown & { playOn: boolean; on
 // the length leaves out the gaps already
 const outside = (c: Clip, s: ShareInfo) => clipOutside(c, { started_at: 0, ended_at: s.length, stream_started_at: null, missing: 0 });
 
-// The link's videos, the one playing marked; the next one follows by itself.
-function Playlist({ items, item, onPick }: ShareInfo & { onPick: (item: number) => void }) {
+// The link's videos, the one playing marked; the next one follows by itself. Where the window has the room beside all the rest
+// (3xl) it is where the app has its sidebar, as tall as the window; elsewhere right under the player, which keeps its width.
+function Playlist({ items, item, hidden, onPick }: ShareInfo & { hidden: boolean; onPick: (item: number) => void }) {
   const { t, lang } = useT();
+  const list = useRef<HTMLOListElement>(null);
+  // the one playing comes into view in the list; scrollIntoView would move the page as well
+  useEffect(() => {
+    const box = list.current;
+    const row = box?.querySelector<HTMLElement>("[aria-current]")?.parentElement;
+    if (!box || !row) return;
+    const below = row.offsetTop + row.offsetHeight - box.clientHeight;
+    box.scrollTop = Math.min(row.offsetTop, Math.max(below, box.scrollTop));
+  }, [item]);
   return (
-    <section className="space-y-2">
-      <h2 className="flex justify-between text-sm font-medium">
+    <section
+      hidden={hidden}
+      className="space-y-2 3xl:fixed 3xl:inset-y-0 3xl:left-0 3xl:flex 3xl:w-60 3xl:flex-col 3xl:border-r 3xl:border-border 3xl:bg-surface 3xl:pt-18"
+    >
+      <h2 className="flex justify-between text-sm font-medium 3xl:px-6">
         {t("Videos")} <span className="font-normal text-muted">{items.length}</span>
       </h2>
-      <ol className="max-h-96 space-y-0.5 overflow-y-auto rounded-xl border border-border bg-surface p-1">
+      <ol
+        ref={list}
+        className="relative max-h-96 space-y-0.5 overflow-y-auto rounded-xl border border-border bg-surface p-1 3xl:max-h-none 3xl:flex-1 3xl:rounded-none 3xl:border-0 3xl:px-3 3xl:pb-3"
+      >
         {items.map((i) => (
           <li key={i.id}>
             <button
               type="button"
               aria-current={i.id === item || undefined}
               onClick={() => onPick(i.id)}
-              className={`flex w-full items-baseline gap-3 rounded-lg px-3 py-2 text-left ${i.id === item ? "bg-accent-soft" : "hover:bg-raised"}`}
+              className={`block w-full rounded-lg px-3 py-2 text-left ${i.id === item ? "bg-accent-soft" : "hover:bg-raised"}`}
             >
-              <span className="min-w-0 flex-1">
-                <span className="line-clamp-2 text-sm wrap-anywhere">{i.clip?.name || i.title || t("Untitled stream")}</span>
-                <span className="block text-xs text-muted">
-                  {i.channel} · {dateTime(i.started_at, lang)}
+              <span className="line-clamp-2 text-sm wrap-anywhere">{i.clip?.name || i.title || t("Untitled stream")}</span>
+              <span className="flex justify-between gap-3 text-xs text-muted">
+                {/* the sidebar has no room for both in a line */}
+                <span className="min-w-0 wrap-anywhere">
+                  {i.channel}
+                  <span className="3xl:hidden"> · </span>
+                  <span className="3xl:block">{dateTime(i.started_at, lang)}</span>
                 </span>
+                {i.length != null && <span className="shrink-0">{duration(i.length)}</span>}
               </span>
-              {i.length != null && <span className="shrink-0 text-xs text-muted">{duration(i.length)}</span>}
             </button>
           </li>
         ))}

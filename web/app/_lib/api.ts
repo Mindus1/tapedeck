@@ -357,7 +357,7 @@ export type ShareInfo = SharedVideo & {
   highlights: boolean;
   transcript: boolean;
   clips: Clip[];
-} & Pick<HistoryDetail, "chapters" | "titles" | "viewers" | "gaps" | "summary">;
+} & Pick<HistoryDetail, "chapters" | "titles" | "viewers" | "gaps" | "summary" | "quality" | "resolution" | "previews" | "previews_at">;
 
 // A moment clearly more people than usual wrote in chat at once: the burst is `from`–`to` in the video, `at` (a little
 // before it) is where to watch from, `strength` how many times busier than usual chat was.

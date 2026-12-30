@@ -225,6 +225,7 @@ fn play_routes() -> Router<St> {
         .route("/play/{token}/segments/{part}/{name}", get(play_segment))
         .route("/play/{token}/unlock", post(play_unlock))
         .route("/play/{token}/clips/{id}", get(play_clip))
+        .route("/play/{token}/previews/{sheet}", get(play_preview))
         .route("/play/{token}/chat", get(play_chat))
         .route("/play/{token}/chat/search", get(play_chat_find))
         .route("/play/{token}/chat/badges", get(play_badges))

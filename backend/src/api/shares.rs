@@ -441,6 +441,16 @@ fn read_info(s: &St, headers: &HeaderMap, token: &str) -> Result<(Value, Option<
         [t.history_id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
+    // what the player has to know of the file; a clip has no previews (`play_preview`)
+    let file: Value = db.query_row(
+        "SELECT quality, resolution, iif(?2, 0, previews), previews_at FROM history WHERE id = ?1",
+        params![t.history_id, t.clip_id.is_some()],
+        |r| {
+            let (quality, resolution): (Option<String>, Option<String>) = (r.get(0)?, r.get(1)?);
+            let (previews, previews_at): (i64, i64) = (r.get(2)?, r.get(3)?);
+            Ok(json!({ "quality": quality, "resolution": resolution, "previews": previews, "previews_at": previews_at }))
+        },
+    )?;
     let whole = beside(&db, t.history_id, &login, started_at, ended_at)?;
     let (mut known, mut stream_secs) = cut_to(whole, ended_at - started_at, part);
     if !t.shows("gaps") {
@@ -475,7 +485,7 @@ fn read_info(s: &St, headers: &HeaderMap, token: &str) -> Result<(Value, Option<
         "services": services_of(&login, &twins), "chat": t.shows("chat"), "highlights": t.shows("highlights"),
         "transcript": spoken && t.shows("transcript"), "clips": [],
     });
-    for more in [more, json!(known)] {
+    for more in [more, file, json!(known)] {
         info.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     }
     Ok((info, (t.clip_id.is_none() && t.shows("clips")).then_some(t.history_id)))
@@ -547,6 +557,23 @@ async fn shared_clip(s: &St, history: i64, clip: i64, download: bool, req: axum:
         Some(()) => Ok(Some(clip_file(State(s.clone()), Path(clip), Query(MediaQuery { download }), req).await?)),
         None => Ok(None),
     }
+}
+
+/// A sheet of the small frames that the player's seek bar shows. A clip's link has none: a sheet has the frames of a quarter of
+/// an hour, which are more than the clip's. Nor has any those that `previews` doesn't count: what a cut took out of the video
+/// is on the old sheets until the new ones are made.
+pub(super) async fn play_preview(
+    State(s): State<St>,
+    Path((token, sheet)): Path<(String, u32)>,
+    headers: HeaderMap,
+    req: axum::extract::Request,
+) -> Result<Response, ApiError> {
+    let t = opened(&s, &headers, &token)?;
+    let counted = "SELECT 1 FROM history WHERE id = ?1 AND previews >= ?2";
+    if t.clip_id.is_some() || s.db.lock().unwrap().query_row(counted, params![t.history_id, sheet], |_| Ok(())).optional()?.is_none() {
+        return Err(not_shared());
+    }
+    preview_sheet(State(s), Path((t.history_id, sheet)), req).await
 }
 
 /// One of the recording's clips, from the box that lists them.
@@ -807,6 +834,30 @@ mod tests {
         assert_eq!((&info["chapters"], &info["transcript"]), (&json!([]), &json!(false)));
     }
 
+    #[tokio::test]
+    async fn a_link_opens_the_previews_of_its_video_but_none_for_a_clip() {
+        let s = shareable("share-previews");
+        let sheets = std::path::PathBuf::from(one::<String>(&s, "SELECT file FROM history WHERE id = 1")).with_extension("previews");
+        std::fs::create_dir(&sheets).unwrap();
+        for sheet in ["sheet001.jpg", "sheet002.jpg"] {
+            std::fs::write(sheets.join(sheet), sheet).unwrap();
+        }
+        seed(&s, "UPDATE history SET previews = 1, previews_at = 77, resolution = '1080p60', quality = 'best' WHERE id = 1");
+        let bare = share(&s, json!([{ "history": 1 }]), json!({ "boxes": [] })).await;
+        let info = play(&s, token(&bare), "info").await.json();
+        assert_eq!((&info["previews"], &info["previews_at"]), (&json!(1), &json!(77)));
+        assert_eq!((&info["resolution"], &info["quality"]), (&json!("1080p60"), &json!("best")));
+        let sheet = play(&s, token(&bare), "previews/1?v=77").await;
+        assert_eq!((sheet.status, sheet.body.as_str()), (StatusCode::OK, "sheet001.jpg"));
+        assert!(sheet.header(header::CACHE_CONTROL).starts_with("private"));
+        // left from before a cut, whose frames the recording no longer has
+        assert_eq!(play(&s, token(&bare), "previews/2").await.status, StatusCode::NOT_FOUND);
+
+        let clip = share(&s, json!([{ "history": 1, "clip": 1 }]), json!({})).await;
+        assert_eq!(play(&s, token(&clip), "info").await.json()["previews"], json!(0));
+        assert_eq!(play(&s, token(&clip), "previews/1").await.status, StatusCode::NOT_FOUND);
+    }
+
     #[test]
     fn a_clip_across_a_gap_has_its_viewers_and_gap() {
         use super::*;
@@ -848,6 +899,7 @@ mod tests {
             "heatmap",
             "transcript",
             "clips/1",
+            "previews/1",
         ];
         for path in paths {
             let answer = play(&s, token, path).await;

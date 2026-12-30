@@ -13,6 +13,7 @@ import { Player } from "../_components/player";
 import { ActionButton, Avatar, button, ChannelLink, disclosureArrow, imageEdge, inset, link, Menu, Notice, panel, Skeleton, summary, Thumbnail, useTitle } from "../_components/ui";
 import { ChatReplay } from "../_components/chat-replay";
 import { useShell } from "../_components/shell";
+import { theaterGrid, useTheater } from "../_components/theater";
 import { useHeatmap } from "../_components/timeline";
 import { Bookmarks, Chapters, ClipBar, ClipDialog, Clips, type Draft, Highlights, SummaryCard, Transcript, ViewersAndGaps } from "../_components/watch-panels";
 import { api, type Bookmark, type Clip, type Highlight, type HistoryDetail, type Job, type Live } from "../_lib/api";
@@ -50,36 +51,6 @@ function cameFromList() {
   return !!before && ["/", "/library", "/channel"].includes(new URL(before).pathname);
 }
 
-// Theater mode takes an entry in the history, so that going back leaves it: on a phone, without a keyboard and with the
-// app's navigation hidden, the back gesture may be the only way out. Leaving it otherwise goes back over that entry too,
-// unless another recording was opened from it, which has an entry of its own.
-function useTheater(id: number) {
-  const [theater, setTheater] = useState(false);
-  // whether that entry is the one shown: a jump within the recording replaces what the entry holds, so it can't say
-  const own = useRef(false);
-  useEffect(() => () => void (own.current = false), [id]);
-  useEffect(() => {
-    if (!theater) return;
-    const leave = () => setTheater(false);
-    addEventListener("popstate", leave);
-    return () => {
-      removeEventListener("popstate", leave);
-      // theater mode's fullscreen (the video with its chat) ends with it
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    };
-  }, [theater]);
-  const onTheater = (on: boolean) => {
-    if (on === theater) return;
-    if (on) {
-      history.pushState(null, "");
-      own.current = true;
-      setTheater(true);
-    } else if (own.current) history.back();
-    else setTheater(false);
-  };
-  return [theater, onTheater] as const;
-}
-
 // The page while the recording loads: breadcrumb, the player's box, the clip bar (an admin's usual view), title and the
 // line under it, in the page's grid
 // (its side column stays empty: what goes there is known only once the recording is).
@@ -103,13 +74,6 @@ function WatchSkeleton() {
     </>
   );
 }
-
-// Theater mode with a chat goes by the screen's shape, not its width: a phone held sideways is short of md when Android's
-// font size makes a rem larger. Wider than tall, the chat is beside the video, at most a third of the width. Taller than
-// wide, it is under the video, whose row is as tall as the video at full width (the player has no height of its own to
-// go by), leaving the chat at least 40 %.
-const THEATER_WITH_CHAT =
-  "portrait:grid-rows-[min(56.25vw,60dvh)_minmax(0,1fr)] landscape:grid-cols-[minmax(0,1fr)_min(20rem,33vw)] landscape:grid-rows-1";
 
 function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onTheater: (on: boolean) => void }) {
   const params = useSearchParams();
@@ -348,11 +312,7 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
 
       <div
         data-theater={inTheater || undefined}
-        className={
-          inTheater
-            ? `fixed inset-0 z-40 grid animate-fade bg-black text-fg scheme-dark ${hasChat ? THEATER_WITH_CHAT : "grid-rows-1"}`
-            : "grid animate-fade gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]"
-        }
+        className={inTheater ? theaterGrid(hasChat) : "grid animate-fade gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]"}
       >
         <div className={inTheater ? "min-h-0 min-w-0" : "min-w-0 space-y-6"}>
           {saved || live ? (
@@ -361,6 +321,7 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
               <Player
                 key={playerKey}
                 h={h}
+                from={`/history/${h.id}`}
                 version={shown.version}
                 transcriptVersion={transcript}
                 videoRef={video}
@@ -382,6 +343,7 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
                 }}
                 onPaused={setPaused}
                 onLiveFailed={() => setLiveFailed(true)}
+                className="max-h-[calc(100dvh-6rem)]"
               />
             </div>
           ) : (
@@ -563,6 +525,7 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
             )}
             {!!heat?.highlights.length && (
               <Highlights
+                from={`/history/${h.id}`}
                 highlights={heat.highlights}
                 recording={h}
                 position={position}
