@@ -39,7 +39,7 @@ jobs:
         run: |
           mkdir -p fuzz/corpus/text fuzz/corpus/json
           cp tests/fixtures/sites/* tests/fixtures/kick/chat.jsonl fuzz/corpus/text/
-          cp tests/fixtures/youtube/*.json tests/fixtures/kick/*.json fuzz/corpus/json/
+          cp tests/fixtures/youtube/*.json tests/fixtures/kick/*.json tests/fixtures/extension/*.json fuzz/corpus/json/
           cargo +nightly fuzz run "$TARGET" -- -max_total_time=900 -max_len=20000
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ failure() }}

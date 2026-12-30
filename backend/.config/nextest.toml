@@ -2,3 +2,8 @@
 [profile.ci]
 fail-fast = false
 failure-output = "immediate-final"
+
+# it says so when it left something out
+[[profile.ci.overrides]]
+filter = 'test(signs_with_ml_dsa)'
+success-output = "final"

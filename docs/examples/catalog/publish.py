@@ -3,7 +3,7 @@
 
     publish.py <version> <address> <folder> [<key file>]
     publish.py sign <key file>
-    publish.py new-key <key file>
+    publish.py new-key <key file> [ml-dsa-65]
     publish.py change-key <key file> <new key file>
 
 The first one reads manifest.json. The folder has a program for each system the extension runs on, in a file named after it:
@@ -13,8 +13,10 @@ downloaded. What is new comes from the environment variable CHANGES. With a key 
 `sign` is for a catalog that lists what others publish, or that has versions from before it had a key: it loads the programs of
 the versions that aren't signed yet, shows what it is about to sign, and asks.
 
-`new-key` makes a key pair and says what its public key is. `change-key` signs the new key with the old one, and the versions
-that are signed with the old one with the new one. Both need OpenSSL 3, as does signing.
+`new-key` makes a key pair and says what its public key is: an Ed25519 one, or with `ml-dsa-65` one that is also safe from
+quantum computers, which older versions of Tapedeck don't know. As its public key is long, it says its fingerprint.
+`change-key` signs the new key with the old one, and the versions that are signed with the old one with the new one. The keys may
+be of different kinds. All of this needs OpenSSL 3, and ML-DSA needs OpenSSL 3.5.
 
 A key file has the private key: whoever gets it can publish in your name. Keep it out of the repository, and a copy of it in a
 safe place. Its password is asked for, or taken from the environment variable KEY_PASSWORD.
@@ -38,6 +40,11 @@ CATALOG = Path("catalog.json")
 # what a signature is for is signed with it, so that one can't pass as the other
 FOR_VERSION = "tapedeck-extension-v1"
 FOR_KEY = "tapedeck-key-v1"
+# the kinds of keys, by what OpenSSL writes before the key itself
+KINDS = {
+    bytes.fromhex("302a300506032b6570032100"): "ed25519:",
+    bytes.fromhex("308207b2300b0609608648016503040312038207a100"): "ml-dsa-65:",
+}
 
 
 def publish(version, address, folder, key=None):
@@ -104,18 +111,21 @@ def signed(catalog, versions, key):
             promise["changes"] = version["changes"]
         print(json.dumps(promise, indent=2, ensure_ascii=False))
         version["signed"] = json.dumps(promise)
-    confirm(f"Sign {'this' if len(versions) == 1 else f'these {len(versions)} versions'} with {public(key)}?")
+    confirm(f"Sign {'this' if len(versions) == 1 else f'these {len(versions)} versions'} with {readable(public(key))}?")
     for _, version in versions:
         version["signature"] = sign(key, FOR_VERSION, version["signed"])
     return {"name": catalog["name"], "key": public(key), **catalog}
 
 
 def is_ours(version, key):
-    # an Ed25519 signature of the same text is always the same
-    return "signed" in version and version.get("signature") == sign(key, FOR_VERSION, version["signed"])
+    signature = decoded(version.get("signature"))
+    if "signed" not in version or signature is None:
+        return False
+    # not signed again and compared: an ML-DSA signature is another one each time
+    return b"Successfully" in pkeyutl(key, FOR_VERSION, version["signed"], signature)
 
 
-def new_key(key):
+def new_key(key, kind="ed25519"):
     if Path(key).exists():
         sys.exit(f"{key} is there already")
     password = os.environ.get("KEY_PASSWORD")
@@ -124,14 +134,15 @@ def new_key(key):
         if password != getpass.getpass("Again: "):
             sys.exit("These are two different passwords")
     protect = ["-aes256", "-pass", "env:KEY_PASSWORD"] if password else []
-    openssl(password, "genpkey", "-algorithm", "ed25519", *protect, "-out", key)
-    print(f"The private key is in {key}. Its public key, for your page and the catalog's address:\n{public(key)}")
+    openssl(password, "genpkey", "-algorithm", kind, *protect, "-out", key)
+    shown = "Its public key" if kind == "ed25519" else "The fingerprint of its public key"
+    print(f"The private key is in {key}. {shown}, for your page and the catalog's address:\n{readable(public(key))}")
 
 
 def change_key(old, new):
     catalog = read()
     if catalog.get("key") != public(old):
-        sys.exit(f"{CATALOG} isn't signed with {old}: its key is {catalog.get('key')}")
+        sys.exit(f"{CATALOG} isn't signed with {old}: its key is {readable(catalog.get('key'))}")
     if public(new) == public(old):
         sys.exit(f"{old} and {new} are the same key")
     versions = [version for extension in catalog["extensions"] for version in extension["versions"]]
@@ -139,7 +150,7 @@ def change_key(old, new):
     ours = [version for version in versions if is_ours(version, old)]
     for promise in (json.loads(version["signed"]) for version in ours):
         print(promise["id"], promise["version"], json.dumps(promise["files"]))
-    confirm(f"Sign these versions and the change from {public(old)} to {public(new)}?")
+    confirm(f"Sign these versions and the change from {readable(public(old))} to {readable(public(new))}?")
     for version in ours:
         version["signature"] = sign(new, FOR_VERSION, version["signed"])
     step = {"key": public(new), "signed_by": public(old), "signature": sign(old, FOR_KEY, public(new))}
@@ -173,17 +184,22 @@ def program():
     for place in ["openssl", "/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl"]:
         found = shutil.which(place)
         said = subprocess.run([found, "version"], stdout=subprocess.PIPE).stdout.decode() if found else ""
-        if re.match(r"OpenSSL ([3-9]|\d\d)\.", said):
-            return found
+        version = re.match(r"OpenSSL (([3-9]|\d\d)\.\d+)", said)
+        if version:
+            return found, version[1]
     sys.exit("This needs OpenSSL 3 (on macOS: brew install openssl@3)")
 
 
 def openssl(password, *command):
     # by the environment, as every user of the computer can read a program's arguments
     env = {**os.environ, "KEY_PASSWORD": password}
-    run = subprocess.run([program(), *command], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    if run.returncode:
-        sys.exit(f"openssl {command[0]} failed:\n{run.stderr.decode(errors='replace')}")
+    found, version = program()
+    run = subprocess.run([found, *command], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if run.returncode and b"Signature Verification Failure" not in run.stdout:
+        why = run.stderr.decode(errors="replace")
+        if re.match(r"3\.[0-4]$", version):
+            why += f"If this is about an ML-DSA key: that needs OpenSSL 3.5 or newer, and this is {version}"
+        sys.exit(f"openssl {command[0]} failed:\n{why}")
     return run.stdout
 
 
@@ -199,30 +215,55 @@ def password_of(key):
 @functools.lru_cache(None)
 def public(key):
     der = openssl(password_of(key), "pkey", "-in", key, "-passin", "env:KEY_PASSWORD", "-pubout", "-outform", "DER")
-    # these 12 bytes say that it is Ed25519, and the key follows
-    if der[:12].hex() != "302a300506032b6570032100":
-        sys.exit(f"{key} is no Ed25519 key")
-    return "ed25519:" + encoded(der[12:])
+    for start, kind in KINDS.items():
+        if der.startswith(start):
+            return kind + encoded(der[len(start):])
+    sys.exit(f"{key} is no Ed25519 or ML-DSA-65 key")
+
+
+def readable(key):
+    """A public key as Tapedeck shows it: the fingerprint of one that is too long to compare."""
+    kind, _, text = (key or "").partition(":")
+    data = decoded(text)
+    return f"sha256:{encoded(hashlib.sha256(data).digest())}" if kind == "ml-dsa-65" and data else key
 
 
 def sign(key, purpose, text):
+    return encoded(pkeyutl(key, purpose, text))
+
+
+def pkeyutl(key, purpose, text, signature=None):
+    """Signs the text, or says whether that is a signature of it."""
     with tempfile.TemporaryDirectory() as folder:
         message = Path(folder, "message")
         message.write_bytes(f"{purpose}\n{text}".encode())
-        command = ["pkeyutl", "-sign", "-rawin", "-inkey", key, "-passin", "env:KEY_PASSWORD", "-in", str(message)]
-        return encoded(openssl(password_of(key), *command))
+        what = ["-sign"]
+        if signature is not None:
+            Path(folder, "signature").write_bytes(signature)
+            what = ["-verify", "-sigfile", str(Path(folder, "signature"))]
+        command = ["pkeyutl", *what, "-rawin", "-inkey", key, "-passin", "env:KEY_PASSWORD", "-in", str(message)]
+        return openssl(password_of(key), *command)
 
 
 def encoded(data):
     return base64.urlsafe_b64encode(data).decode().rstrip("=")
 
 
+def decoded(text):
+    """Its bytes, or none if it isn't written in the one way that Tapedeck reads."""
+    try:
+        data = base64.urlsafe_b64decode(f"{text}==")
+    except ValueError:
+        return None
+    return data if encoded(data) == text else None
+
+
 if __name__ == "__main__":
     # a console that can't show a character of the changes still shows the rest
     sys.stdout.reconfigure(errors="backslashreplace")
     args = sys.argv[1:]
-    if args[:1] == ["new-key"] and len(args) == 2:
-        new_key(args[1])
+    if args[:1] == ["new-key"] and (len(args) == 2 or args[2:] == ["ml-dsa-65"]):
+        new_key(*args[1:])
     elif args[:1] == ["sign"] and len(args) == 2:
         sign_listed(args[1])
     elif args[:1] == ["change-key"] and len(args) == 3:

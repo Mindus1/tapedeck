@@ -1965,6 +1965,11 @@ mod tests {
     #[tokio::test]
     async fn a_backup_keeps_the_settings_of_a_service_that_isnt_installed() {
         let s = crate::test_state();
+        let keys = json!({
+            "https://github.com/anna/extensions": format!("ed25519:{}", "A".repeat(43)),
+            "https://github.com/bea/extensions": format!("ml-dsa-65:{}", "A".repeat(2603)),
+        });
+        let keys = keys.to_string();
         let rows = [
             ("service_ids", r#"{"ta":"tapioca"}"#),
             ("rules_tapioca", r#"{"min_minutes":7}"#),
@@ -1973,7 +1978,7 @@ mod tests {
             ("tapioca_proxy", "socks5://user:pw@proxy.example:1080"),
             ("tapioca_session", "abc123"),
             ("extension_catalogs", r#"["https://github.com/anna/extensions"]"#),
-            ("extension_keys", r#"{"https://github.com/anna/extensions":"ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}"#),
+            ("extension_keys", &keys),
         ];
         for (key, value) in rows {
             s.set_setting(key, value).unwrap();
