@@ -1,8 +1,0 @@
-# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
-# Only what differs from CodeRabbit's defaults. It takes the AGENTS.md files as its guidelines by itself.
-reviews:
-  # a description is its author's, and names no AI tool (CONTRIBUTING.md)
-  high_level_summary: false
-  auto_review:
-    # dependency updates, new pins and the release
-    ignore_usernames: ["dependabot[bot]", "github-actions[bot]"]
