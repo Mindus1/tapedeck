@@ -75,7 +75,7 @@ export type Extension = {
   // value: a proxy's without its password, a secret's never
   settings: { key: string; type: "text" | "secret" | "proxy"; label: Text; hint: Text | null; value: string | null; set: boolean }[];
 };
-export type Extensions = { installed: Extension[]; broken: { id: string; why: string }[]; catalogs: string[]; changed: string[] };
+export type Extensions = { installed: Extension[]; broken: { id: string; why: string }[]; catalogs: string[]; changed: Record<string, string> };
 // What a catalog has (GET /extensions/available), or why it can't be read.
 export type Shelf = {
   address: string;

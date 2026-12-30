@@ -485,9 +485,11 @@ pub async fn meet(s: &St, address: &str, named: Option<&str>) -> Result<(), Stri
     read(s, address, named, true).await.map(|_| ())
 }
 
-/// The catalogs on the list whose changed key was warned of and isn't accepted yet.
-pub fn changed(s: &St) -> Vec<String> {
-    by_address(s, WARNED).into_keys().filter(|address| listed(s, address)).collect()
+/// The catalogs on the list whose changed key was warned of and isn't accepted yet, each with the key it has now, empty for none.
+pub fn changed(s: &St) -> BTreeMap<String, String> {
+    let mut changed = by_address(s, WARNED);
+    changed.retain(|address, _| listed(s, address));
+    changed
 }
 
 /// Whether a catalog still counts with the key that a version of it was checked with. While that was loaded or tried out, it may
@@ -1450,7 +1452,7 @@ mod tests {
         server.put("/catalog.json", json!({ "name": "Tests", "key": first.key(), "extensions": extensions }).to_string());
         assert_eq!(install(&s, &address, "echo8").await.unwrap_err(), KEY_CHANGED);
         assert!(s.extensions.of("echo8").is_none() && !folder(&s.config_dir).join("echo8/1.0.0").exists());
-        assert_eq!(changed(&s), std::slice::from_ref(&address));
+        assert_eq!(changed(&s), BTreeMap::from([(address.clone(), second.key())]));
 
         // what was checked with the old key doesn't count once another is accepted either
         super::accept(&s, &address, Some(&second.key())).await.unwrap();

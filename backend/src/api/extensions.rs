@@ -45,8 +45,8 @@ pub(super) struct ExtensionsOut {
     broken: Vec<Broken>,
     /// The catalogs' addresses.
     catalogs: Vec<String>,
-    /// Those of them whose key has changed, which nobody accepted yet.
-    changed: Vec<String>,
+    /// Those of them whose key has changed, which nobody accepted yet, each with the key it has now.
+    changed: BTreeMap<String, String>,
 }
 
 /// The proxy as Settings shows it: with `****` for its password, which stays write-only like the other secrets.

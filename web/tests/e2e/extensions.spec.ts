@@ -188,15 +188,18 @@ test("a signed catalog installs nothing once its key has changed, until that is 
   await installed.getByRole("button", { name: "Update to 1.1.0" }).click();
   await expect(page.getByText("Demo updated to 1.1.0")).toBeVisible();
 
-  // or while the page is open
+  // or while the page is open, and once more before the first change was accepted
+  shop.signedBy(bea);
+  await lookedAt();
+  await expect(row.getByText(`New key ${bea.key}`)).toBeVisible();
   shop.signedBy(null);
   await lookedAt();
   await expect(row.getByRole("alert")).toContainText("This catalog was signed and isn't any more");
   await accept("Accept without a key: Try-outs");
   await expect(row.getByText("1 extension · Not signed")).toBeVisible();
   await page.goto("/activity");
-  // once for each key
-  await expect(page.getByText(`${shop.address} has another key, which isn't signed with the one before`, { exact: false })).toHaveCount(2);
+  // once for each change
+  await expect(page.getByText(`${shop.address} has another key, which isn't signed with the one before`, { exact: false })).toHaveCount(3);
   shop.close();
 });
 
