@@ -82,7 +82,7 @@ export type Shelf = {
   name: string | null;
   error: string | null;
   state: "signed" | "unsigned" | "changed" | null; // changed: not with the key it had, so nothing is installed from it
-  key: string | null; // the catalog's own
+  key: string | null; // the catalog's own, or its fingerprint if it is too long to read
   verified: boolean; // signatures were checked with it and fit
   remembered: string | null; // the one it had, if it has changed
   extensions: {

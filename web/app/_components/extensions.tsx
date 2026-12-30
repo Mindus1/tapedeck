@@ -311,8 +311,8 @@ const ItemSkeleton = () => (
   </li>
 );
 
-// A catalog's public key, to compare it with what its author says it is. Verified only on the list: before a catalog is
-// added, nobody has compared its key yet.
+// A catalog's public key, or the fingerprint of a long one, to compare it with what its author says it is. Verified only on
+// the list: before a catalog is added, nobody has compared its key yet.
 function Key({ label, value, verified }: { label: string; value: string; verified?: boolean }) {
   const id = useId();
   const { t } = useT();
