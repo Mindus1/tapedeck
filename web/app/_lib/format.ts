@@ -492,7 +492,7 @@ const SERVER_TEXTS = [
   "A link's end has to be in the future",
   "A link needs a recording to open",
   "This link needs its password",
-  "Only saved recordings can be shared",
+  "Only running and saved recordings can be shared",
   "Link not found",
   "Clip not found",
   "Bookmark not found",

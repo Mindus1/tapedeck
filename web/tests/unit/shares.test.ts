@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boxesWith, endsAt, localInput, SHARE_BOXES } from "../../app/_lib/shares.ts";
+import { askEvery, boxesWith, endsAt, localInput, SHARE_BOXES } from "../../app/_lib/shares.ts";
 
 test("a link offers only the boxes its recording has something for", () => {
   const nothing = { chapters: [], titles: [], viewers: [], gaps: [], transcript: false, summary: null };
@@ -22,6 +22,21 @@ test("a link offers only the boxes its recording has something for", () => {
   // one title has nothing to jump between
   assert.deepEqual(boxesWith({ ...nothing, titles: [chapter] }, quiet, 0, false), []);
   assert.deepEqual(boxesWith({ ...nothing, titles: [chapter, chapter] }, quiet, 0, false), ["chapters"]);
+  // what a link has from when its recording was still running stays its own, also with nothing in it yet
+  assert.deepEqual(boxesWith(nothing, quiet, 0, false, ["transcript", "chat"]), ["chat", "transcript"]);
+  assert.deepEqual(boxesWith(nothing, quiet, 0, true, ["summary"]), []);
+});
+
+test("a link's page asks again as long as something is still to come", () => {
+  const saved = { status: "done" as const, clip: null, items: [{ status: "done" as const }], boxes: [...SHARE_BOXES], transcript: true, subtitles: true, summary: { summary: "a", moments: [] } };
+  assert.equal(askEvery(saved), 0);
+  for (const status of ["recording", "processing"] as const) assert.equal(askEvery({ ...saved, status }), 5_000);
+  assert.equal(askEvery({ ...saved, status: "failed", items: [{ status: "failed" }] }), 30_000);
+  assert.equal(askEvery({ ...saved, items: [{ status: "done" }, { status: "recording" }] }), 30_000);
+  // a transcript or summary that was chosen, of the whole recording only
+  assert.equal(askEvery({ ...saved, summary: null }), 30_000);
+  assert.equal(askEvery({ ...saved, transcript: false, subtitles: false, summary: null, boxes: ["chat"] }), 0);
+  assert.equal(askEvery({ ...saved, summary: null, clip: { name: "" } }), 0);
 });
 
 test("a link ends after some days, at a picked time or never", () => {

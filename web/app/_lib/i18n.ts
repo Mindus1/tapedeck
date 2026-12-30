@@ -548,6 +548,10 @@ const de: Record<string, string> = {
   "The video file isn't there. The drive it's on may not be connected.":
     "Die Videodatei ist nicht da. Vielleicht ist das Laufwerk, auf dem sie liegt, nicht angeschlossen.",
   "This link is valid until {date}": "Dieser Link ist bis {date} gültig",
+  Interrupted: "Unterbrochen",
+  "The recording is interrupted. It goes on here by itself.": "Die Aufnahme ist unterbrochen. Hier geht es von selbst weiter.",
+  "The stream is over, and the video is being saved.": "Der Stream ist vorbei, das Video wird gespeichert.",
+  "This video isn't available at the moment.": "Dieses Video ist im Moment nicht verfügbar.",
   "This link has expired or was revoked.": "Dieser Link ist abgelaufen oder wurde widerrufen.",
   "This link no longer works": "Dieser Link funktioniert nicht mehr",
   "Share…": "Teilen…",
@@ -602,7 +606,9 @@ const de: Record<string, string> = {
   "Created {date}": "Erstellt {date}",
   "valid until {date}": "gültig bis {date}",
   Revoke: "Widerrufen",
-  "Only saved recordings can be shared": "Nur gespeicherte Aufnahmen lassen sich teilen",
+  "Only running and saved recordings can be shared": "Nur laufende und gespeicherte Aufnahmen lassen sich teilen",
+  "Everyone watching live loads the video from this server, so a slow upload affects all of them.":
+    "Wer live zusieht, lädt das Video von diesem Server. Ein langsamer Upload trifft deshalb alle, die zusehen.",
   "Link not found": "Link nicht gefunden",
   "Clip not found": "Clip nicht gefunden",
   "Bookmark not found": "Lesezeichen nicht gefunden",

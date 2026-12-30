@@ -45,6 +45,8 @@ struct ItemOut {
     title: Option<String>,
     display_name: String,
     started_at: i64,
+    /// The recording's: one still going shows live, one that failed not until it is saved after all.
+    status: String,
     /// In the trash: the link leaves it out until it is restored.
     trashed: bool,
     clip_name: Option<String>,
@@ -73,7 +75,8 @@ fn shares(db: &rusqlite::Connection, history: Option<i64>, id: Option<i64>) -> r
     let mut out: Vec<ShareOut> = Vec::new();
     let mut found = db.prepare(
         "SELECT s.id, s.token, s.note, s.password IS NOT NULL, s.download, s.boxes, s.created_at, s.expires_at, s.opens, s.opened_at,
-                i.history_id, i.clip_id, h.title, COALESCE(h.display_name, h.login), h.started_at, h.deleted_at IS NOT NULL, c.name, c.start, c.end
+                i.history_id, i.clip_id, h.title, COALESCE(h.display_name, h.login), h.started_at, h.deleted_at IS NOT NULL, c.name, c.start, c.end,
+                h.status
          FROM shares s JOIN share_items i ON i.share_id = s.id JOIN history h ON h.id = i.history_id LEFT JOIN clips c ON c.id = i.clip_id
          WHERE (s.expires_at IS NULL OR s.expires_at > ?1) AND (?2 IS NULL OR s.id = ?2)
            AND (?3 IS NULL OR s.id IN (SELECT share_id FROM share_items WHERE history_id = ?3))
@@ -90,6 +93,7 @@ fn shares(db: &rusqlite::Connection, history: Option<i64>, id: Option<i64>) -> r
             trashed: r.get(15)?,
             clip_name: r.get(16)?,
             clip_range: r.get::<_, Option<f64>>(17)?.zip(r.get(18)?),
+            status: r.get(19)?,
         };
         let id = r.get(0)?;
         match out.last_mut().filter(|last| last.id == id) {
@@ -205,7 +209,8 @@ async fn save(s: &St, headers: &HeaderMap, id: Option<i64>, b: ShareIn) -> ApiRe
     Ok(Json(shares(&db, None, Some(id))?.pop().ok_or_else(|| not_found(LINK_NOT_FOUND))?))
 }
 
-/// Whether a link can open it: a saved recording that isn't in the trash, or one of its clips.
+/// Whether a link can open it: a recording that is running, being joined or saved and isn't in the trash, or a clip of a
+/// saved one.
 fn shareable(db: &rusqlite::Connection, item: &ItemIn) -> Result<(), ApiError> {
     let (status, trashed, file): (String, bool, Option<String>) = db
         .query_row("SELECT status, deleted_at IS NOT NULL, file FROM history WHERE id = ?1", [item.history], |r| {
@@ -213,8 +218,13 @@ fn shareable(db: &rusqlite::Connection, item: &ItemIn) -> Result<(), ApiError> {
         })
         .optional()?
         .ok_or_else(|| not_found("Recording not found"))?;
-    if status != "done" || trashed || !file.is_some_and(|f| f.ends_with(".mp4")) {
-        return Err(conflict("Only saved recordings can be shared"));
+    let opens = match status.as_str() {
+        "recording" | "processing" => item.clip.is_none(),
+        "done" => file.is_some_and(|f| f.ends_with(".mp4")),
+        _ => false,
+    };
+    if !opens || trashed {
+        return Err(conflict("Only running and saved recordings can be shared"));
     }
     if let Some(clip) = item.clip
         && db.query_row("SELECT 1 FROM clips WHERE id = ?1 AND history_id = ?2", [clip, item.history], |_| Ok(())).optional()?.is_none()
@@ -376,18 +386,20 @@ fn without_gaps(mut b: Beside, secs: i64) -> (Beside, i64) {
     (b, capture::video_offset(secs, &spans))
 }
 
-/// How a link's video is called and how long it is; None once it is gone.
+/// How a link's video is called, how long it is and how its recording is getting on; None once it is gone.
 fn about(db: &rusqlite::Connection, history_id: i64, clip_id: Option<i64>) -> rusqlite::Result<Option<Value>> {
     // a recording still going has no length yet, and `video_secs!` counts it as 0
     let recording = concat!(
         "SELECT title, COALESCE(display_name, login), started_at, iif(ended_at IS NULL, NULL, ",
         video_secs!(),
-        ") FROM history WHERE id = ?1"
+        "), status FROM history WHERE id = ?1"
     );
-    let found: Option<(Option<String>, String, i64, Option<f64>)> =
-        db.query_row(recording, [history_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
-    let Some((title, channel, started_at, length)) = found else { return Ok(None) };
-    let mut about = json!({ "title": title, "channel": channel, "started_at": started_at, "length": length, "clip": null });
+    let found = db.query_row(recording, [history_id], |r| {
+        let (title, channel, started_at): (Option<String>, String, i64) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        let (length, status): (Option<f64>, String) = (r.get(3)?, r.get(4)?);
+        Ok(json!({ "title": title, "channel": channel, "started_at": started_at, "length": length, "status": status, "clip": null }))
+    });
+    let Some(mut about) = found.optional()? else { return Ok(None) };
     if let Some(clip) = clip_id {
         let of = "SELECT name, end - start FROM clips WHERE id = ?1 AND history_id = ?2";
         let found: Option<(String, f64)> = db.query_row(of, [clip, history_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
@@ -419,6 +431,7 @@ pub(super) async fn play_info(State(s): State<St>, Path(token): Path<String>, he
 
 /// `play_info` but for the clips, and the recording whose clips belong in it.
 fn read_info(s: &St, headers: &HeaderMap, token: &str) -> Result<(Value, Option<i64>), ApiError> {
+    let capturing: Vec<i64> = s.recordings.lock().unwrap().keys().copied().collect(); // let go before `db` is locked
     let db = s.db.lock().unwrap();
     let t = target(&db, token)?;
     if !unlocked(s, headers, &t) {
@@ -432,23 +445,24 @@ fn read_info(s: &St, headers: &HeaderMap, token: &str) -> Result<(Value, Option<
     info["subtitles"] = json!(spoken && t.clip_id.is_none() && (t.share.is_none() || t.shows("subtitles")));
     let Some(share) = &t.share else { return Ok((info, None)) };
 
-    // the page asks for the link itself once, for one of its videos as often as it is picked
+    // the page asks for the link itself once, for one of its videos as often as it is picked or changes
     if !token.contains('.') {
         db.execute("UPDATE shares SET opens = opens + 1, opened_at = ?2 WHERE id = ?1", params![share.id, crate::now()])?;
     }
     let (login, user_id, started_at, ended_at): (String, Option<String>, i64, i64) = db.query_row(
-        "SELECT login, user_id, started_at, COALESCE(ended_at, started_at) FROM history WHERE id = ?1",
-        [t.history_id],
+        "SELECT login, user_id, started_at, COALESCE(ended_at, ?2) FROM history WHERE id = ?1",
+        [t.history_id, crate::now()],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
     // what the player has to know of the file; a clip has no previews (`play_preview`)
     let file: Value = db.query_row(
-        "SELECT quality, resolution, iif(?2, 0, previews), previews_at FROM history WHERE id = ?1",
+        concat!("SELECT quality, resolution, iif(?2, 0, previews), previews_at, ", stream_start!(), " FROM history WHERE id = ?1"),
         params![t.history_id, t.clip_id.is_some()],
         |r| {
             let (quality, resolution): (Option<String>, Option<String>) = (r.get(0)?, r.get(1)?);
-            let (previews, previews_at): (i64, i64) = (r.get(2)?, r.get(3)?);
-            Ok(json!({ "quality": quality, "resolution": resolution, "previews": previews, "previews_at": previews_at }))
+            let (previews, previews_at, stream_started_at): (i64, i64, Option<i64>) = (r.get(2)?, r.get(3)?, r.get(4)?);
+            Ok(json!({ "quality": quality, "resolution": resolution, "previews": previews, "previews_at": previews_at,
+                "stream_started_at": stream_started_at }))
         },
     )?;
     let whole = beside(&db, t.history_id, &login, started_at, ended_at)?;
@@ -481,8 +495,9 @@ fn read_info(s: &St, headers: &HeaderMap, token: &str) -> Result<(Value, Option<
     }
     let twins = channels::rules(&db, &login).twins;
     let more = json!({
-        "item": share.item, "items": videos, "download": share.download, "login": login, "user_id": user_id, "stream_secs": stream_secs,
-        "services": services_of(&login, &twins), "chat": t.shows("chat"), "highlights": t.shows("highlights"),
+        "item": share.item, "items": videos, "boxes": share.boxes, "download": share.download && info["status"] == "done",
+        "capturing": capturing.contains(&t.history_id), "login": login, "user_id": user_id, "stream_secs": stream_secs, "services": services_of(&login, &twins),
+        "chat": t.shows("chat"), "highlights": t.shows("highlights"),
         "transcript": spoken && t.shows("transcript"), "clips": [],
     });
     for more in [more, file, json!(known)] {
@@ -600,23 +615,30 @@ pub(super) async fn play_subtitles(State(s): State<St>, Path(token): Path<String
     subtitles(State(s), Path(t.history_id)).await
 }
 
-pub(super) async fn play_live(State(s): State<St>, Path(token): Path<String>, query: Query<LiveQuery>) -> Result<Response, ApiError> {
-    live_playlist(State(s.clone()), Path(players(&s, &token)?), query).await
+pub(super) async fn play_live(
+    State(s): State<St>,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+    query: Query<LiveQuery>,
+) -> Result<Response, ApiError> {
+    let id = whole(&s, &headers, &token)?;
+    live_playlist(State(s), Path(id), query).await
 }
 
 pub(super) async fn play_segment(
     State(s): State<St>,
     Path((token, part, name)): Path<(String, String, String)>,
+    headers: HeaderMap,
     req: axum::extract::Request,
 ) -> Result<Response, ApiError> {
-    let id = players(&s, &token)?;
+    let id = whole(&s, &headers, &token)?;
     segment(State(s), Path((id, part, name)), req).await
 }
 
-/// The recording a player's link opens, for what isn't saved yet: a shared one opens only what is.
-fn players(s: &St, token: &str) -> Result<i64, ApiError> {
-    let t = target(&s.db.lock().unwrap(), token)?;
-    if t.share.is_some() { Err(not_shared()) } else { Ok(t.history_id) }
+/// The recording a link opens, for the parts of one that isn't saved yet: a clip's link opens only the clip.
+fn whole(s: &St, headers: &HeaderMap, token: &str) -> Result<i64, ApiError> {
+    let t = opened(s, headers, token)?;
+    if t.clip_id.is_some() { Err(not_shared()) } else { Ok(t.history_id) }
 }
 
 pub(super) async fn play_chat(
@@ -671,7 +693,7 @@ pub(super) async fn play_transcript(State(s): State<St>, Path(token): Path<Strin
 #[cfg(test)]
 mod tests {
     use super::super::tests::{Answer, call, protected, send};
-    use crate::{one, seed, test_dir};
+    use crate::{capturing_into, one, seed, test_dir};
     use axum::http::{Request, StatusCode, header};
     use serde_json::{Value, json};
 
@@ -735,6 +757,7 @@ mod tests {
             ("started_at", json!(1000)),
             ("length", json!(3600.0)),
             ("clip", json!(null)),
+            ("status", json!("done")),
             ("subtitles", json!(true)),
             ("expires_at", expires_at.clone()),
             ("download", json!(false)),
@@ -745,7 +768,7 @@ mod tests {
         assert_eq!((media.status, media.body.as_str()), (StatusCode::OK, "video"));
         assert_eq!(media.header(header::CACHE_CONTROL), "no-cache"); // a trim or split replaces the file under this address
         assert!(play(&s, token, "subtitles.vtt").await.body.contains("hello"));
-        // a saved recording only: nothing of a running one's parts
+        // it is saved: there are no parts to follow any more
         for path in ["live.m3u8", "segments/p1/seg00000.ts"] {
             assert_eq!(play(&s, token, path).await.status, StatusCode::NOT_FOUND, "{path}");
         }
@@ -803,6 +826,7 @@ mod tests {
             (&info["summary"], &info["transcript"], &info["chat"], &info["subtitles"]),
             (&json!(null), &json!(false), &json!(false), &json!(false))
         );
+        assert_eq!(info["boxes"], json!([]));
         for path in ["chat?from=0&to=60", "chat/search?q=clip", "chat/badges", "heatmap", "transcript", "subtitles.vtt", "clips/1"] {
             assert_eq!(play(&s, token(&bare), path).await.status, StatusCode::NOT_FOUND, "{path}");
         }
@@ -825,7 +849,8 @@ mod tests {
         assert_eq!(play(&s, token(&clip), "chat/search?q=first").await.json(), json!([]));
         assert_eq!(play(&s, token(&clip), "transcript").await.json(), json!([{ "start_ms": 0, "end_ms": 2000, "text": "the boss" }]));
         for path in ["subtitles.vtt", "live.m3u8", "segments/p1/seg00000.ts", "clips/1"] {
-            assert_eq!(play(&s, token(&clip), path).await.status, StatusCode::NOT_FOUND, "{path}");
+            let answer = play(&s, token(&clip), path).await;
+            assert_eq!((answer.status, answer.body.as_str()), (StatusCode::NOT_FOUND, "Not shared with this link"), "{path}");
         }
         // a cut took its stretch out of the video: nothing there is about it any more
         seed(&s, "UPDATE clips SET start = -30, end = -20");
@@ -892,6 +917,8 @@ mod tests {
         let paths = [
             "media",
             "media?download=true",
+            "live.m3u8",
+            "segments/p1/seg00000.ts",
             "subtitles.vtt",
             "chat?from=0&to=9",
             "chat/search?q=a",
@@ -978,6 +1005,132 @@ mod tests {
             assert_eq!((answer.status, name(answer)), (StatusCode::OK, None), "{path}");
         }
         assert_eq!(play(&s, token(&allowed), "info").await.json()["download"], json!(true));
+    }
+
+    #[tokio::test]
+    async fn a_running_recording_is_watched_live_and_saved_under_the_same_link() {
+        let s = shareable("share-running");
+        let dir = test_dir("share-running-parts");
+        let sql = |p: &std::path::Path| p.display().to_string().replace('\'', "''");
+        // a part as its capture leaves it: two segments of 6 s
+        let part = |name: &str| {
+            let part = dir.join(name);
+            std::fs::create_dir(&part).unwrap();
+            std::fs::write(part.join("index.m3u8"), "#EXTM3U\n#EXTINF:6.000,\nseg00000.ts\n#EXTINF:6.000,\nseg00001.ts\n").unwrap();
+            std::fs::write(part.join("seg00000.ts"), format!("video of {name}")).unwrap();
+            sql(&part)
+        };
+        let started = crate::now() - 600;
+        seed(
+            &s,
+            &format!(
+                "INSERT INTO history(id, login, display_name, started_at, status, title, file)
+                    VALUES (2, 'moss', 'Moss', {started}, 'recording', 'Garden', '{}');
+                 INSERT INTO recording_parts(history_id, idx, dir, started_at) VALUES (2, 1, '{}', {started});
+                 INSERT INTO stream_events(history_id, at, title, game_name, viewer_count)
+                    VALUES (2, {started}, 'Garden', 'Quest', 10), (2, {started} + 60, 'Garden', 'Chess', 20);",
+                sql(&dir),
+                part("p1")
+            ),
+        );
+        let said = json!({ "t": (started + 5) * 1000, "user": "ann", "color": "", "text": "hello", "emotes": "", "badges": "" });
+        std::fs::write(dir.join("chat.jsonl"), said.to_string()).unwrap();
+
+        // together with a saved one
+        let shared = share(&s, json!([{ "history": 2 }, { "history": 1 }]), json!({ "download": true })).await;
+        assert_eq!((&shared["items"][0]["status"], &shared["items"][1]["status"]), (&json!("recording"), &json!("done")));
+        let get = async |path: &str| play(&s, token(&shared), path).await;
+        let info = async || {
+            let answer = get("info").await;
+            assert!(!answer.body.contains("share-running"), "{}", answer.body); // where it is on the server
+            answer.json()
+        };
+        let unsaved = async || {
+            for path in ["media", "media?download=true"] {
+                let answer = get(path).await;
+                assert_eq!((answer.status, answer.body.as_str()), (StatusCode::NOT_FOUND, "No finished recording"), "{path}");
+            }
+        };
+
+        // while it records: what there is so far, and which boxes were chosen though they have nothing yet
+        seed(&s, &format!("UPDATE history SET stream_started_at = {started} - 60 WHERE id = 2"));
+        let _running = capturing_into(&s, "moss", 2, "s2", started, dir.to_path_buf());
+        let now = info().await;
+        assert_eq!((&now["capturing"], &now["stream_started_at"]), (&json!(true), &json!(started - 60)));
+        assert_eq!((&now["status"], &now["length"], &now["download"]), (&json!("recording"), &json!(null), &json!(false)));
+        assert_eq!((&now["items"][0]["status"], &now["items"][1]["status"]), (&json!("recording"), &json!("done")));
+        assert_eq!((now["viewers"].as_array().unwrap().len(), now["chapters"].as_array().unwrap().len()), (2, 2));
+        assert!(now["stream_secs"].as_i64().unwrap() >= 600, "{}", now["stream_secs"]);
+        assert_eq!((&now["boxes"], &now["transcript"], &now["summary"]), (&json!(ALL), &json!(false), &json!(null)));
+        assert_eq!(get("chat?from=0&to=60").await.json()[0]["text"], json!("hello"));
+        assert_eq!(get("heatmap").await.json()["counts"], json!([1]));
+        let playlist = get("live.m3u8").await.body;
+        assert!(playlist.contains("\nsegments/p1/seg00001.ts\n") && !playlist.contains("ENDLIST"), "{playlist}");
+        assert_eq!(get("segments/p1/seg00000.ts").await.body, "video of p1");
+        for path in ["segments/p1/index.m3u8", "segments/..%2Fp1/seg00000.ts", "segments/p1/..%2Fchat.jsonl"] {
+            assert_eq!(get(path).await.status, StatusCode::BAD_REQUEST, "{path}");
+        }
+        unsaved().await;
+        // the other one is saved, and has none of this one's parts
+        let saved = format!("{}.{}", token(&shared), now["items"][1]["id"]);
+        assert_eq!(play(&s, &saved, "media").await.body, "video");
+        for path in ["live.m3u8", "segments/p1/seg00000.ts"] {
+            assert_eq!(play(&s, &saved, path).await.status, StatusCode::NOT_FOUND, "{path}");
+        }
+
+        // its stream is gone for a minute
+        s.recordings.lock().unwrap().clear();
+        let now = info().await;
+        assert_eq!((&now["status"], &now["capturing"]), (&json!("recording"), &json!(false)));
+        seed(
+            &s,
+            &format!(
+                "UPDATE recording_parts SET ended_at = {started} + 100;
+                 INSERT INTO gaps(history_id, from_at, to_at, cause) VALUES (2, {started} + 100, {started} + 160, 'interrupted');
+                 INSERT INTO recording_parts(history_id, idx, dir, started_at) VALUES (2, 2, '{}', {started} + 160);",
+                part("p2")
+            ),
+        );
+        let now = info().await;
+        assert_eq!((&now["status"], &now["gaps"][0]["from"], &now["gaps"][0]["to"]), (&json!("recording"), &json!(100), &json!(160)));
+        let playlist = get("live.m3u8").await.body;
+        assert!(playlist.contains("#EXT-X-DISCONTINUITY\n") && playlist.contains("segments/p2/seg00001.ts"), "{playlist}");
+
+        // over: its parts can be watched to their end while they are joined
+        seed(
+            &s,
+            &format!(
+                "UPDATE recording_parts SET ended_at = {started} + 400 WHERE idx = 2;
+                 UPDATE history SET status = 'processing', ended_at = {started} + 400 WHERE id = 2;"
+            ),
+        );
+        let now = info().await;
+        assert_eq!((&now["status"], &now["length"], &now["stream_secs"]), (&json!("processing"), &json!(340.0), &json!(400)));
+        assert!(get("live.m3u8").await.body.ends_with("#EXT-X-ENDLIST\n"));
+        unsaved().await;
+
+        // it couldn't be joined
+        seed(&s, "UPDATE history SET status = 'failed', error = 'share-running: no room' WHERE id = 2");
+        let now = info().await;
+        assert_eq!((&now["status"], &now["title"], &now["download"]), (&json!("failed"), &json!("Garden"), &json!(false)));
+        assert_eq!(get("live.m3u8").await.status, StatusCode::NOT_FOUND);
+        unsaved().await;
+
+        // and was in the end
+        let mp4 = dir.join("garden.mp4");
+        std::fs::write(&mp4, b"all of it").unwrap();
+        seed(
+            &s,
+            &format!(
+                "UPDATE history SET status = 'done', error = NULL, file = '{}' WHERE id = 2;
+                 INSERT INTO transcript_segments(history_id, start_ms, end_ms, text) VALUES (2, 0, 1000, 'hello');",
+                sql(&mp4)
+            ),
+        );
+        let now = info().await;
+        assert_eq!((&now["status"], &now["download"], &now["transcript"]), (&json!("done"), &json!(true), &json!(true)));
+        assert_eq!(get("media").await.body, "all of it");
+        assert_eq!(get("live.m3u8").await.status, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -1077,14 +1230,18 @@ mod tests {
         let s = shareable("share-checks");
         seed(
             &s,
-            "INSERT INTO history(id, login, started_at, status, file) VALUES (2, 'vexa', 0, 'recording', 'parts'), (3, 'vexa', 0, 'done', 'b.mp4');
-             INSERT INTO clips(id, history_id, start, end, file, name, created_at) VALUES (2, 3, 0, 5, 'b_clip.mp4', '', 0);
+            "INSERT INTO history(id, login, started_at, status, file) VALUES
+                (2, 'vexa', 0, 'failed', 'parts'), (3, 'vexa', 0, 'done', 'b.mp4'), (4, 'vexa', 0, 'recording', 'parts');
+             INSERT INTO clips(id, history_id, start, end, file, name, created_at)
+                VALUES (2, 3, 0, 5, 'b_clip.mp4', '', 0), (3, 4, 0, 5, 'c_clip.mp4', '', 0);
              UPDATE history SET deleted_at = 1 WHERE id = 3;",
         );
         let ours = json!([{ "history": 1 }]);
+        let neither = "Only running and saved recordings can be shared";
         for (items, more, code, why) in [
-            (json!([{ "history": 2 }]), json!({}), StatusCode::CONFLICT, "Only saved recordings can be shared"),
-            (json!([{ "history": 1 }, { "history": 3 }]), json!({}), StatusCode::CONFLICT, "Only saved recordings can be shared"),
+            (json!([{ "history": 2 }]), json!({}), StatusCode::CONFLICT, neither),
+            (json!([{ "history": 1 }, { "history": 3 }]), json!({}), StatusCode::CONFLICT, neither),
+            (json!([{ "history": 4, "clip": 3 }]), json!({}), StatusCode::CONFLICT, neither),
             (json!([{ "history": 9 }]), json!({}), StatusCode::NOT_FOUND, "Recording not found"),
             (json!([{ "history": 1, "clip": 2 }]), json!({}), StatusCode::NOT_FOUND, "Clip not found"),
             (json!([]), json!({}), StatusCode::BAD_REQUEST, "A link needs a recording to open"),

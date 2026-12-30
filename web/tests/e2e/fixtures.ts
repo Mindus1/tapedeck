@@ -32,8 +32,8 @@ export const test = base.extend<{ errors: string[]; policy: void; restored: void
     await provide(context);
   },
   // The tests of a worker share its backend: the settings, rules, layouts and devices one of them leaves go with it, and
-  // the recordings of a service that isn't built in, which would be one more in every list of services. What the server keeps
-  // for itself among the settings stays.
+  // the running recordings, which every page shows, and those of a service that isn't built in, which would be one more in
+  // every list of services. What the server keeps for itself among the settings stays.
   restored: [
     // oxlint-disable-next-line no-empty-pattern -- Playwright wants a pattern there
     async ({}, provide) => {
@@ -44,7 +44,8 @@ export const test = base.extend<{ errors: string[]; policy: void; restored: void
         DELETE FROM settings WHERE key NOT IN ('maintained_on', 'push_key', 'eventsub_conduit');
         INSERT OR IGNORE INTO settings SELECT * FROM kept;
         DELETE FROM channel_rules; DELETE FROM now_layouts; DELETE FROM push_subscriptions;
-        DELETE FROM history WHERE substr(login, 1, instr(login, ':')) NOT IN ('', 'yt:', 'kick:', 'web:');
+        DELETE FROM history WHERE status = 'recording' OR substr(login, 1, instr(login, ':')) NOT IN ('', 'yt:', 'kick:', 'web:');
+        DELETE FROM share_items WHERE history_id NOT IN (SELECT id FROM history);
         COMMIT`);
       db.close();
     },
@@ -212,6 +213,9 @@ export function byteRange(range: string | undefined, video = VIDEO, contentType 
   return { status: from == null ? 200 : 206, contentType, headers, body: video.subarray(start, end + 1) };
 }
 
+// The files of the HLS sample: 40 s of VP9.
+export const sample = (name: string) => readFileSync(join(process.cwd(), "tests", "e2e", name));
+
 // A setting written straight into the test backend's database.
 export function setSetting(key: string, value: string) {
   const db = database();
@@ -235,7 +239,8 @@ type ChatLine = {
 // there. `transcodedFrom`: the size before a transcode with hevc_qsv replaced it with a quarter of it, and 1080p60 with
 // 1080p30; `previews`: how many preview sheets it has (none are on disk); `trashed`: it is in the trash; `watched`:
 // where the admin stopped watching, in seconds of its 600; `starredBy`: whose star it has (`admin`, `viewer`,
-// `sso:<sub>` …); `video`: its file is there, the test video as an MP4, and it is as long.
+// `sso:<sub>` …); `video`: its file is there, the test video as an MP4, and it is as long; `running`: it is still being
+// recorded, without a part, so that nothing goes on with it.
 export function seedRecording(r: {
   login?: string;
   name?: string;
@@ -248,6 +253,7 @@ export function seedRecording(r: {
   watched?: number;
   starredBy?: string;
   video?: boolean;
+  running?: boolean;
   started?: number;
 }) {
   const started = r.started ?? 1_790_000_000;
@@ -270,11 +276,19 @@ export function seedRecording(r: {
       r.transcodedFrom ? 1 : 0, r.transcodedFrom ? "hevc_qsv" : null, r.transcodedFrom ? "-global_quality 30" : null, r.transcodedFrom ?? null,
       r.transcodedFrom ? "1080p30" : null, r.transcodedFrom ? "1080p60" : null, r.previews ?? 0, r.trashed ? started + 3600 : null,
     );
+  if (r.running) db.prepare("UPDATE history SET status = 'recording', ended_at = NULL, bytes = NULL WHERE id = ?").run(lastInsertRowid);
   if (r.watched != null)
     db.prepare("INSERT INTO watch_progress(viewer, history_id, position, updated_at) VALUES ('admin', ?, ?, ?)").run(lastInsertRowid, r.watched, started + 7200);
   if (r.starredBy != null) db.prepare("INSERT INTO stars(viewer, history_id) VALUES (?, ?)").run(r.starredBy, lastInsertRowid);
   db.close();
   return Number(lastInsertRowid);
+}
+
+// Deletes a recording, a running one too, as the server does with one that turns out to be too short.
+export function forgetRecording(id: number) {
+  const db = database();
+  for (const [table, column] of [["share_items", "history_id"], ["history", "id"]]) db.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(id);
+  db.close();
 }
 
 // Takes a channel's seeded recordings out again: one of a service that isn't installed changes every page's list of services.
