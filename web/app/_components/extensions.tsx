@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api, type Extensions, type ServiceIcon, type Shelf } from "../_lib/api";
 import { serverText } from "../_lib/format";
 import { rich, type T, useT } from "../_lib/i18n";
@@ -8,12 +8,14 @@ import { useActions } from "./actions";
 import { PlatformIcon } from "./icons";
 import { useShell } from "./shell";
 import { useSettingsDraft } from "./settings-draft";
-import { ActionButton, button, Card, ConfirmButton, ExternalLink, field, inset, link, Notice, Row, rows, Skeleton, SubmitButton, Toggle, useSubmit } from "./ui";
+import { ActionButton, button, Card, ConfirmButton, CopyButton, ExternalLink, field, inset, link, Notice, Row, rows, Skeleton, SubmitButton, Toggle, useSubmit } from "./ui";
 
 const GUIDE = "https://github.com/Mindus1/tapedeck/blob/main/docs/extensions.md";
 
 // What a catalog has, on the list or not
 const look = (address: string) => api<Shelf>("/extensions/available", "POST", { address });
+const shelfOf = (address: string) =>
+  look(address).catch((e: Error): Shelf => ({ address, name: null, error: e.message, state: null, key: null, remembered: null, extensions: [] }));
 
 const short = (address: string) => address.replace(/^https?:\/\//, "");
 
@@ -26,22 +28,19 @@ function removing(n: number, t: T) {
 }
 
 // The services that aren't built in: what is installed, what the catalogs have, and the catalogs. The page asks them when
-// the section opens and after a change; once a day the server does, for updates.
-export function ExtensionsSection({ extensions: { installed, broken, catalogs } }: { extensions: Extensions }) {
+// the section opens and after a change; once a day the server does, for updates, and says when a catalog's key has changed.
+export function ExtensionsSection({ extensions: { installed, broken, catalogs, changed } }: { extensions: Extensions }) {
   const { channels } = useShell();
   const { act } = useActions();
   const { forget } = useSettingsDraft();
   const { t, lang } = useT();
   // by address, each once it has answered: one that takes long holds up no other
   const [shelves, setShelves] = useState<Record<string, Shelf>>({});
-  const state = JSON.stringify([catalogs, installed.map((e) => [e.id, e.version])]);
+  const state = JSON.stringify([catalogs, installed.map((e) => [e.id, e.version]), changed]);
   useEffect(() => {
     let current = true;
     const [addresses] = JSON.parse(state) as [string[]];
-    for (const address of addresses)
-      look(address)
-        .catch((e: Error): Shelf => ({ address, name: null, error: e.message, extensions: [] }))
-        .then((shelf) => current && setShelves((all) => ({ ...all, [address]: shelf })));
+    for (const address of addresses) shelfOf(address).then((shelf) => current && setShelves((all) => ({ ...all, [address]: shelf })));
     return () => {
       current = false;
     };
@@ -65,6 +64,17 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
     act(async () => {
       await api("/extensions/reload", "POST");
       return t("Extensions reloaded");
+    });
+  const accept = ({ address, key }: Shelf) =>
+    act(async () => {
+      try {
+        await api("/extensions/catalogs", "PUT", { address, key });
+        return key ? t("New key accepted") : t("Accepted without a key");
+      } finally {
+        // refused, too: it has another key by now
+        const shelf = await shelfOf(address);
+        setShelves((all) => ({ ...all, [address]: shelf }));
+      }
     });
   // changed by hand so that it can't be used, and going on as it was
   const spoiled = (id: Platform) => broken.find((b) => b.id === id)?.why;
@@ -99,7 +109,7 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
         {installed.length + broken.length === 0 && <p className="text-sm text-muted">{t("No extensions installed.")}</p>}
         {installed.some((e) => updates(e.catalog)) && (
           <p id="auto-update-trust" className="mb-4 text-sm text-muted">
-            {t("An extension runs with Tapedeck's rights: updating it automatically trusts whoever runs its catalog with every future version, not only the one you looked at. A version with new settings still waits for you.")}
+            {t("An extension runs with Tapedeck's rights: updating it automatically trusts whoever runs its catalog with every future version, not only the one you looked at. A new version is installed after 3 days, and one with new settings waits for you.")}
           </p>
         )}
         <ul className={rows}>
@@ -126,6 +136,8 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
                     ? t("What is in its folder now can't be used, so it goes on as it was: {reason}", { reason: serverText(why, t) })
                     : problem
                     ? serverText(textIn(problem, lang), t)
+                    : catalog != null && updates(catalog) && shelves[catalog]?.state === "changed"
+                    ? t("No updates: {reason}", { reason: t("its catalog's key has changed") })
                     : offer?.refused && t("No updates: {reason}", { reason: serverText(offer.refused, t) })
                 }
                 below={
@@ -197,13 +209,19 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
                   <p className="text-xs wrap-anywhere">
                     <ExternalLink href={address}>{short(address)}</ExternalLink>
                   </p>
-                  {shelf ? (
-                    <p className={`text-xs wrap-anywhere ${shelf.error ? "text-warn" : "text-muted"}`}>
-                      {shelf.error ? serverText(shelf.error, t) : amount(shelf.extensions.length, t)}
-                    </p>
-                  ) : (
+                  {!shelf ? (
                     <Skeleton className="h-4 w-24 rounded" />
+                  ) : shelf.error ? (
+                    <p className="text-xs wrap-anywhere text-warn">{serverText(shelf.error, t)}</p>
+                  ) : (
+                    shelf.state !== "changed" && (
+                      <p className="text-xs text-muted">
+                        {amount(shelf.extensions.length, t)}
+                        {shelf.state === "unsigned" && ` · ${t("Not signed")}`}
+                      </p>
+                    )
                   )}
+                  {shelf?.state === "signed" && <Key label={t("Signed with")} value={shelf.key!} />}
                 </div>
                 <ConfirmButton
                   label={t("Remove")}
@@ -211,6 +229,17 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs } 
                   confirm={used ? t("What was installed from it stays, without updates.") : undefined}
                   onConfirm={() => act(() => api("/extensions/catalogs", "DELETE", { address }).then(() => t("Catalog removed")))}
                 />
+                {shelf?.state === "changed" && (
+                  <div className="basis-full space-y-3">
+                    <ChangedKey shelf={shelf} />
+                    <ConfirmButton
+                      label={shelf.key ? t("Accept the new key") : t("Accept without a key")}
+                      of={from(address)}
+                      confirm={t("Its programs can be installed and updated again then.")}
+                      onConfirm={() => accept(shelf)}
+                    />
+                  </div>
+                )}
               </li>
             );
           })}
@@ -282,6 +311,41 @@ const ItemSkeleton = () => (
   </li>
 );
 
+// A catalog's public key, to compare it with what its author says it is.
+function Key({ label, value }: { label: string; value: string }) {
+  const id = useId();
+  const { toast } = useActions();
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+      <p id={id} className="min-w-0 text-muted">
+        {label} <span className="font-mono break-all text-fg-2">{value}</span>
+      </p>
+      <CopyButton text={value} className={button.small} aria-describedby={id} onError={(message) => toast(false, message)} />
+    </div>
+  );
+}
+
+// Tapedeck can't tell an author who lost their key from someone else who changed the catalog: whoever reads this decides.
+function ChangedKey({ shelf: { key, remembered } }: { shelf: Shelf }) {
+  const { t } = useT();
+  return (
+    <>
+      <Notice
+        warn
+        text={
+          key
+            ? t("This catalog has another key than before, and that isn't signed with the old one. Its author may have lost the old key, or someone else has changed the catalog. Nothing is installed from it until you accept the new key. Compare it with a second source first, such as the author's page.")
+            : t("This catalog was signed and isn't any more. Its author may have given that up, or someone else has changed the catalog. Nothing is installed from it until you accept that.")
+        }
+      />
+      <div className="space-y-1">
+        <Key label={t("Old key")} value={remembered!} />
+        {key && <Key label={t("New key")} value={key} />}
+      </div>
+    </>
+  );
+}
+
 // Looks into a catalog first, so that what gets added is known, with what it means to install from it.
 function AddCatalog({ catalogs }: { catalogs: string[] }) {
   const { act } = useActions();
@@ -308,9 +372,10 @@ function AddCatalog({ catalogs }: { catalogs: string[] }) {
       if (now.current === input) setError((e as Error).message);
     }
   });
-  const add = ({ address, name }: Shelf) =>
+  const add = ({ address, name, key }: Shelf) =>
     act(async () => {
-      await api("/extensions/catalogs", "POST", { address });
+      // with the key that is shown: the catalog may have another one by now
+      await api("/extensions/catalogs", "POST", { address: key ? `${address}#key=${key}` : address });
       edit("");
       return t("{name} added", { name: name! });
     });
@@ -321,7 +386,7 @@ function AddCatalog({ catalogs }: { catalogs: string[] }) {
         wide
         group
         label={t("Add a catalog")}
-        hint={t("The address of a GitHub repository with a catalog, or of the catalog's file.")}
+        hint={t("The address of a GitHub repository with a catalog, or of the catalog's file. If its author gives one with a key at the end, take that.")}
       >
         <div className="space-y-3">
           <form onSubmit={onSubmit} className="flex gap-2">
@@ -344,11 +409,23 @@ function AddCatalog({ catalogs }: { catalogs: string[] }) {
               <div>
                 <p className="font-medium">{found.name}</p>
                 <p className="text-xs wrap-anywhere text-muted">{short(found.address)}</p>
-                <p className="text-muted">
-                  {amount(found.extensions.length, t)}
-                  {found.extensions.length > 0 && `: ${found.extensions.map((offer) => offer.name).join(", ")}`}
-                </p>
+                {found.state !== "changed" && (
+                  <p className="text-muted">
+                    {amount(found.extensions.length, t)}
+                    {found.extensions.length > 0 && `: ${found.extensions.map((offer) => offer.name).join(", ")}`}
+                  </p>
+                )}
               </div>
+              {found.state === "changed" ? (
+                <ChangedKey shelf={found} />
+              ) : found.state === "signed" ? (
+                <div className="space-y-1">
+                  <Key label={t("Signed with")} value={found.key!} />
+                  <p>{t("Compare this key with the one on the author's page. From now on, only what is signed with it is installed.")}</p>
+                </div>
+              ) : (
+                <p>{t("This catalog isn't signed: whoever gets to change it can put another program into Tapedeck.")}</p>
+              )}
               <p>{t("Extensions run with Tapedeck's rights. They can read its settings, account tokens and recordings. Only add catalogs you trust.")}</p>
               <div className="flex justify-end gap-2">
                 <button type="button" className={button.secondary} onClick={() => edit("")}>

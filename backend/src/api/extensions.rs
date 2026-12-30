@@ -45,6 +45,8 @@ pub(super) struct ExtensionsOut {
     broken: Vec<Broken>,
     /// The catalogs' addresses.
     catalogs: Vec<String>,
+    /// Those of them whose key has changed, which nobody accepted yet, each with the key it has now.
+    changed: BTreeMap<String, String>,
 }
 
 /// The proxy as Settings shows it: with `****` for its password, which stays write-only like the other secrets.
@@ -108,7 +110,7 @@ fn out(s: &St, program: &Program) -> ExtensionOut {
 pub(super) async fn list_extensions(State(s): State<St>) -> Json<ExtensionsOut> {
     let broken = s.extensions.broken.lock().unwrap().iter().map(|(id, why)| Broken { id: id.clone(), why: why.clone() }).collect();
     let installed = s.extensions.all().iter().map(|program| out(&s, program)).collect();
-    Json(ExtensionsOut { installed, broken, catalogs: store::catalogs(&s) })
+    Json(ExtensionsOut { installed, broken, catalogs: store::catalogs(&s), changed: store::changed(&s) })
 }
 
 #[derive(Deserialize)]
@@ -118,21 +120,33 @@ pub(super) struct CatalogIn {
 
 /// What a catalog has, on the list or not yet, asked of it now. One at a time, so that none waits for another.
 pub(super) async fn available_extensions(State(s): State<St>, Json(b): Json<CatalogIn>) -> ApiResult<store::Shelf> {
-    let address = store::address(&b.address).map_err(bad)?;
-    Ok(Json(store::look(&s, &address).await))
+    let (address, key) = store::address(&b.address).map_err(bad)?;
+    Ok(Json(store::look(&s, &address, key.as_deref()).await))
 }
 
-/// Adds a catalog, once it can be read.
+/// Adds a catalog, once it can be read and has the key that is named with its address.
 pub(super) async fn add_catalog(State(s): State<St>, Json(b): Json<CatalogIn>) -> ApiResult<ExtensionsOut> {
-    let address = store::address(&b.address).map_err(bad)?;
-    if let Some(error) = store::look(&s, &address).await.error {
-        return Err(bad(error));
-    }
+    let (address, key) = store::address(&b.address).map_err(bad)?;
+    store::meet(&s, &address, key.as_deref()).await.map_err(bad)?;
     let mut catalogs = store::catalogs(&s);
     if !catalogs.contains(&address) {
         catalogs.push(address);
         store::save_catalogs(&s, &catalogs)?;
     }
+    s.changed("services");
+    Ok(list_extensions(State(s)).await)
+}
+
+#[derive(Deserialize)]
+pub(super) struct KeyIn {
+    address: String,
+    /// The one that was shown; none for a catalog that has none any more.
+    key: Option<String>,
+}
+
+/// Accepts the key of a catalog that isn't signed with the one before.
+pub(super) async fn accept_key(State(s): State<St>, Json(b): Json<KeyIn>) -> ApiResult<ExtensionsOut> {
+    store::accept(&s, &b.address, b.key.as_deref()).await.map_err(bad)?;
     s.changed("services");
     Ok(list_extensions(State(s)).await)
 }
@@ -351,6 +365,7 @@ mod tests {
             (Method::PUT, "/extensions/settings"),
             (Method::DELETE, "/extensions/demo"),
             (Method::POST, "/extensions/catalogs"),
+            (Method::PUT, "/extensions/catalogs"),
         ] {
             assert!(allowed(true, Some(Role::Viewer), &method, path).is_err(), "{method} {path}");
         }
@@ -480,6 +495,59 @@ mod tests {
         assert_eq!(crate::one::<String>(&s, "SELECT group_concat(login || ' ' || quality) FROM schedules"), "kilo3:Anna 720p");
         // nobody can be asked about a service that isn't installed
         assert_eq!(crate::api::channel_key(&s, "lima3:Anna").await.ok().unwrap().0, "lima3:Anna");
+    }
+
+    #[tokio::test]
+    async fn a_catalog_is_added_with_the_key_named_in_its_address_and_keeps_it() {
+        let [ours, theirs] = ["A", "Q"].map(|c| format!("ed25519:{}", c.repeat(43)));
+        let key = std::sync::Arc::new(std::sync::Mutex::new(json!(ours)));
+        let served = key.clone();
+        let catalog = axum::routing::get(move || async move { json!({ "name": "Anna's", "key": *served.lock().unwrap() }).to_string() });
+        let address = format!("{}/catalog.json", crate::test_serve(axum::Router::new().route("/catalog.json", catalog)).await);
+        let s = crate::test_state();
+        let ask = async |method: &str, path: &str, body: Value| call(&s, method, path, Some(body), None).await;
+        let look = async |address: &str| {
+            let found = ask("POST", "/extensions/available", json!({ "address": address })).await.json();
+            ["error", "state", "key", "remembered"].map(|field| found[field].clone())
+        };
+        let add = async |address: &str| ask("POST", "/extensions/catalogs", json!({ "address": address })).await;
+        let wrong = "The catalog doesn't have the key that is named in its address";
+
+        // looking remembers nothing
+        assert_eq!(look(&address).await, [json!(null), json!("signed"), json!(ours), json!(null)]);
+        assert_eq!(s.setting("extension_keys"), None);
+        assert_eq!(look(&format!("{address}#key={theirs}")).await, [json!(wrong), json!(null), json!(null), json!(null)]);
+        for (has, named, why) in
+            [(json!(ours), &theirs, wrong), (json!(null), &ours, wrong), (json!(ours), &"x".into(), "The key can't be read")]
+        {
+            *key.lock().unwrap() = has;
+            let refused = add(&format!("{address}#key={named}")).await;
+            assert_eq!((refused.status, refused.body.as_str()), (StatusCode::BAD_REQUEST, why));
+        }
+        *key.lock().unwrap() = json!(ours);
+        let added = add(&format!("{address}#key={ours}")).await.json();
+        assert_eq!(added["catalogs"][1], json!(address));
+        // whoever named the key has seen it; one that nobody named is told of
+        let told = |s: &crate::St| crate::all::<String>(s, "SELECT text FROM activity");
+        assert!(told(&s).is_empty());
+        let other = crate::test_state();
+        assert_eq!(call(&other, "POST", "/extensions/catalogs", Some(json!({ "address": address })), None).await.status, StatusCode::OK);
+        assert_eq!(told(&other), [format!("Remembered the key of {address}: {ours}")]);
+
+        // off the list, its key isn't forgotten: naming another one in the address doesn't replace it either
+        ask("DELETE", "/extensions/catalogs", json!({ "address": address })).await;
+        *key.lock().unwrap() = json!(theirs);
+        let changed = [json!(null), json!("changed"), json!(theirs), json!(ours)];
+        assert_eq!(look(&address).await, changed);
+        assert_eq!(add(&format!("{address}#key={theirs}")).await.status, StatusCode::OK);
+        assert_eq!(look(&address).await, changed);
+        let accept = async |key: Value| ask("PUT", "/extensions/catalogs", json!({ "address": address, "key": key })).await;
+        for (key, why) in [(json!(ours), "The catalog has another key by now: compare it again"), (json!("x"), "The key can't be read")] {
+            let refused = accept(key).await;
+            assert_eq!((refused.status, refused.body.as_str()), (StatusCode::BAD_REQUEST, why));
+        }
+        assert_eq!(accept(json!(theirs)).await.json()["catalogs"][1], json!(address));
+        assert_eq!(look(&address).await, [json!(null), json!("signed"), json!(theirs), json!(null)]);
     }
 
     #[tokio::test]

@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.4.0](https://github.com/Mindus1/tapedeck/compare/v0.3.0...v0.4.0) (2026-12-30)
+
+
+### Added
+
+* **extensions:** catalogs can be signed, so that a changed catalog can't put its own program into Tapedeck ([#63](https://github.com/Mindus1/tapedeck/issues/63)) ([580f413](https://github.com/Mindus1/tapedeck/commit/580f41330a0313ef8477d0f570b9596240797cd1))
+* share links have a page of their own, can be copied and changed, and show the chat and more beside the video ([#62](https://github.com/Mindus1/tapedeck/issues/62)) ([5dd40e0](https://github.com/Mindus1/tapedeck/commit/5dd40e0d662477e6cae74ece0b9b38603e58b1e6))
+
+
+### Fixed
+
+* a page opened without a login goes to the login page at once, without showing the app's frame first ([#61](https://github.com/Mindus1/tapedeck/issues/61)) ([e5001ec](https://github.com/Mindus1/tapedeck/commit/e5001ec33e2496d2c5ab62771a6a3d821e20c988))
+* a restart no longer hides what was recorded before it, or puts its chat out of sync ([#53](https://github.com/Mindus1/tapedeck/issues/53)) ([d3bf80e](https://github.com/Mindus1/tapedeck/commit/d3bf80e177fb633cdadc209678f277b8e828728e))
+* **extensions:** show the warning about automatic updates once, not below every extension ([#54](https://github.com/Mindus1/tapedeck/issues/54)) ([e1ca687](https://github.com/Mindus1/tapedeck/commit/e1ca687047c134bf431e92ace331c5d96c9e9919))
+* resetting the Library's filters right after it opened no longer brings the search back ([#65](https://github.com/Mindus1/tapedeck/issues/65)) ([bd829ec](https://github.com/Mindus1/tapedeck/commit/bd829ec86cc25a6883d42f711c92d2a547a9e9a0))
+
+
+### Dependencies
+
+* bump streamlink from 8.6.3 to 8.7.0 in /docker in the tools group ([#58](https://github.com/Mindus1/tapedeck/issues/58)) ([51998c5](https://github.com/Mindus1/tapedeck/commit/51998c5eec569e6246cd2a7d5f4c8a3c531f4c52))
+
 ## [0.3.0](https://github.com/Mindus1/tapedeck/compare/v0.2.0...v0.3.0) (2026-12-29)
 
 

@@ -38,6 +38,8 @@ const KINDS: [string, string][] = [
   ["service_missing", "Service not installed"],
   ["extension_update", "Extension update available"],
   ["extension_failed", "Extension update failed"],
+  ["catalog_changed", "Catalog's key changed"],
+  ["catalog_key", "Catalog's key remembered"],
   ["login_locked", "Login locked"],
   ["tools", "Tool updated"],
 ];

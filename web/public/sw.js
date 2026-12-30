@@ -16,6 +16,7 @@ const TITLES = {
   service_missing: { en: "Service not installed", de: "Dienst nicht installiert" },
   extension_update: { en: "Extension update available", de: "Update für eine Erweiterung" },
   extension_failed: { en: "Extension update failed", de: "Update einer Erweiterung fehlgeschlagen" },
+  catalog_changed: { en: "Catalog's key changed", de: "Schlüssel eines Katalogs geändert" },
   // Settings' Send test
   test: { en: "Notifications work on this device", de: "Benachrichtigungen funktionieren auf diesem Gerät" },
 };

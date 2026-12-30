@@ -15,6 +15,7 @@ pub fn text(input: &str) {
     capture::parse_playlist(input);
     capture::parse_streamlink_line(input);
     chat::parse_privmsg(input);
+    let _ = extension::store::address(input);
     kick::parse_input(input);
     kick::parse_frame(input);
     let _ = sites::read_streamlink(input);
@@ -48,6 +49,7 @@ pub fn json(input: &Value) {
     ai::parse_transcription(input, 60.0);
     let _ = kick::parse_channel("kick:anna", input);
     extension::parse_message(input, "demo", 0);
+    extension::store::check_catalog(input);
     kick::parse_followed(input);
     kick::parse_search(input);
     kick::parse_video(input);
