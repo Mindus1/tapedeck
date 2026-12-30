@@ -1,7 +1,7 @@
 // System tests: the login, viewers and share links.
 import type { Page, Route } from "@playwright/test";
 import {
-  answerWith, confirm, expect, job, meAs, menuOf, nextFrame, panelOf, schedule, seedClip, seedRecording, shareToken, stubChannels, test,
+  answerWith, confirm, expect, job, meAs, menuOf, nextFrame, panelOf, PIXEL, schedule, seedClip, seedRecording, shareToken, stubChannels, test,
 } from "./fixtures";
 
 test("a phone logs out under Settings, which the sidebar isn't there for", async ({ page }) => {
@@ -388,6 +388,188 @@ test("the player of a shared video stays as it is when its chat comes later", as
   release();
   await expect(stranger.getByText("here now")).toBeVisible();
   expect(await video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBe(60);
+});
+
+// a link's first video as the server tells it, with `change` over it
+const infoAs = (page: Page, change: object) => answerWith(page, "**/api/play/*/info", change);
+
+test("the player of a shared video has what the link shows in its seek bar, with previews", async ({ page, visitor }) => {
+  const id = seedRecording({ title: "Shown in the bar", previews: 1 });
+  const stranger = await visitor.newPage();
+  const asked = otherRequests(stranger);
+  const sheets: string[] = [];
+  await stranger.route("**/api/play/*/previews/*", (route) => {
+    sheets.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ contentType: "image/png", body: Buffer.from(PIXEL, "base64") });
+  });
+  await infoAs(stranger, {
+    chapters: [{ start: 0, end: 60, title: "Just Chatting" }, { start: 60, end: 150, title: "Elden Ring" }],
+    gaps: [{ from: 120, to: 180, cause: "offline", held: null, filled: false, at: 120 }],
+  });
+  const highlights = [{ at: 30, from: 40, to: 55, strength: 4 }, { at: 90, from: 100, to: 110, strength: 3 }];
+  let heat: object = { bucket: 30, counts: [1, 9, 2, 8, 3], paid: [], highlights };
+  await stranger.route("**/api/play/*/heatmap", (route) => route.fulfill({ json: heat }));
+  const token = await shareToken(page, id);
+  await stranger.goto(`/share#${token}`);
+  const seek = stranger.getByRole("slider", { name: "Seek" });
+  await expect(seek).toHaveAttribute("aria-valuemax", "150");
+
+  const bars = seek.locator("[aria-hidden] > span");
+  await expect(bars).toHaveCount(5);
+  await expect(bars.and(stranger.locator(".bg-accent"))).toHaveCount(2);
+  await expect(stranger.locator("[data-controls]").getByText("· Just Chatting")).toBeVisible();
+  await stranger.getByRole("button", { name: "Next chapter" }).click();
+  await expect(seek).toHaveAttribute("aria-valuetext", "1:00 of 2:30 · Elden Ring");
+  await stranger.keyboard.press("Shift+H");
+  await expect(seek).toHaveAttribute("aria-valuenow", "30");
+  const box = (await seek.boundingBox())!;
+  await seek.hover({ position: { x: box.width * 0.8, y: box.height / 2 } });
+  await expect(seek.getByText("Stream offline")).toBeVisible();
+  await expect(seek.locator("[style*=background-image]")).toBeVisible();
+  // the frames beside the highlights as well
+  await expect(panelOf(stranger, "Highlights").locator("[style*=background-image]")).toHaveCount(2);
+  await expect.poll(() => sheets).toContainEqual(expect.stringMatching(new RegExp(`^/api/play/${token}\\.\\d+/previews/1$`)));
+
+  // shared without the chat, the bar says when the highlights were and not how busy the chat was
+  heat = { bucket: 30, counts: [], paid: [], highlights };
+  await stranger.reload();
+  await expect(bars).toHaveCount(2);
+  await expect(bars.and(stranger.locator(".bg-accent"))).toHaveCount(2);
+  expect(asked).toEqual([]);
+});
+
+test("the player of a shared video offers nothing that needs a login", async ({ page, visitor }) => {
+  const id = seedRecording({ title: "Only to watch" });
+  const stranger = await visitor.newPage();
+  await stranger.addInitScript(() => Object.defineProperty(Document.prototype, "pictureInPictureEnabled", { get: () => true }));
+  const asked = otherRequests(stranger);
+  const player = stranger.locator("[data-player]");
+  const menu = player.locator("[popover]:popover-open");
+  for (const download of [false, true]) {
+    await stranger.goto(`/share#${await shareToken(page, id, undefined, { download })}`);
+    await expect(stranger.getByRole("slider", { name: "Seek" })).toHaveAttribute("aria-valuemax", "150");
+    await expect(player.getByRole("button", { name: "Picture in picture" })).toBeVisible();
+    await player.getByRole("button", { name: "Settings" }).click();
+    await expect(menu.getByText("Keyboard shortcuts")).toBeVisible();
+    await expect(menu.getByText(/mpv|VLC/)).toHaveCount(0);
+    await expect(menu.getByRole("link", { name: "Download" })).toHaveCount(download ? 1 : 0);
+    // a bookmark's key and a clip's do nothing, and the help doesn't have them
+    await stranger.keyboard.press("Escape");
+    await stranger.keyboard.press("b");
+    await stranger.keyboard.press("a");
+    await stranger.keyboard.press("?");
+    const help = stranger.getByRole("dialog", { name: "Keyboard shortcuts" });
+    await expect(help).toContainText("Theater mode");
+    await expect(help).not.toContainText(/Bookmark|clip/);
+  }
+  expect(asked).toEqual([]);
+});
+
+test("a shared video's theater mode has the chat beside it if the link shows it", async ({ page, visitor }) => {
+  const id = seedRecording({ title: "Theater for a friend", chat: [{ at: 0, user: "moss_beard", text: "hi" }] });
+  const stranger = await visitor.newPage();
+  const theater = stranger.locator("[data-theater]");
+  const button = stranger.getByRole("button", { name: "Theater mode", exact: true });
+  const player = stranger.locator("[data-player]");
+  const chat = panelOf(stranger, "Chat replay");
+  await stranger.goto(`/share#${await shareToken(page, id)}`);
+  await expect(chat).toBeVisible();
+  await button.click();
+  const box = (await player.boundingBox())!;
+  expect([box.x, box.y, box.height, box.x + box.width]).toEqual([0, 0, 1080, (await chat.boundingBox())!.x]);
+  await expect(stranger.getByRole("heading", { level: 1 })).toBeHidden();
+  // out of it as on the watch page: Escape, T, the chat's button and going back
+  const ways = [
+    () => stranger.keyboard.press("Escape"),
+    () => stranger.keyboard.press("t"),
+    () => chat.getByRole("button", { name: "Leave theater mode" }).click(),
+    () => stranger.goBack(),
+  ];
+  for (const leave of ways) {
+    await expect(theater).toHaveCount(1);
+    await leave();
+    await expect(theater).toHaveCount(0);
+    await expect(stranger.getByRole("heading", { level: 1 })).toHaveText("Theater for a friend");
+    await button.click();
+  }
+
+  await stranger.goto(`/share#${await shareToken(page, id, undefined, { boxes: [] })}`);
+  await expect(chat).toHaveCount(0);
+  await button.click();
+  expect((await player.boundingBox())!.width).toBe(1920);
+});
+
+test("theater mode and fullscreen stay when a link's next video starts", async ({ page, visitor }) => {
+  const [first, second] = ["Next in theater 1", "Next in theater 2"].map((title) => seedRecording({ title }));
+  const token = await shareToken(page, first, undefined, { items: [{ history: first }, { history: second }] });
+  const stranger = await visitor.newPage();
+  const video = stranger.locator("video");
+  const heading = stranger.getByRole("heading", { level: 1, includeHidden: true });
+  const ended = () => video.dispatchEvent("ended");
+  const fullscreen = () => stranger.evaluate(() => !!document.fullscreenElement?.querySelector("video"));
+  await stranger.goto(`/share#${token}`);
+  await stranger.getByRole("button", { name: "Theater mode", exact: true }).click();
+  await expect(stranger.getByRole("heading", { name: "Videos" })).toBeHidden();
+  await ended();
+  await expect(heading).toHaveText("Next in theater 2");
+  await expect(stranger.locator("[data-theater] video")).toHaveCount(1);
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(false);
+  await stranger.keyboard.press("Escape");
+  await expect(stranger.locator("[data-theater]")).toHaveCount(0);
+
+  await stranger.getByRole("button", { name: /Next in theater 1/ }).click();
+  await expect(heading).toHaveText("Next in theater 1");
+  await stranger.keyboard.press("f");
+  await expect.poll(fullscreen).toBe(true);
+  await ended();
+  await expect(heading).toHaveText("Next in theater 2");
+  expect(await fullscreen()).toBe(true);
+  await expect(stranger.getByRole("button", { name: "Leave fullscreen" })).toBeVisible();
+});
+
+test("a link's list of videos is on the left, and under the player where that would take from its width", async ({ page, visitor }) => {
+  const chat = [{ at: 0, user: "moss_beard", text: "beside it" }];
+  const titles = Array.from({ length: 30 }, (_, i) => `Listed on the left ${i + 1}`);
+  const ids = titles.map((title) => seedRecording({ title, chat }));
+  const stranger = await visitor.newPage();
+  const boxOf = async (selector: string) => (await stranger.locator(selector).boundingBox())!;
+  const widths: Record<number, number> = {};
+  for (const several of [false, true]) {
+    const items = several ? ids.map((history) => ({ history })) : [{ history: ids[0] }];
+    await stranger.goto(`/share#${await shareToken(page, ids[0], undefined, { items })}`);
+    await expect(stranger.getByText("beside it")).toBeVisible();
+    const list = stranger.locator("section").filter({ has: stranger.getByRole("heading", { name: "Videos" }) });
+    await expect(list).toHaveCount(several ? 1 : 0);
+    for (const [width, height] of [[1920, 1080], [1366, 768], [390, 844]]) {
+      await stranger.setViewportSize({ width, height });
+      const [player, aside] = [await boxOf("[data-player]"), await boxOf("aside")];
+      if (!several) {
+        widths[width] = player.width;
+        continue;
+      }
+      expect(player.width, `at ${width}`).toBe(widths[width]);
+      const listed = (await list.boundingBox())!;
+      if (width === 1920) {
+        expect([listed.x, listed.y + listed.height]).toEqual([0, 1080]);
+        expect(listed.x + listed.width).toBeLessThanOrEqual(player.x);
+      } else {
+        expect(listed.y, `at ${width}`).toBeGreaterThanOrEqual(player.y + player.height);
+        expect(listed.width).toBe(player.width);
+        if (width === 390) expect(aside.y).toBeGreaterThanOrEqual(listed.y + listed.height);
+      }
+    }
+  }
+  // it scrolls on its own, also to the video that plays next
+  await stranger.setViewportSize({ width: 1920, height: 1080 });
+  const [last, before] = [30, 29].map((n) => stranger.getByRole("button", { name: `Listed on the left ${n}` }));
+  await before.click();
+  await expect(before).toHaveAttribute("aria-current", "true");
+  await stranger.getByRole("list").first().evaluate((list) => list.scrollTo(0, 0));
+  await expect(last).not.toBeInViewport();
+  await stranger.locator("video").dispatchEvent("ended");
+  await expect(last).toHaveAttribute("aria-current", "true");
+  await expect(last).toBeInViewport();
+  await expect(stranger.locator("[data-player]")).toBeInViewport({ ratio: 1 });
 });
 
 test("the Share dialog goes with the page it was opened on", async ({ page }) => {

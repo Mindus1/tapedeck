@@ -100,15 +100,16 @@ export function previewSpot(secs: number) {
   return { sheet: Math.floor(frame / perSheet) + 1, col: frame % PREVIEW.tiles, row: Math.floor((frame % perSheet) / PREVIEW.tiles) };
 }
 
-// A preview sheet's address; `version` is the entry's `previews_at`, so sheets made again aren't taken from the cache.
-export const previewUrl = (id: number, version: number, sheet: number) => `/api/history/${id}/previews/${sheet}?v=${version}`;
+// A preview sheet's address. `from` is the recording's or the share link's path in the API, `version` the entry's
+// `previews_at`, so sheets made again aren't taken from the cache.
+export const previewUrl = (from: string, version: number, sheet: number) => `/api${from}/previews/${sheet}?v=${version}`;
 
 // The frame at `secs` as a background that fills a box of any size.
-export function previewBackground(id: number, version: number, secs: number) {
+export function previewBackground(from: string, version: number, secs: number) {
   const { sheet, col, row } = previewSpot(secs);
   const last = PREVIEW.tiles - 1;
   return {
-    backgroundImage: `url(${previewUrl(id, version, sheet)})`,
+    backgroundImage: `url(${previewUrl(from, version, sheet)})`,
     backgroundSize: `${PREVIEW.tiles * 100}% ${PREVIEW.tiles * 100}%`,
     backgroundPosition: `${(col / last) * 100}% ${(row / last) * 100}%`,
   };

@@ -518,7 +518,7 @@ function Slideshow({ h }: { h: HistoryEntry }) {
       key={i}
       aria-hidden
       className={`absolute inset-0 bg-no-repeat transition-opacity duration-200 ${i === shown ? "" : "opacity-0"}`}
-      style={previewBackground(h.id, h.previews_at, secs)}
+      style={previewBackground(`/history/${h.id}`, h.previews_at, secs)}
     />
   ));
 }

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import {
-  byteRange, expect, meAs, mediaSrc, openPlayer, panelOf, PIXEL, recordDialog, recordingAs, searchFinds, seedRecording, shareToken,
+  answerWith, byteRange, expect, meAs, mediaSrc, openPlayer, panelOf, PIXEL, recordDialog, recordingAs, searchFinds, seedRecording, shareToken,
   showTab, test,
 } from "./fixtures";
 
@@ -486,6 +486,7 @@ test("a saved recording plays on once its file was replaced or the server is bac
   const token = await shareToken(page, id);
   // no picture, so its quality has to say that there is none
   await recordingAs(page, id, { quality: "audio_only" });
+  await answerWith(page, "**/api/play/*/info", { quality: "audio_only" });
   let [file, away, asked] = [silence(200), true, 0];
   await page.route("**/media*", (route) => {
     if (route.request().method() === "HEAD") {

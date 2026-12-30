@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { type ReactNode, type RefObject, useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import { api, type Bookmark, type Heatmap, type HistoryDetail } from "../_lib/api";
+import { api, type Bookmark, type Heatmap, type HistoryDetail, type ShareInfo } from "../_lib/api";
 import { clock } from "../_lib/format";
 import { rich, type T, useT } from "../_lib/i18n";
 import {
@@ -28,7 +28,6 @@ import {
 } from "../_lib/player";
 import { useActions } from "./actions";
 import { useBoostAllowed, useLetterKeys } from "./appearance";
-import { downloadUrl, mediaUrl } from "./entry";
 import { useHls } from "./hls-video";
 import { CastIcon, GaugeIcon, PipIcon, SkipIcon, TheaterIcon } from "./icons";
 import {
@@ -73,11 +72,13 @@ const onDevice = (video: Airplay) => (video.remote?.state ?? "disconnected") !==
 
 // The recording's own player: every control a browser's player has, plus theater mode, chapters, gaps, previews
 // and chat activity in the seek bar, the transcript as subtitles drawn here (the same in every browser), mpv's
-// keys, and the way out to mpv on the viewer's computer. A running recording plays its playlist so far.
+// keys, and the way out to mpv on the viewer's computer. A running recording plays its playlist so far. A share link's
+// has all of it that needs no login, as far as the link shows it.
 export function Player({
   h,
-  version,
-  transcriptVersion,
+  from,
+  version = "",
+  transcriptVersion = "",
   videoRef,
   live,
   fromLive,
@@ -85,36 +86,43 @@ export function Player({
   playing,
   poster,
   heat,
-  clip,
+  clip = {},
   onClip,
-  bookmarks,
+  bookmarks = [],
   onBookmark,
   theater,
   onTheater,
   onPosition,
   onPaused,
+  onEnded,
+  onError,
   onLiveFailed,
+  className,
 }: {
-  h: HistoryDetail;
-  version: string; // of a saved file: a trim or split replaces it under the same address, which the browser may have kept
-  transcriptVersion: string; // changes as more of the transcript is there
+  h: HistoryDetail | ShareInfo;
+  from: string; // the recording's or the share link's path in the API
+  version?: string; // of a saved file: a trim or split replaces it under the same address, which the browser may have kept
+  transcriptVersion?: string; // changes as more of the transcript is there
   videoRef: RefObject<HTMLVideoElement | null>;
   live: boolean;
   fromLive: boolean; // join a running recording at its newest part
   start: number; // where it starts unless it joins live: ?t=, or where a saved recording was left
   playing: boolean; // whether a saved one goes on playing: it takes over from another player
-  poster: string | null;
+  poster?: string | null;
   heat: Heatmap | null;
-  clip: Clip;
+  clip?: Clip;
   onClip?: (clip: Clip) => void; // admins mark clips
-  bookmarks: Bookmark[];
+  bookmarks?: Bookmark[];
   // what it resolves to is flashed over the picture: said there when no panel beside it shows the bookmark
   onBookmark?: (at: number) => Promise<string> | void;
   theater: boolean;
   onTheater: (on: boolean) => void;
   onPosition: (secs: number) => void;
-  onPaused: (paused: boolean) => void;
-  onLiveFailed: () => void;
+  onPaused?: (paused: boolean) => void;
+  onEnded?: () => void;
+  onError?: () => void; // a saved video's, which the player itself loads again
+  onLiveFailed?: () => void;
+  className: string; // how tall it may be, outside of theater mode and fullscreen
 }) {
   const { t, lang } = useT();
   const root = useRef<HTMLDivElement>(null);
@@ -125,7 +133,7 @@ export function Player({
   const [range, setRange] = useState({ from: 0, to: 0 });
   const [buffered, setBuffered] = useState<[number, number][]>([]);
   const [canPlay, setCanPlay] = useState(false);
-  usePreviewSheets(h.id, h.previews_at, h.previews, canPlay ? start : null);
+  usePreviewSheets(from, h.previews_at, h.previews, canPlay ? start : null);
   const [pip, setPip] = useState(false);
   const [castable, setCastable] = useState(false);
   const [loop, setLoop] = useState(false);
@@ -151,14 +159,17 @@ export function Player({
   // what the live clock adds to the video's time (runtimeOffset)
   const [clockOffset, setClockOffset] = useState<number | null>(null);
 
-  const mp4 = h.file?.endsWith(".mp4") ?? false;
-  const src = live ? `/api/history/${h.id}/live.m3u8` : mp4 ? `${mediaUrl(h.id)}?v=${version}` : null;
-  const download = h.file ? downloadUrl(h.id) : null;
-  const hls = useHls(videoRef, live ? src : null, fromLive ? -1 : start, onLiveFailed);
-  const transcript = h.transcript && !live ? "ready" : h.job?.kind === "transcribe" && h.job.state !== "failed" ? "making" : null;
+  // null for a share link's: it isn't told where the file is, and has no play link for mpv and other devices
+  const own = "file" in h ? h : null;
+  const mp4 = !own || !!own.file?.endsWith(".mp4");
+  const src = live ? `/api${from}/live.m3u8` : mp4 ? `/api${from}/media${version && `?v=${version}`}` : null;
+  const download = ("file" in h ? h.file : h.download) ? `/api${from}/media?download=true` : null;
+  const hls = useHls(videoRef, live ? src : null, fromLive ? -1 : start, () => onLiveFailed?.());
+  const spoken = "file" in h ? h.transcript : h.subtitles;
+  const transcript = spoken && !live ? "ready" : own?.job?.kind === "transcribe" && own.job.state !== "failed" ? "making" : null;
   const bar = useBar(videoRef, root, src);
   const { failed, playable, prefs, wake, paused, shown, fullscreen } = bar;
-  const subtitlesUrl = transcript === "ready" ? `/api/history/${h.id}/subtitles.vtt?v=${transcriptVersion}` : null;
+  const subtitlesUrl = transcript === "ready" ? `/api${from}/subtitles.vtt?v=${transcriptVersion}` : null;
   const subtitles = prefs.subtitles && transcript === "ready";
   const latency = Math.max(0, range.to - time);
   const atEdge = live && following && latency < LIVE_EDGE;
@@ -175,7 +186,7 @@ export function Player({
     return () => clearInterval(timer);
   }, [watchingLive, videoRef]);
   const behindLive = t("{n} s behind live", { n: shownLatency.toLocaleString(lang, { maximumFractionDigits: 1 }) });
-  const title = h.title || h.display_name;
+  const title = "file" in h ? h.title || h.display_name : h.clip?.name || h.title || h.channel;
   // a device can't reach this computer's own address (`castable` is set in the browser only, so `location` is there)
   const nearby = castable && reachable(location.hostname);
   const castLabel = nearby ? t("Play on another device") : t("Open Tapedeck by its network address to play on another device");
@@ -293,7 +304,7 @@ export function Player({
     if (!video?.videoWidth) return;
     const canvas = Object.assign(document.createElement("canvas"), { width: video.videoWidth, height: video.videoHeight });
     canvas.getContext("2d")?.drawImage(video, 0, 0);
-    const name = screenshotName(h.file, clock(video.currentTime));
+    const name = screenshotName(own?.file ?? null, clock(video.currentTime));
     canvas.toBlob((png) => {
       if (!png) return;
       const href = URL.createObjectURL(png);
@@ -349,26 +360,34 @@ export function Player({
   };
   usePlayerKeys(root, bar, run);
 
-  // picture-in-picture, whether there is a device to cast to (a running recording only where the browser plays its
-  // playlist itself, as it has to for a device), and the way back from one
   useEffect(() => {
-    const video = videoRef.current as Airplay | null;
+    const video = videoRef.current;
     if (!video) return;
     const enter = () => setPip(true);
     const leave = () => setPip(false);
+    video.addEventListener("enterpictureinpicture", enter);
+    video.addEventListener("leavepictureinpicture", leave);
+    return () => {
+      video.removeEventListener("enterpictureinpicture", enter);
+      video.removeEventListener("leavepictureinpicture", leave);
+    };
+  }, [videoRef]);
+
+  // whether there is a device to cast to (a running recording only where the browser plays its playlist itself, as it has
+  // to for a device), and the way back from one
+  const casts = own != null;
+  useEffect(() => {
+    const video = videoRef.current as Airplay | null;
+    if (!video || !casts) return;
     const airplay = (e: Event) => setCastable((e as Event & { availability?: string }).availability === "available");
     const wireless = () => !video.webkitCurrentPlaybackTargetIsWireless && castEnded(video);
     const disconnected = () => castEnded(video);
-    video.addEventListener("enterpictureinpicture", enter);
-    video.addEventListener("leavepictureinpicture", leave);
     video.addEventListener("webkitplaybacktargetavailabilitychanged", airplay);
     video.addEventListener("webkitcurrentplaybacktargetiswirelesschanged", wireless);
     video.remote?.addEventListener("disconnect", disconnected);
     let watch: Promise<number> | undefined;
     if (video.remote && (!live || video.canPlayType("application/vnd.apple.mpegurl"))) watch = video.remote.watchAvailability(setCastable).catch(() => -1);
     return () => {
-      video.removeEventListener("enterpictureinpicture", enter);
-      video.removeEventListener("leavepictureinpicture", leave);
       video.removeEventListener("webkitplaybacktargetavailabilitychanged", airplay);
       video.removeEventListener("webkitcurrentplaybacktargetiswirelesschanged", wireless);
       video.remote?.removeEventListener("disconnect", disconnected);
@@ -376,13 +395,13 @@ export function Player({
         if (id >= 0) video.remote.cancelWatchAvailability(id).catch(() => {});
       });
     };
-  }, [videoRef, live]);
+  }, [videoRef, live, casts]);
 
   const cue = useCue(subtitleTrack, subtitlesUrl, subtitles, pip, time);
 
   // a link players outside the browser can open, also behind a login or a proxy's
   const makePlayLink = () =>
-    api<{ token: string }>(`/history/${h.id}/play-link`, "POST").then(
+    api<{ token: string }>(`${from}/play-link`, "POST").then(
       ({ token }) => setPlayLink({ token, at: Date.now() }),
       // a kept link outlives a failed renewal: it is good for hours, also once the menu has put it away for the new one
       () => setPlayLink(kept ? playLink : null),
@@ -393,14 +412,14 @@ export function Player({
   const stale = () => !kept || playLink == null || Date.now() - playLink.at >= 3600_000;
   const keepLink = useEffectEvent((renew: boolean) => (renew || stale()) && makePlayLink());
   // what can't play here offers mpv right away
-  const linked = (!playable && h.file != null) || kept;
+  const linked = (!playable && own?.file != null) || kept;
   useEffect(() => {
     if (!linked) return;
     keepLink(false);
     // a fresh link now and then, so one copied from a page left open still plays
     const timer = setInterval(() => keepLink(true), 3600_000);
     return () => clearInterval(timer);
-  }, [linked, h.id]);
+  }, [linked, from]);
   const mpvSource: MpvSource | null = playLink == null ? null : {
     media: castSource(location.origin, playLink.token, live),
     start: time,
@@ -415,7 +434,7 @@ export function Player({
     const from = live && seekable.length ? seekable.start(0) : 0;
     setRange((r) => (r.from === from && r.to === to ? r : { from, to }));
     setBuffered(ranges(loaded));
-    if (live && seekable.length) setClockOffset((kept) => runtimeOffset(kept, Date.now() / 1000, to, h.stream_started_at ?? h.started_at));
+    if (live && seekable.length) setClockOffset((kept) => runtimeOffset(kept, Date.now() / 1000, to, own?.stream_started_at ?? h.started_at));
     if (live && fromLive && !started.current && seekable.length) {
       started.current = true;
       video.currentTime = Math.max(from, to - liveTarget.current);
@@ -431,7 +450,7 @@ export function Player({
       tabIndex={-1}
       {...bar.pointing}
       className={`${frame} w-full outline-none ${
-        theater ? "h-full" : "aspect-video max-h-[calc(100dvh-6rem)] rounded-2xl in-[:fullscreen]:h-full in-[:fullscreen]:max-h-none in-[:fullscreen]:rounded-none"
+        theater ? "h-full" : `aspect-video rounded-2xl ${className} in-[:fullscreen]:h-full in-[:fullscreen]:max-h-none in-[:fullscreen]:rounded-none`
       } ${
         !shown && (theater || fullscreen) ? "cursor-none" : ""
       }`}
@@ -439,17 +458,19 @@ export function Player({
       <video
         ref={videoRef}
         src={live ? undefined : (src ?? undefined)}
+        aria-label={title}
         poster={poster ?? undefined}
         preload="metadata"
         playsInline
         onPlay={() => {
           bar.onPlay();
-          onPaused(false);
+          onPaused?.(false);
         }}
         onPause={() => {
           bar.onPause();
-          onPaused(true);
+          onPaused?.(true);
         }}
+        onEnded={onEnded}
         onTimeUpdate={(e) => {
           const video = e.currentTarget;
           if (bar.resume.current) return;
@@ -504,7 +525,10 @@ export function Player({
           const video = e.currentTarget;
           if (casting.current) endCast(video);
           // hls.js sees to its own
-          else if (!hls.current) bar.reload(video, () => onDevice(video));
+          else if (!hls.current) {
+            bar.reload(video, () => onDevice(video));
+            onError?.();
+          }
         }}
         className="absolute inset-0 h-full w-full object-contain"
       >
@@ -522,13 +546,15 @@ export function Player({
           text={
             failed === "missing"
               ? t("The video file isn't there. The drive it's on may not be connected.")
-              : failed
-                ? t("This browser can't play this video's format. Download it, or watch it in mpv.")
-                : t("This file can't be played in the browser. Download it, or watch it in mpv.")
+              : !own
+                ? t("This file can't be played in the browser.")
+                : failed
+                  ? t("This browser can't play this video's format. Download it, or watch it in mpv.")
+                  : t("This file can't be played in the browser. Download it, or watch it in mpv.")
           }
           download={failed === "missing" ? null : download}
         >
-          {failed !== "missing" && mpvSource && <MpvItems source={mpvSource} file={h.file} handler={prefs.mpvHandler} />}
+          {failed !== "missing" && mpvSource && <MpvItems source={mpvSource} file={own?.file ?? null} handler={prefs.mpvHandler} />}
         </Unplayable>
       ) : (
         <Controls
@@ -542,7 +568,7 @@ export function Player({
               chapters={h.chapters}
               gaps={h.gaps}
               login={h.login}
-              previews={{ id: h.id, version: h.previews_at, count: h.previews }}
+              previews={{ from, version: h.previews_at, count: h.previews }}
               heat={heat}
               clip={clip}
               bookmarks={bookmarks}
@@ -600,7 +626,7 @@ export function Player({
           <Gear
             id={menuId}
             onToggle={(e) => {
-              if (e.newState !== "open" || !stale()) return;
+              if (e.newState !== "open" || !own || !stale()) return;
               // no copying an old link while the new one is on its way
               setPlayLink(null);
               makePlayLink();
@@ -612,7 +638,17 @@ export function Player({
               live={live}
               onStart={() => seekTo(range.from)}
               download={mp4 ? download : null}
-              mpv={mpvSource && <MpvItems source={mpvSource} file={h.file} handler={prefs.mpvHandler} onDone={closeMenu} />}
+              mpv={
+                own && (
+                  <>
+                    {mpvSource && <MpvItems source={mpvSource} file={own.file} handler={prefs.mpvHandler} onDone={closeMenu} />}
+                    <label className={`${menuItem} cursor-pointer justify-between`}>
+                      {t("mpv-handler is installed")}
+                      <input type="checkbox" checked={prefs.mpvHandler} onChange={(e) => bar.setPrefs({ mpvHandler: e.target.checked })} className={checkbox} />
+                    </label>
+                  </>
+                )
+              }
               onHelp={() => setHelp(true)}
               close={closeMenu}
             />
@@ -654,42 +690,17 @@ export function Player({
   );
 }
 
-// A file with nothing of a recording around it (a clip, a shared recording): the bar's own controls, with subtitles
-// when there are some. Its radius comes in `className`: it depends on what holds it. In a dialog it takes the focus
+// A file with nothing of a recording around it, a clip in its dialog: the bar's own controls. It takes the focus
 // (`data-autofocus`), so Space plays and pauses instead of pressing the dialog's first button.
-export function BarePlayer({
-  src,
-  title,
-  subtitles,
-  autoPlay,
-  className = "",
-  videoRef: given,
-  onPosition,
-  onEnded,
-  onError,
-}: {
-  src: string;
-  title: string;
-  subtitles?: string;
-  autoPlay?: boolean;
-  className?: string;
-  videoRef?: RefObject<HTMLVideoElement | null>; // for what is beside it, which follows it (`onPosition`) and moves it
-  onPosition?: (secs: number) => void;
-  onEnded?: () => void;
-  onError?: () => void;
-}) {
+export function BarePlayer({ src, title }: { src: string; title: string }) {
   const { t } = useT();
-  const own = useRef<HTMLVideoElement>(null);
-  const videoRef = given ?? own;
+  const videoRef = useRef<HTMLVideoElement>(null);
   const root = useRef<HTMLDivElement>(null);
-  const track = useRef<HTMLTrackElement>(null);
   const menuId = useId();
   const [time, setTime] = useState(0);
   const [length, setLength] = useState(0);
   const [buffered, setBuffered] = useState<[number, number][]>([]);
   const bar = useBar(videoRef, root, src);
-  const captions = !!subtitles && bar.prefs.subtitles;
-  const cue = useCue(track, subtitles ?? null, captions, false, time);
 
   const current = () => videoRef.current?.currentTime ?? time;
   const seekTo = (secs: number) => {
@@ -708,7 +719,7 @@ export function BarePlayer({
   usePlayerKeys(
     root,
     bar,
-    (shortcut, key) => bar.playable && bar.shortcut(shortcut, key, { seekTo, current, jump, from: 0, to: length, toggleFullscreen, subtitles: !!subtitles }),
+    (shortcut, key) => bar.playable && bar.shortcut(shortcut, key, { seekTo, current, jump, from: 0, to: length, toggleFullscreen, subtitles: false }),
   );
 
   const update = (video: HTMLVideoElement) => {
@@ -723,13 +734,13 @@ export function BarePlayer({
       data-autofocus
       tabIndex={-1}
       {...bar.pointing}
-      className={`${frame} aspect-video w-full outline-none ${className} ${!bar.shown && bar.fullscreen ? "cursor-none" : ""}`}
+      className={`${frame} aspect-video w-full rounded-xl outline-none ${!bar.shown && bar.fullscreen ? "cursor-none" : ""}`}
     >
       <video
         ref={videoRef}
         src={src}
         aria-label={title}
-        autoPlay={autoPlay}
+        autoPlay
         preload="metadata"
         playsInline
         onPlay={bar.onPlay}
@@ -737,10 +748,8 @@ export function BarePlayer({
         onTimeUpdate={(e) => {
           if (bar.resume.current) return;
           setTime(e.currentTarget.currentTime);
-          onPosition?.(e.currentTarget.currentTime);
           update(e.currentTarget);
         }}
-        onEnded={onEnded}
         onLoadedMetadata={(e) => {
           bar.goOn(e.currentTarget);
           update(e.currentTarget);
@@ -751,20 +760,14 @@ export function BarePlayer({
         onPlaying={() => bar.setWaiting(false)}
         onSeeked={() => bar.setWaiting(false)}
         onCanPlay={() => bar.setWaiting(false)}
-        onError={(e) => {
-          bar.reload(e.currentTarget);
-          onError?.();
-        }}
+        onError={(e) => bar.reload(e.currentTarget)}
         className="absolute inset-0 h-full w-full object-contain"
-      >
-        {subtitles && <track ref={track} kind="subtitles" src={subtitles} label={t("Transcript")} />}
-      </video>
+      />
       {!bar.playable ? (
         <Unplayable text={bar.failed === "missing" ? t("The video file isn't there. The drive it's on may not be connected.") : t("This file can't be played in the browser.")} />
       ) : (
         <>
           <Surface bar={bar} onJump={jump} onFullscreen={toggleFullscreen} />
-          <Cue text={cue} raised={bar.shown} size={bar.prefs.size} />
           <Flash note={bar.flash} />
           <PlayState paused={bar.paused} waiting={bar.waiting} onPlay={bar.togglePlay} />
           <Controls bar={bar} seek={<SeekBar from={0} to={length} position={time} buffered={buffered} onSeek={seekTo} />}>
@@ -775,10 +778,8 @@ export function BarePlayer({
               <Elapsed time={time} length={length} />
             </TimeLine>
             <span className="flex-1" />
-            {subtitles && <CaptionsButton bar={bar} on={captions} ready />}
             <Gear id={menuId}>
               <SpeedSetting bar={bar} />
-              {subtitles && <SubtitleSettings bar={bar} />}
             </Gear>
             <FullscreenButton bar={bar} onClick={toggleFullscreen} />
           </Controls>
@@ -921,36 +922,33 @@ function SettingsMenu({
 }) {
   const { t } = useT();
   const letters = useLetterKeys();
-  const { prefs, setPrefs } = bar;
   return (
     <>
       <SpeedSetting bar={bar} />
       {transcript === "ready" && <SubtitleSettings bar={bar} />}
       {transcript === "making" && <p className="border-t border-border px-3 py-2 text-sm text-muted">{t("Transcript not ready yet")}</p>}
-      <div className="border-t border-border pt-1">
-        {live && (
-          <button
-            type="button"
-            className={menuItem}
-            onClick={() => {
-              onStart();
-              close();
-            }}
-          >
-            {t("Watch from the start")}
-          </button>
-        )}
-        {download && (
-          <a href={download} download className={menuItem} onClick={close}>
-            {t("Download")}
-          </a>
-        )}
-        {mpv}
-        <label className={`${menuItem} cursor-pointer justify-between`}>
-          {t("mpv-handler is installed")}
-          <input type="checkbox" checked={prefs.mpvHandler} onChange={(e) => setPrefs({ mpvHandler: e.target.checked })} className={checkbox} />
-        </label>
-      </div>
+      {(live || download || mpv) && (
+        <div className="border-t border-border pt-1">
+          {live && (
+            <button
+              type="button"
+              className={menuItem}
+              onClick={() => {
+                onStart();
+                close();
+              }}
+            >
+              {t("Watch from the start")}
+            </button>
+          )}
+          {download && (
+            <a href={download} download className={menuItem} onClick={close}>
+              {t("Download")}
+            </a>
+          )}
+          {mpv}
+        </div>
+      )}
       <div className="border-t border-border pt-1">
         <button
           type="button"

@@ -226,7 +226,7 @@ export function ClipDialog({ clip, src, onClose }: { clip: Clip; src: string; on
         <h2 className="min-w-0 truncate font-medium">{clipTitle(clip)}</h2>
         <DialogClose />
       </div>
-      <BarePlayer src={src} title={clipTitle(clip)} autoPlay className="rounded-xl" />
+      <BarePlayer src={src} title={clipTitle(clip)} />
     </Dialog>
   );
 }
@@ -448,14 +448,16 @@ export function ViewersAndGaps({
 // The moments chat was busiest, to jump between: a list like the chapters', each row led by the frame it starts on once
 // the recording has its preview sheets. `onClip` puts one into the clip bar.
 export function Highlights({
+  from,
   highlights,
   recording,
   position,
   onSeek,
   onClip,
 }: {
+  from: string; // the recording's or the share link's path in the API
   highlights: Highlight[];
-  recording: Pick<HistoryDetail, "id" | "previews" | "previews_at">;
+  recording: Pick<HistoryDetail, "previews" | "previews_at">;
   position: number;
   onSeek?: (secs: number) => void;
   onClip?: (highlight: Highlight) => void;
@@ -486,7 +488,7 @@ export function Highlights({
                   <span
                     aria-hidden
                     className={`aspect-video w-24 shrink-0 rounded-md bg-raised ${imageEdge}`}
-                    style={previewSpot(x.at).sheet <= recording.previews ? previewBackground(recording.id, recording.previews_at, x.at) : undefined}
+                    style={previewSpot(x.at).sheet <= recording.previews ? previewBackground(from, recording.previews_at, x.at) : undefined}
                   />
                 )}
                 {/* beside a frame the time stands over the line; without one the row is a chapter's */}
