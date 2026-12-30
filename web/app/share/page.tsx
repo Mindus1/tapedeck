@@ -304,15 +304,18 @@ function Playlist({ items, item, hidden, onPick }: ShareInfo & { hidden: boolean
               type="button"
               aria-current={i.id === item || undefined}
               onClick={() => onPick(i.id)}
-              className={`flex w-full items-baseline gap-3 rounded-lg px-3 py-2 text-left ${i.id === item ? "bg-accent-soft" : "hover:bg-raised"}`}
+              className={`block w-full rounded-lg px-3 py-2 text-left ${i.id === item ? "bg-accent-soft" : "hover:bg-raised"}`}
             >
-              <span className="min-w-0 flex-1">
-                <span className="line-clamp-2 text-sm wrap-anywhere">{i.clip?.name || i.title || t("Untitled stream")}</span>
-                <span className="block text-xs text-muted">
-                  {i.channel} · {dateTime(i.started_at, lang)}
+              <span className="line-clamp-2 text-sm wrap-anywhere">{i.clip?.name || i.title || t("Untitled stream")}</span>
+              <span className="flex justify-between gap-3 text-xs text-muted">
+                {/* the sidebar has no room for both in a line */}
+                <span className="min-w-0 wrap-anywhere">
+                  {i.channel}
+                  <span className="3xl:hidden"> · </span>
+                  <span className="3xl:block">{dateTime(i.started_at, lang)}</span>
                 </span>
+                {i.length != null && <span className="shrink-0">{duration(i.length)}</span>}
               </span>
-              {i.length != null && <span className="shrink-0 text-xs text-muted">{duration(i.length)}</span>}
             </button>
           </li>
         ))}
