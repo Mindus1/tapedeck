@@ -137,9 +137,15 @@ A recording looks the same on Now, in the Library and on a channel's page. Its t
 
 Below it: the title (two lines at most), then channel · date · quality · size, its service's mark in the top right corner, and the "⋯" menu in the bottom right one, below the mark. A page leaves out only what it says already: the channel on its own page, and the service too unless the channel has simulcast twins; the day under a heading that is that day. A running recording's card opens it live; its menu has From the start, Open channel, Skip the missed parts while it fetches them, Stop, and Stop and remove schedule. The Now page shows a single running recording as one wide card, the same thumbnail beside its details and buttons, the service's mark beside its menu.
 
+## A shared video
+
+The share page is outside the app and has the watch page's player and panels. A link's list of videos is its navigation: from `3xl` (120rem) on it is where the app has its sidebar, as wide and as tall, with the name at its top. That is the first width at which it takes nothing from the player beside it. In a narrower window it is right under the player, before the panels.
+
 ## The seek bar
 
 Inside the bar, a chapter boundary is a dark line (`black/70`) and a gap a 3 px mark (or its length) in `ok`, `warn` or `danger`. A bookmark is an `accent` tick edged in the boundaries' `black/70` and taller than the bar, so it shows over the played part too and isn't taken for a boundary; within 6 px of it, the tooltip adds its note under the time.
+
+Above the bar, the chat's activity is a row of `fg/15` columns, with a highlight's in `accent`. A share link that has the highlights without the chat shows only those, all of one height: the link doesn't tell how busy the chat was.
 
 In a player narrower than 640 px (a phone's, or a tablet's beside the sidebar) the buttons take the whole row under the bar, so the time is a chip above it.
 
