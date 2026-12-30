@@ -71,6 +71,9 @@ jobs:
         with:
           inputs: .github docs/examples/catalog/.github
           advanced-security: false
+      - name: Follow Furēmu
+        # The design system and handbook of all apps, as it is now and not as it was once, so this isn't pinned.
+        run: curl -fsSL --retry 3 https://raw.githubusercontent.com/Mindus1/furemu/main/tools/follows.py | python3 -
       - name: Every pinned version is where the weekly check looks for it
         run: python3 scripts/pinned-versions.py --check
 

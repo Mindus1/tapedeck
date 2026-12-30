@@ -4,7 +4,8 @@ recordings/
 *.db
 
 # local tool config
-.claude/
+.claude/*
+!.claude/settings.json
 
 # local deployment settings (port, paths)
 .env
