@@ -355,14 +355,14 @@ test.describe("a screen reader", () => {
     const today = new Date();
     const at = Math.floor(today.getTime() / 1000) - 60;
     await page.route("**/api/history?limit=500*", (route) =>
-      route.fulfill({ json: [{ id: 1, display_name: "Vexa", title: "Gone wrong", status: "failed", started_at: at }, { id: 2, display_name: "Emi", title: "Fine", status: "done", started_at: at }] }),
+      route.fulfill({ json: [{ id: 1, login: "vexa", display_name: "Vexa", title: "Gone wrong", status: "failed", started_at: at }, { id: 2, login: "emi", display_name: "Emi", title: "Fine", status: "done", started_at: at }] }),
     );
     await stubChannels(page, schedule("anna", "Anna", 1, [], { kind: "planned", plan: { dates: [], weekly: null, monthly: null } }));
     await page.route("**/api/plan/days", (route) => route.fulfill({ json: [new Date().toLocaleDateString("sv")] }));
     await page.goto("/calendar");
     await expect(page.getByRole("link", { name: /^Failed ?Vexa/ })).toBeVisible();
     await expect(page.getByRole("link", { name: /^Emi/ })).toBeVisible();
-    await expect(page.getByText("Anna planned")).toBeVisible();
+    await expect(page.getByText("Anna Twitch planned")).toBeVisible();
     await expect(page.locator("[aria-current=date]")).toContainText(today.toLocaleDateString("en-GB", { dateStyle: "full" }));
   });
 

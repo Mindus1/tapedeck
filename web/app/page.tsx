@@ -10,7 +10,7 @@ import { type ChannelGroup, groupSchedules, resumeSchedule, ScheduleChip } from 
 import { FailingServices } from "./_components/settings-overview";
 import { Setup } from "./_components/setup";
 import { useShell } from "./_components/shell";
-import { ActionButton, Avatar, button, ChannelLink, Empty, link, LiveDot, Menu, Notice, PageTitle, panel, rows, RowsSkeleton, Section, Skeleton } from "./_components/ui";
+import { ActionButton, Avatar, button, ChannelLink, Empty, link, LiveDot, Menu, Notice, PageTitle, panel, rows, RowsSkeleton, Section, ServiceIcons, Skeleton } from "./_components/ui";
 import { type Activity, type Announced, api, type HistoryEntry, type NowLayout, type Recording, type Schedule, type Usual } from "./_lib/api";
 import { announcedText, channelHref, clock, dayLabel, duration, isoDate, liveHref, size, usualText, watchHref } from "./_lib/format";
 import { useT } from "./_lib/i18n";
@@ -194,7 +194,7 @@ function LiveCard({ r }: { r: Recording }) {
       {/* min-w-0: a long title, kept on one line, would otherwise squeeze the preview beside it */}
       <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 lg:p-6">
         <div className="flex items-center gap-3">
-          <Avatar src={r.profile_image_url} name={r.display_name} login={r.login} live className="size-9 text-sm" />
+          <Avatar src={r.profile_image_url} name={r.display_name} live className="size-9 text-sm" />
           <div className="min-w-0 flex-1">
             <p className="flex items-baseline gap-1.5 text-sm">
               <span className="max-w-3/4 shrink-0 truncate" title={r.display_name}>
@@ -206,6 +206,7 @@ function LiveCard({ r }: { r: Recording }) {
               {r.title || t("Untitled stream")}
             </p>
           </div>
+          <ServiceIcons login={r.login} />
           <Menu
             label={t("More for {name}", { name: r.display_name })}
             items={[
