@@ -28,15 +28,15 @@ function removing(n: number, t: T) {
 }
 
 // The services that aren't built in: what is installed, what the catalogs have, and the catalogs. The page asks them when
-// the section opens and after a change; once a day the server does, for updates.
-export function ExtensionsSection({ extensions: { installed, broken, catalogs } }: { extensions: Extensions }) {
+// the section opens and after a change; once a day the server does, for updates, and says when a catalog's key has changed.
+export function ExtensionsSection({ extensions: { installed, broken, catalogs, changed } }: { extensions: Extensions }) {
   const { channels } = useShell();
   const { act } = useActions();
   const { forget } = useSettingsDraft();
   const { t, lang } = useT();
   // by address, each once it has answered: one that takes long holds up no other
   const [shelves, setShelves] = useState<Record<string, Shelf>>({});
-  const state = JSON.stringify([catalogs, installed.map((e) => [e.id, e.version])]);
+  const state = JSON.stringify([catalogs, installed.map((e) => [e.id, e.version]), changed]);
   useEffect(() => {
     let current = true;
     const [addresses] = JSON.parse(state) as [string[]];

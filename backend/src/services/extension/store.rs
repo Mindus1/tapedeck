@@ -57,6 +57,7 @@ const CATALOG_MAX: usize = 1024 * 1024;
 const PROGRAM_MAX: usize = 100 * 1024 * 1024;
 
 const NOT_LISTED: &str = "This catalog isn't on the list";
+const KEY_CHANGED: &str = "The catalog's key changed meanwhile: look at it again";
 const NEWER_TAPEDECK: &str = "It needs a newer Tapedeck";
 const NOT_A_CATALOG: &str = "Enter the address of a GitHub repository or of a catalog's file, beginning with https://";
 
@@ -449,6 +450,7 @@ fn take_note(s: &St, address: &str, found: &Checked, quiet: bool) -> Result<(), 
     if found.state == State::Changed {
         if !quiet && warned.as_deref() != Some(key) {
             set_for(s, WARNED, address, Some(key))?;
+            s.changed("services");
             let text = if key.is_empty() {
                 format!("{called} has no key any more. Nothing is installed from it until you accept that under Settings › Extensions.")
             } else {
@@ -462,6 +464,7 @@ fn take_note(s: &St, address: &str, found: &Checked, quiet: bool) -> Result<(), 
     }
     if warned.is_some() {
         set_for(s, WARNED, address, None)?;
+        s.changed("services");
     }
     if found.key == found.known {
         return Ok(());
@@ -482,6 +485,20 @@ pub async fn meet(s: &St, address: &str, named: Option<&str>) -> Result<(), Stri
     read(s, address, named, true).await.map(|_| ())
 }
 
+/// The catalogs on the list whose changed key was warned of and isn't accepted yet.
+pub fn changed(s: &St) -> Vec<String> {
+    by_address(s, WARNED).into_keys().filter(|address| listed(s, address)).collect()
+}
+
+/// Whether a catalog still counts with the key that a version of it was checked with. While that was loaded or tried out, it may
+/// have turned out to have another one, or an admin may have accepted another.
+fn still_counts(s: &St, address: &str, key: Option<&str>) -> bool {
+    let _alone = s.extensions.keys.lock().unwrap();
+    let built_in = built_in(address);
+    let known = by_address(s, KEYS).remove(&slot(address, built_in)).or(built_in.map(Into::into)).filter(|key| !key.is_empty());
+    known.as_deref() == key && !by_address(s, WARNED).contains_key(address)
+}
+
 /// Goes by the key a catalog has now, or by none, from here on. An admin has compared the one that was `shown`, so if it has yet
 /// another one by now, that isn't it.
 pub async fn accept(s: &St, address: &str, shown: Option<&str>) -> Result<(), String> {
@@ -494,6 +511,7 @@ pub async fn accept(s: &St, address: &str, shown: Option<&str>) -> Result<(), St
     }
     let _alone = s.extensions.keys.lock().unwrap();
     set_for(s, KEYS, &slot(address, built_in(address)), Some(shown.unwrap_or_default()))?;
+    set_for(s, WARNED, address, None)?;
     info!("extension catalog {}: accepted {}", without_secrets(address), shown.unwrap_or("that it has no key"));
     Ok(())
 }
@@ -620,6 +638,10 @@ pub async fn install(s: &St, catalog: &str, id: &str) -> Result<(), String> {
     }
     let into = folder(&s.config_dir).join(id).join(&release.version);
     download(&release, &into).await?;
+    if !still_counts(s, catalog, found.key.as_deref()) {
+        let _ = tokio::fs::remove_dir_all(&into).await;
+        return Err(KEY_CHANGED.into());
+    }
     put(s, catalog, &into, release.version, manifest).await
 }
 
@@ -718,8 +740,8 @@ async fn check(s: &St, wait: i64) {
     let installed = s.extensions.all();
     let addresses: BTreeSet<String> = installed.iter().filter_map(|program| updates_from(s, program)).collect();
     for address in addresses {
-        let offers = match read(s, &address, None, false).await {
-            Ok(found) => found.offers,
+        let Checked { offers, key, .. } = match read(s, &address, None, false).await {
+            Ok(found) => found,
             Err(why) => {
                 warn!("looking for updates of extensions in {}: {why}", without_secrets(&address));
                 continue;
@@ -728,7 +750,7 @@ async fn check(s: &St, wait: i64) {
         for id in installed.iter().filter(|program| program.catalog.as_ref() == Some(&address)).map(|program| &program.manifest.id) {
             let offer = offers.iter().find(|offer| offer.id == *id);
             // called off, it is looked at again as things are then, after what someone changed by hand
-            while !update(s, &address, id, offer, wait).await {}
+            while !update(s, &address, id, offer, key.as_deref(), wait).await {}
         }
     }
 }
@@ -751,11 +773,12 @@ fn first_seen(s: &St, id: &str, release: &Release) -> i64 {
 /// Tells once of a version that is newer than the installed one, or installs it where that is switched on and it is known for
 /// `wait` seconds. One that doesn't work never takes the installed one's place, and one that asks for something new waits for
 /// someone to look at it. `false` if it was called off.
-async fn update(s: &St, address: &str, id: &str, offer: Option<&Offer>, wait: i64) -> bool {
+async fn update(s: &St, address: &str, id: &str, offer: Option<&Offer>, key: Option<&str>, wait: i64) -> bool {
     let _alone = s.extensions.changing.lock().await;
     // as it is by now: it may have been updated or removed by hand, or its catalog taken off the list
     let Some(program) = s.extensions.of(id).filter(|program| updates_from(s, program).as_deref() == Some(address)) else { return true };
     let found = format!("{FOUND}{id}");
+    let offer = offer.filter(|_| still_counts(s, address, key));
     let newest = offer.and_then(|offer| offer.newest().ok()).filter(|(release, _)| newer(&program.version, &release.version));
     let Some((release, manifest)) = newest else {
         let _ = s.set_setting(&found, "");
@@ -767,7 +790,7 @@ async fn update(s: &St, address: &str, id: &str, offer: Option<&Offer>, wait: i6
     let as_before = fits(s, address, &manifest).is_ok() && manifest.settings.iter().all(has);
     let waited = first_seen(s, id, &release) + wait <= crate::now();
     if trusted(s, &program) && as_before && waited && failed.as_ref() != Some(version) {
-        match install_itself(s, address, &program, &release, manifest).await {
+        match install_itself(s, address, key, &program, &release, manifest).await {
             Ok(()) => {
                 s.activity("tools", "", None, format!("Updated {name} from {before} to {version}"));
                 return true;
@@ -800,22 +823,32 @@ pub(super) enum Stopped {
 }
 
 /// Downloads a version, tries it out and has it take the place of `program`, for as long as that is allowed.
-async fn install_itself(s: &St, address: &str, program: &Program, release: &Release, manifest: Manifest) -> Result<(), Stopped> {
+async fn install_itself(
+    s: &St,
+    address: &str,
+    key: Option<&str>,
+    program: &Program,
+    release: &Release,
+    manifest: Manifest,
+) -> Result<(), Stopped> {
     let (id, version) = (&program.manifest.id, &release.version);
     let dir = folder(&s.config_dir).join(id);
     let into = dir.join(version);
     let trying = format!("{TRYING}{id}");
+    let counts = || if still_counts(s, address, key) { Ok(()) } else { Err(Stopped::NotNow(KEY_CHANGED.into())) };
     let checked = async {
         tokio::select! {
             () = called_off(s, program) => return Err(Stopped::CalledOff),
             fetched = download(release, &into) => fetched.map_err(Stopped::NotNow)?,
         }
+        counts()?;
         // noted first: a version that takes Tapedeck down with it is known by that at the next start (`went_down`)
         s.set_setting(&trying, version).map_err(|e| Stopped::NotNow(e.to_string()))?;
         let installed = Installed { version: version.clone(), catalog: None, manifest: manifest.clone() };
         let works = program_of(s, &dir, installed).works(s, called_off(s, program)).await;
         let _ = s.set_setting(&trying, "");
         works?;
+        counts()?;
         if trusted(s, program) { Ok(()) } else { Err(Stopped::CalledOff) }
     };
     if let Err(why) = checked.await {
@@ -1384,6 +1417,45 @@ mod tests {
         publish(&second, json!([]), "1.4.0");
         assert_eq!(look(&s, &address).await.state, Some(State::Signed));
         assert_eq!(told(&s)[6..], [format!("catalog_key: Remembered the key of {address}: {}", second.key())]);
+    }
+
+    #[tokio::test]
+    async fn a_key_that_changes_while_a_version_is_loaded_stops_it() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let [first, second] = std::array::from_fn(|_| Author::new());
+        let release = first.signs("echo8", server.release("echo8", "1.0.0", "x"));
+        let publish = |author: &Author| {
+            let extensions = json!([{ "id": "echo8", "versions": [release] }]);
+            server.put("/catalog.json", json!({ "name": "Tests", "key": author.key(), "extensions": extensions }).to_string());
+        };
+        let address = server.list(&s, json!([]));
+        publish(&first);
+        look(&s, &address).await;
+        let key = Some(first.key());
+        assert!(still_counts(&s, &address, key.as_deref()) && !still_counts(&s, &address, None));
+
+        // the program is loaded from a server that has the catalog looked at in between
+        let program = {
+            let (s, server, address, second) = (s.clone(), server.clone(), address.clone(), second.key());
+            axum::routing::get(move || async move {
+                server.put("/catalog.json", json!({ "name": "Tests", "key": second }).to_string());
+                assert_eq!(look(&s, &address).await.state, Some(State::Changed));
+                "x"
+            })
+        };
+        let elsewhere = crate::test_serve(axum::Router::new().route("/program", program)).await;
+        let mut slow = release.clone();
+        slow["files"]["any"]["url"] = json!(format!("{elsewhere}/program"));
+        let extensions = json!([{ "id": "echo8", "versions": [slow] }]);
+        server.put("/catalog.json", json!({ "name": "Tests", "key": first.key(), "extensions": extensions }).to_string());
+        assert_eq!(install(&s, &address, "echo8").await.unwrap_err(), KEY_CHANGED);
+        assert!(s.extensions.of("echo8").is_none() && !folder(&s.config_dir).join("echo8/1.0.0").exists());
+        assert_eq!(changed(&s), std::slice::from_ref(&address));
+
+        // what was checked with the old key doesn't count once another is accepted either
+        super::accept(&s, &address, Some(&second.key())).await.unwrap();
+        assert!(changed(&s).is_empty() && !still_counts(&s, &address, key.as_deref()));
+        assert!(still_counts(&s, &address, Some(&second.key())));
     }
 
     #[tokio::test]

@@ -160,8 +160,11 @@ test("a signed catalog installs nothing once its key has changed, until that is 
   await panelOf(page, "Available").getByRole("button", { name: "Install" }).click();
   await expect(page.getByText("Demo installed")).toBeVisible();
 
+  // found by the daily look, say: known when the page opens, so it asks the catalog once
+  const lookedAt = () => page.request.post("/api/extensions/available", { data: { address: shop.address } });
   shop.publish("1.1.0");
   shop.signedBy(bea);
+  await lookedAt();
   await page.reload();
   const installed = panelOf(page, "Installed");
   await expect(row.getByRole("alert")).toContainText("This catalog has another key than before");
@@ -185,14 +188,15 @@ test("a signed catalog installs nothing once its key has changed, until that is 
   await installed.getByRole("button", { name: "Update to 1.1.0" }).click();
   await expect(page.getByText("Demo updated to 1.1.0")).toBeVisible();
 
+  // or while the page is open
   shop.signedBy(null);
-  await page.reload();
+  await lookedAt();
   await expect(row.getByRole("alert")).toContainText("This catalog was signed and isn't any more");
   await accept("Accept without a key: Try-outs");
   await expect(row.getByText("1 extension · Not signed")).toBeVisible();
   await page.goto("/activity");
   // once for each key
-  await expect(page.getByText("has another key, which isn't signed with the one before", { exact: false })).toHaveCount(2);
+  await expect(page.getByText(`${shop.address} has another key, which isn't signed with the one before`, { exact: false })).toHaveCount(2);
   shop.close();
 });
 

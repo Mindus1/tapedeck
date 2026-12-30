@@ -1812,6 +1812,7 @@ const de: Record<string, string> = {
   "The key can't be read": "Der Schlüssel ist nicht lesbar",
   "The catalog doesn't have the key that is named in its address": "Der Katalog hat nicht den Schlüssel, der in seiner Adresse steht",
   "The catalog has another key by now: compare it again": "Der Katalog hat inzwischen einen anderen Schlüssel: Vergleiche ihn noch einmal",
+  "The catalog's key changed meanwhile: look at it again": "Der Schlüssel des Katalogs hat sich inzwischen geändert: Sieh ihn dir noch einmal an",
   "The catalog's key has changed: accept the new one first": "Der Schlüssel des Katalogs hat sich geändert: Nimm erst den neuen an",
   "It has no version that is signed with the catalog's key": "Hat keine Version, die mit dem Schlüssel des Katalogs signiert ist",
   "The catalog only has an older version: {version}": "Der Katalog hat nur eine ältere Version: {version}",

@@ -45,6 +45,8 @@ pub(super) struct ExtensionsOut {
     broken: Vec<Broken>,
     /// The catalogs' addresses.
     catalogs: Vec<String>,
+    /// Those of them whose key has changed, which nobody accepted yet.
+    changed: Vec<String>,
 }
 
 /// The proxy as Settings shows it: with `****` for its password, which stays write-only like the other secrets.
@@ -108,7 +110,7 @@ fn out(s: &St, program: &Program) -> ExtensionOut {
 pub(super) async fn list_extensions(State(s): State<St>) -> Json<ExtensionsOut> {
     let broken = s.extensions.broken.lock().unwrap().iter().map(|(id, why)| Broken { id: id.clone(), why: why.clone() }).collect();
     let installed = s.extensions.all().iter().map(|program| out(&s, program)).collect();
-    Json(ExtensionsOut { installed, broken, catalogs: store::catalogs(&s) })
+    Json(ExtensionsOut { installed, broken, catalogs: store::catalogs(&s), changed: store::changed(&s) })
 }
 
 #[derive(Deserialize)]

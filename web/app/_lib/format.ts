@@ -551,6 +551,7 @@ const SERVER_TEXTS = [
   "The catalog doesn't have the key that is named in its address",
   "The catalog has another key by now: compare it again",
   "The catalog's key has changed: accept the new one first",
+  "The catalog's key changed meanwhile: look at it again",
   "It has no version that is signed with the catalog's key",
   "The catalog only has an older version: {version}",
   "The catalog doesn't have it any more",

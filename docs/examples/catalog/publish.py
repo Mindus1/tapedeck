@@ -43,7 +43,7 @@ FOR_KEY = "tapedeck-key-v1"
 def publish(version, address, folder, key=None):
     if not re.fullmatch(r"\d+(\.\d+)*", version):
         sys.exit(f"{version!r} is no version: use numbers with dots, such as 1.2.0")
-    catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+    catalog = read()
     manifest = json.loads(Path("manifest.json").read_text(encoding="utf-8"))
     if "key" in catalog and not key:
         sys.exit(f"{CATALOG} has a key, so this version has to be signed: name the key's file, too")
@@ -73,7 +73,7 @@ def publish(version, address, folder, key=None):
 
 
 def sign_listed(key):
-    catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+    catalog = read()
     if catalog.get("key", public(key)) != public(key):
         sys.exit(f"{CATALOG} has another key than {key}: sign the change first, with change-key")
     versions = [(extension["id"], version) for extension in catalog["extensions"] for version in extension["versions"]]
@@ -129,7 +129,7 @@ def new_key(key):
 
 
 def change_key(old, new):
-    catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+    catalog = read()
     if catalog.get("key") != public(old):
         sys.exit(f"{CATALOG} isn't signed with {old}: its key is {catalog.get('key')}")
     if public(new) == public(old):
@@ -144,6 +144,14 @@ def change_key(old, new):
         version["signature"] = sign(new, FOR_VERSION, version["signed"])
     step = {"key": public(new), "signed_by": public(old), "signature": sign(old, FOR_KEY, public(new))}
     save({**catalog, "key": public(new), "key_history": catalog.get("key_history", []) + [step]})
+
+
+def read():
+    catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+    # to Tapedeck, a key that is null is none
+    if catalog.get("key") is None:
+        catalog.pop("key", None)
+    return catalog
 
 
 def save(catalog):
