@@ -1,7 +1,7 @@
 // System tests: the login, viewers and share links.
 import type { Page, Route } from "@playwright/test";
 import {
-  answerWith, confirm, expect, job, meAs, menuOf, nextFrame, panelOf, PIXEL, schedule, seedClip, seedRecording, shareToken, stubChannels, test,
+  answerWith, confirm, expect, forgetRecording, job, meAs, menuOf, nextFrame, byteRange, panelOf, PIXEL, sample, schedule, seedClip, seedRecording, shareToken, stubChannels, test,
 } from "./fixtures";
 import { SHARE_BOXES } from "../../app/_lib/shares";
 
@@ -392,7 +392,7 @@ test("the player of a shared video stays as it is when its chat comes later", as
 });
 
 // a link's first video as the server tells it, with `change` over it
-const infoAs = (page: Page, change: object) => answerWith(page, "**/api/play/*/info", change);
+const infoAs = (page: Page, change: object | (() => object)) => answerWith(page, "**/api/play/*/info", change);
 
 test("the player of a shared video has what the link shows in its seek bar, with previews", async ({ page, visitor }) => {
   const id = seedRecording({ title: "Shown in the bar", previews: 1 });
@@ -602,9 +602,9 @@ test("a running recording is shared from its menu, on its own and with a saved o
 
   // the list says so too, and the search for more finds running ones
   await page.goto("/shares");
-  const row = page.getByRole("main").getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Edit: .+ and 1 more$/ }) });
-  await expect(row.getByRole("listitem").filter({ hasText: "Still going" })).toContainText("Recording");
-  await row.getByRole("button", { name: /^Edit: / }).click();
+  const both = page.getByRole("main").getByRole("listitem").filter({ hasText: "Still going" }).filter({ has: page.getByRole("button", { name: /^Edit: .+ and 1 more$/ }) });
+  await expect(both.getByRole("listitem").filter({ hasText: "Still going" })).toContainText("Recording");
+  await both.getByRole("button", { name: /^Edit: / }).click();
   const edit = page.getByRole("dialog", { name: "Edit link" });
   const affects = edit.getByText("a slow upload affects all of them", { exact: false });
   await expect(affects).toBeVisible();
@@ -613,6 +613,164 @@ test("a running recording is shared from its menu, on its own and with a saved o
   await edit.getByRole("textbox", { name: "Add a recording" }).fill("still");
   await edit.getByRole("button", { name: "Add: Still going" }).click();
   await expect(affects).toBeVisible();
+
+  // and so does its page
+  await page.goto(`/watch?id=${id}`);
+  await expect((await menuOf(page)).getByText("Share links (2)…")).toBeVisible();
+});
+
+// The playlist a shared running recording plays from: the sample's 40 s, or the first `state.segments` of its 4 s segments;
+// with `state.ended` its last ones, and with `state.gone` it was joined and its parts are gone.
+async function sharedLive(page: Page) {
+  const state = { segments: 10, ended: false, gone: false };
+  await page.route("**/api/play/*/live.m3u8*", (route) => {
+    if (state.gone) return route.fulfill({ status: 404, body: "Not being recorded" });
+    const lines = sample("live.m3u8").toString().trimEnd().split(/\r?\n/);
+    const body = [...lines.slice(0, 6 + state.segments * 3), state.ended ? "#EXT-X-ENDLIST" : "# more to come", ""].join("\n");
+    return route.fulfill({ contentType: "application/vnd.apple.mpegurl", body });
+  });
+  await page.route("**/api/play/*/live.mp4", (route) => route.fulfill(byteRange(route.request().headers().range, sample("live.mp4"), "video/mp4")));
+  return state;
+}
+const playedTo = (page: Page) => page.locator("video").evaluate((v: HTMLVideoElement) => v.currentTime);
+
+test("a guest watches a running recording live, and goes on in the saved video under the same link", async ({ page, visitor }) => {
+  test.slow();
+  const id = seedRecording({ title: "Live for a friend", running: true });
+  const token = await shareToken(page, id, undefined, { password: "hunter2", download: true });
+  const stranger = await visitor.newPage();
+  const asked = otherRequests(stranger);
+  let now: object = { capturing: true };
+  await stranger.route("**/api/play/*/info", async (route) => {
+    const response = await route.fetch();
+    const info = await response.json();
+    await route.fulfill({ response, json: info.locked ? info : { ...info, ...now } });
+  });
+  const playlist = await sharedLive(stranger);
+  await stranger.goto(`/share#${token}`);
+  await stranger.getByLabel("Password").fill("hunter2");
+  await stranger.getByRole("button", { name: "Open" }).click();
+
+  const main = stranger.getByRole("main");
+  const head = main.locator("div").filter({ has: stranger.getByRole("heading", { level: 1 }) }).last();
+  await expect(head.getByText("Live", { exact: true })).toBeVisible();
+  await expect(main.getByRole("link", { name: "Download" })).toHaveCount(0);
+  // at its newest video
+  await expect.poll(() => playedTo(stranger)).toBeGreaterThan(36);
+
+  // the capture ended, and the stream may come back
+  now = { capturing: false };
+  await expect(head.getByText("Interrupted")).toBeVisible({ timeout: 10_000 });
+  await expect(main.getByText("The recording is interrupted.", { exact: false })).toBeVisible();
+  // someone further back needn't know
+  const video = stranger.locator("video");
+  await video.evaluate((v: HTMLVideoElement) => (v.currentTime = 8));
+  await expect(main.getByText("The recording is interrupted.", { exact: false })).toHaveCount(0);
+  now = { capturing: true };
+  await expect(head.getByText("Live", { exact: true })).toBeVisible({ timeout: 10_000 });
+
+  // the stream is over: what there is plays on while it is saved
+  playlist.ended = true;
+  now = { status: "processing", length: 40 };
+  await expect(head.getByText("Being saved")).toBeVisible({ timeout: 10_000 });
+  await expect(video).toHaveAttribute("src", /^blob:/);
+  await video.evaluate((v: HTMLVideoElement) => (v.pause(), (v.currentTime = 39)));
+  await expect(main.getByText("The stream is over", { exact: false })).toBeVisible();
+  await video.evaluate((v: HTMLVideoElement) => (v.currentTime = 20));
+  await expect.poll(() => playedTo(stranger)).toBeCloseTo(20, 0);
+  await stranger.keyboard.press("f");
+  await expect.poll(() => stranger.evaluate(() => !!document.fullscreenElement)).toBe(true);
+  now = { status: "done", length: 150, download: true };
+  await expect(video).toHaveAttribute("src", /\/media$/, { timeout: 10_000 });
+  await expect.poll(() => playedTo(stranger)).toBeCloseTo(20, 0);
+  expect(await video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+  expect(await stranger.evaluate(() => !!document.fullscreenElement)).toBe(true);
+  await expect(main.getByRole("link", { name: "Download" })).toBeAttached();
+  await expect(head.getByText("Being saved")).toHaveCount(0);
+  expect(asked).toEqual([]);
+});
+
+test("a shared recording saved before its page heard of it plays on at the same moment", async ({ page, visitor }) => {
+  const token = await shareToken(page, seedRecording({ title: "Saved in a moment", running: true }));
+  const stranger = await visitor.newPage();
+  await stranger.addInitScript(() => {
+    // a video whose source goes says that it is at 0, by the HTML standard; Chromium leaves that out
+    addEventListener("emptied", (e) => e.target!.dispatchEvent(new Event("timeupdate")), true);
+    // the page doesn't ask by itself: the player notices first
+    const every = window.setInterval;
+    window.setInterval = ((run: () => void, ms: number) => (ms === 5000 ? 0 : every(run, ms))) as typeof window.setInterval;
+  });
+  let now: object = { capturing: true };
+  await infoAs(stranger, () => now);
+  const playlist = await sharedLive(stranger);
+  await stranger.goto(`/share#${token}`);
+  await expect.poll(() => playedTo(stranger)).toBeGreaterThan(36);
+  const video = stranger.locator("video");
+  await video.evaluate((v: HTMLVideoElement) => ((v.currentTime = 20), v.play()));
+  await expect.poll(() => playedTo(stranger)).toBeGreaterThan(20);
+  now = { status: "done", length: 150 };
+  playlist.gone = true;
+  await expect(video).toHaveAttribute("src", /\/media$/, { timeout: 15_000 });
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => !v.paused && v.currentTime >= 20 && v.currentTime < 36)).toBe(true);
+});
+
+test("a shared recording that couldn't be saved says so, and plays once it was after all", async ({ page, visitor }) => {
+  const token = await shareToken(page, seedRecording({ title: "Not at the moment", running: true }), undefined, { download: true });
+  const stranger = await visitor.newPage();
+  await stranger.clock.install();
+  let now: object = { status: "failed", length: 40 };
+  await infoAs(stranger, () => now);
+  await stranger.goto(`/share#${token}`);
+  const note = stranger.getByText("This video isn't available at the moment.");
+  await expect(note).toBeVisible();
+  await expect(stranger.getByRole("heading", { level: 1 })).toHaveText("Not at the moment");
+  await expect(stranger.locator("video")).toHaveCount(0);
+  await expect(stranger.getByRole("link", { name: "Download" })).toHaveCount(0);
+  now = { status: "done", length: 150, download: true };
+  await stranger.clock.fastForward(30_000);
+  await expect(stranger.getByRole("slider", { name: "Seek" })).toHaveAttribute("aria-valuemax", "150");
+  await expect(note).toHaveCount(0);
+  await expect(stranger.getByRole("link", { name: "Download" })).toBeVisible();
+});
+
+test("a link's running recording is watched live from its list, and one that is deleted leaves the others", async ({ page, visitor }) => {
+  const [saved, running] = [seedRecording({ title: "Saved of two" }), seedRecording({ title: "Running of two", running: true })];
+  const token = await shareToken(page, saved, undefined, { items: [{ history: saved }, { history: running }] });
+  const stranger = await visitor.newPage();
+  await sharedLive(stranger);
+  await stranger.goto(`/share#${token}`);
+  const heading = stranger.getByRole("heading", { level: 1 });
+  await expect(heading).toHaveText("Saved of two");
+  const listed = stranger.getByRole("button", { name: /Running of two/ });
+  await expect(listed).toContainText("Live");
+  await listed.click();
+  await expect(heading).toHaveText("Running of two");
+  await expect.poll(() => playedTo(stranger)).toBeGreaterThan(36);
+  forgetRecording(running);
+  await expect(heading).toHaveText("Saved of two", { timeout: 10_000 });
+  await expect(stranger.locator("video")).toHaveAttribute("src", /\/media$/);
+});
+
+test("a browser that only plays after a click joins a shared recording live then", async ({ page, visitor }) => {
+  const token = await shareToken(page, seedRecording({ title: "Pressed later", running: true }));
+  const stranger = await visitor.newPage();
+  await stranger.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    let clicked = false;
+    addEventListener("click", () => (clicked = true), true);
+    HTMLMediaElement.prototype.play = function () {
+      return clicked ? play.call(this) : Promise.reject(new DOMException("", "NotAllowedError"));
+    };
+  });
+  await infoAs(stranger, { capturing: true });
+  const playlist = await sharedLive(stranger);
+  playlist.segments = 4;
+  await stranger.goto(`/share#${token}`);
+  await expect.poll(() => playedTo(stranger)).toBeCloseTo(14, 0);
+  playlist.segments = 10;
+  await expect(stranger.getByRole("slider", { name: "Seek" })).toHaveAttribute("aria-valuemax", "40", { timeout: 15_000 });
+  await stranger.getByRole("button", { name: "Play", exact: true }).click();
+  await expect.poll(() => playedTo(stranger)).toBeGreaterThan(36);
 });
 
 test("the Share dialog goes with the page it was opened on", async ({ page }) => {

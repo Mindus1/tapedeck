@@ -431,6 +431,7 @@ pub(super) async fn play_info(State(s): State<St>, Path(token): Path<String>, he
 
 /// `play_info` but for the clips, and the recording whose clips belong in it.
 fn read_info(s: &St, headers: &HeaderMap, token: &str) -> Result<(Value, Option<i64>), ApiError> {
+    let capturing: Vec<i64> = s.recordings.lock().unwrap().keys().copied().collect(); // let go before `db` is locked
     let db = s.db.lock().unwrap();
     let t = target(&db, token)?;
     if !unlocked(s, headers, &t) {
@@ -455,12 +456,13 @@ fn read_info(s: &St, headers: &HeaderMap, token: &str) -> Result<(Value, Option<
     )?;
     // what the player has to know of the file; a clip has no previews (`play_preview`)
     let file: Value = db.query_row(
-        "SELECT quality, resolution, iif(?2, 0, previews), previews_at FROM history WHERE id = ?1",
+        concat!("SELECT quality, resolution, iif(?2, 0, previews), previews_at, ", stream_start!(), " FROM history WHERE id = ?1"),
         params![t.history_id, t.clip_id.is_some()],
         |r| {
             let (quality, resolution): (Option<String>, Option<String>) = (r.get(0)?, r.get(1)?);
-            let (previews, previews_at): (i64, i64) = (r.get(2)?, r.get(3)?);
-            Ok(json!({ "quality": quality, "resolution": resolution, "previews": previews, "previews_at": previews_at }))
+            let (previews, previews_at, stream_started_at): (i64, i64, Option<i64>) = (r.get(2)?, r.get(3)?, r.get(4)?);
+            Ok(json!({ "quality": quality, "resolution": resolution, "previews": previews, "previews_at": previews_at,
+                "stream_started_at": stream_started_at }))
         },
     )?;
     let whole = beside(&db, t.history_id, &login, started_at, ended_at)?;
@@ -494,7 +496,7 @@ fn read_info(s: &St, headers: &HeaderMap, token: &str) -> Result<(Value, Option<
     let twins = channels::rules(&db, &login).twins;
     let more = json!({
         "item": share.item, "items": videos, "boxes": share.boxes, "download": share.download && info["status"] == "done",
-        "login": login, "user_id": user_id, "stream_secs": stream_secs, "services": services_of(&login, &twins),
+        "capturing": capturing.contains(&t.history_id), "login": login, "user_id": user_id, "stream_secs": stream_secs, "services": services_of(&login, &twins),
         "chat": t.shows("chat"), "highlights": t.shows("highlights"),
         "transcript": spoken && t.shows("transcript"), "clips": [],
     });
@@ -691,7 +693,7 @@ pub(super) async fn play_transcript(State(s): State<St>, Path(token): Path<Strin
 #[cfg(test)]
 mod tests {
     use super::super::tests::{Answer, call, protected, send};
-    use crate::{one, seed, test_dir};
+    use crate::{capturing_into, one, seed, test_dir};
     use axum::http::{Request, StatusCode, header};
     use serde_json::{Value, json};
 
@@ -1051,7 +1053,10 @@ mod tests {
         };
 
         // while it records: what there is so far, and which boxes were chosen though they have nothing yet
+        seed(&s, &format!("UPDATE history SET stream_started_at = {started} - 60 WHERE id = 2"));
+        let _running = capturing_into(&s, "moss", 2, "s2", started, dir.to_path_buf());
         let now = info().await;
+        assert_eq!((&now["capturing"], &now["stream_started_at"]), (&json!(true), &json!(started - 60)));
         assert_eq!((&now["status"], &now["length"], &now["download"]), (&json!("recording"), &json!(null), &json!(false)));
         assert_eq!((&now["items"][0]["status"], &now["items"][1]["status"]), (&json!("recording"), &json!("done")));
         assert_eq!((now["viewers"].as_array().unwrap().len(), now["chapters"].as_array().unwrap().len()), (2, 2));
@@ -1073,7 +1078,10 @@ mod tests {
             assert_eq!(play(&s, &saved, path).await.status, StatusCode::NOT_FOUND, "{path}");
         }
 
-        // its stream was gone for a minute
+        // its stream is gone for a minute
+        s.recordings.lock().unwrap().clear();
+        let now = info().await;
+        assert_eq!((&now["status"], &now["capturing"]), (&json!("recording"), &json!(false)));
         seed(
             &s,
             &format!(

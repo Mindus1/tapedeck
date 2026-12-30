@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { serverText } from "../../app/_lib/format.ts";
 
 const app = new URL("../../app/", import.meta.url);
-const read = (path: string) => readFileSync(new URL(path, app), "utf8");
+// a checkout on Windows has \r\n
+const read = (path: string) => readFileSync(new URL(path, app), "utf8").replaceAll("\r\n", "\n");
 const sources = readdirSync(app, { recursive: true, encoding: "utf8" })
   .map((path) => path.replaceAll("\\", "/"))
   .filter((path) => /\.tsx?$/.test(path) && path !== "_lib/i18n.ts")

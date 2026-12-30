@@ -66,7 +66,7 @@ export const loadServices = () =>
 
 // Whether nobody sees or hears the page: it is in the background and plays nothing. A running recording that plays there
 // goes on in the saved file, which the page has to learn of.
-const unattended = () => document.hidden && ![...document.querySelectorAll("video")].some((video) => !video.paused);
+export const unattended = () => document.hidden && ![...document.querySelectorAll("video")].some((video) => !video.paused);
 
 // Runs `load` now, whenever the server reports one of `kinds` as changed, and every `every` ms as a fallback
 // (e.g. for growing file sizes) while the page is attended; shown again, it reloads. Returns the last load error. `load`

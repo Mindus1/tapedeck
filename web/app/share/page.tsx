@@ -6,13 +6,16 @@ import { DownloadIcon, LogoMark } from "../_components/icons";
 import { Player } from "../_components/player";
 import { theaterGrid, useTheater } from "../_components/theater";
 import { useHeatmap } from "../_components/timeline";
-import { button, Empty, field, Label, panel, Skeleton, SubmitButton, useSubmit, useTitle } from "../_components/ui";
+import { badge, button, Empty, field, imageEdge, Label, LiveBadge, panel, Skeleton, SubmitButton, Thumbnail, useSubmit, useTitle } from "../_components/ui";
 import { Chapters, ClipDialog, Clips, Highlights, SummaryCard, Transcript, ViewersAndGaps } from "../_components/watch-panels";
 import { api, ApiError, type Clip, type ShareInfo } from "../_lib/api";
-import { clipOutside, dateTime, duration, serverText } from "../_lib/format";
+import { clipOutside, dateTime, duration, movedTo, serverText } from "../_lib/format";
 import { useT } from "../_lib/i18n";
 import { keepFocus } from "../_lib/keep-focus";
+import { withOpenEnd } from "../_lib/player";
 import { platformOf, setServices } from "../_lib/services";
+import { askEvery } from "../_lib/shares";
+import { unattended } from "../_lib/use-live";
 
 type Shown = ShareInfo & { token: string };
 
@@ -23,8 +26,9 @@ export default function SharePage() {
   // whether the video shown plays by itself: the next one of a list, or one picked from it
   const [playOn, setPlayOn] = useState(false);
 
-  // which question was the last: the answer to one before it no longer counts
+  // which question was the last, and the last that is over: the answer to one before it no longer counts
   const asked = useRef(0);
+  const answered = useRef(0);
 
   // Shows the link's first video, which is what counts as opening it, or the one with the id `item`. Whether it was answered.
   const show = useCallback(async (token: string, item?: number) => {
@@ -40,7 +44,8 @@ export default function SharePage() {
       if (info.locked) setShared("locked");
       else {
         setServices(info.services);
-        setShared({ ...info, token });
+        const ends = info.status === "recording" ? { chapters: withOpenEnd(info.chapters), titles: withOpenEnd(info.titles) } : null;
+        setShared({ ...info, ...ends, token });
       }
       return true;
     } catch (e) {
@@ -49,8 +54,22 @@ export default function SharePage() {
       const over = !token || refused(e);
       if (over && !late()) setShared("dead");
       return over;
+    } finally {
+      if (turn === asked.current) answered.current = turn;
     }
   }, []);
+
+  // Asks again what became of the video shown, but not over a question that is still open: it may be about another one, picked
+  // from the list.
+  const refresh = useCallback(async (s: Shown) => {
+    if (asked.current === answered.current) await show(s.token, s.item);
+  }, [show]);
+  useEffect(() => {
+    const every = shared && typeof shared === "object" ? askEvery(shared) : 0;
+    if (!every) return;
+    const timer = setInterval(() => unattended() || refresh(shared as Shown), every);
+    return () => clearInterval(timer);
+  }, [shared, refresh]);
 
   // as in the app's shell: what had the focus can go, such as the player for the next video's
   useEffect(keepFocus, []);
@@ -98,16 +117,11 @@ export default function SharePage() {
         <Locked onOpen={() => show(location.hash.slice(1))} />
       ) : shared ? (
         <Shared
-          {...shared}
+          s={shared}
           playOn={playOn}
           onPick={(item) => pick(shared, item)}
           // a link that ends while it plays only stalls the video: what is left of it, info tells, unless it can't be asked
-          onError={() =>
-            ask(`${shared.token}.${shared.item}`).then(
-              (info) => info.locked && current(shared.token) && setShared("locked"),
-              (e) => refused(e) && show(shared.token, shared.item),
-            )
-          }
+          onError={() => refresh(shared)}
         />
       ) : (
         <ShareSkeleton />
@@ -127,22 +141,43 @@ const current = (token: string) => token === location.hash.slice(1);
 const alone = "mx-auto flex min-h-0 w-full max-w-320 flex-1 flex-col px-4 pb-6 md:px-6";
 const givingWay = "flex min-h-0 flex-1 flex-col gap-4";
 
-function Shared({ playOn, onPick, onError, ...s }: Shown & { playOn: boolean; onPick: (item: number) => void; onError: () => void }) {
+function Shared({ s, playOn, onPick, onError }: { s: Shown; playOn: boolean; onPick: (item: number) => void; onError: () => Promise<void> }) {
   const { t, lang } = useT();
   const video = useRef<HTMLVideoElement>(null);
-  const [theater, onTheater] = useTheater(s.token);
+  const [theaterOn, onTheater] = useTheater(s.token);
   const [position, setPosition] = useState(0);
+  const [paused, setPaused] = useState(true);
   const [clip, setClip] = useState<Clip | null>(null);
-  // Another of the link's videos: these were about the one before. The page itself stays, and with it theater mode and
-  // what is fullscreen.
-  const [item, setItem] = useState(s.item);
-  if (item !== s.item) {
-    setItem(s.item);
+  // not saved yet: its parts so far, as a stream that grows while it records
+  const live = s.status === "recording" || s.status === "processing";
+  // The player in place (`key` names it): where it starts, whether it plays on or joins live, and whether it gave up. `by` is
+  // what its times go by: the gaps that are filled in while the recording is being saved don't move them.
+  const key = `${s.item}-${live}`;
+  const first = { key, item: s.item, start: 0, playing: playOn, fromLive: s.status === "recording", failed: false, by: s };
+  const [opened, setOpened] = useState(first);
+  if (opened.item !== s.item) {
+    // Another of the link's videos: these were about the one before. The page itself stays, and with it theater mode and
+    // what is fullscreen.
+    setOpened(first);
     setPosition(0);
     setClip(null);
-  }
+  } else if (opened.key !== key) {
+    // the same one, saved by now: it goes on at the moment the last player got to, playing if that one was
+    const at = position || opened.start;
+    const start = at >= 1 ? movedTo(at, opened.by, s) : at;
+    setOpened({ ...first, start, playing: !paused, fromLive: false });
+    setPosition(start);
+  } else if (s.status === "recording" && opened.by !== s) setOpened({ ...opened, by: s });
+  const plays = s.status === "done" || (live && !opened.failed);
+  const theater = theaterOn && plays;
+  const pending =
+    s.status === "processing"
+      ? t("The stream is over, and the video is being saved.")
+      : s.status === "recording" && !s.capturing
+        ? t("The recording is interrupted. It goes on here by itself.")
+        : null;
   const from = `/play/${encodeURIComponent(s.token)}.${s.item}`;
-  const heat = useHeatmap(s.chat || s.highlights ? from : null, false, 0);
+  const heat = useHeatmap(s.chat || s.highlights ? from : null, s.status === "recording", live ? 0 : 1);
   // the same function throughout, for the transcript's list
   const seek = useCallback((secs: number) => {
     if (!video.current) return;
@@ -183,8 +218,16 @@ function Shared({ playOn, onPick, onError, ...s }: Shown & { playOn: boolean; on
           <div className="min-w-0 space-y-1">
             <h1 className="text-xl font-medium wrap-anywhere">{name}</h1>
             {s.clip?.name && <p className="text-fg-2">{stream}</p>}
-            <p className="text-sm text-muted">
-              {s.channel} · {dateTime(s.started_at, lang)}
+            <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
+              {live &&
+                (pending ? (
+                  <span className={`${badge} bg-warn-soft text-warn`}>{s.status === "processing" ? t("Being saved") : t("Interrupted")}</span>
+                ) : (
+                  <LiveBadge />
+                ))}
+              <span>
+                {s.channel} · {dateTime(s.started_at, lang)}
+              </span>
             </p>
           </div>
           {s.download && (
@@ -196,24 +239,41 @@ function Shared({ playOn, onPick, onError, ...s }: Shown & { playOn: boolean; on
         </div>
         {/* what goes fullscreen, so that it stays when the player is the next video's */}
         <div className={theater ? "h-full" : roomy ? undefined : "flex min-h-40 flex-col"}>
-          <Player
-            key={s.item}
-            h={s}
-            from={from}
-            videoRef={video}
-            live={false}
-            fromLive={false}
-            start={0}
-            playing={playOn}
-            heat={heat}
-            theater={theater}
-            onTheater={onTheater}
-            onPosition={setPosition}
-            onEnded={next && (() => onPick(next.id))}
-            onError={onError}
-            // what is beside it scrolls past, but the whole video still fits the window
-            className={roomy ? "max-h-[calc(100dvh-2rem)]" : ""}
-          />
+          {plays ? (
+            <Player
+              key={opened.key}
+              h={s}
+              from={from}
+              videoRef={video}
+              live={live}
+              fromLive={opened.fromLive}
+              start={opened.start}
+              playing={opened.playing}
+              pending={pending}
+              heat={heat}
+              theater={theater}
+              onTheater={onTheater}
+              onPosition={setPosition}
+              onPaused={setPaused}
+              // one that isn't saved yet goes on as the saved one first
+              onEnded={live ? undefined : next && (() => onPick(next.id))}
+              onError={onError}
+              // most often it was saved since the page last asked, or the link ended
+              onLiveFailed={() => onError().then(() => setOpened((now) => (now.key === key ? { ...now, failed: true } : now)))}
+              // what is beside it scrolls past, but the whole video still fits the window
+              className={roomy ? "max-h-[calc(100dvh-2rem)]" : ""}
+            />
+          ) : (
+            <Thumbnail src={null} className={`w-full rounded-2xl ${imageEdge}`}>
+              <p role="alert" className="absolute inset-x-0 bottom-0 bg-black/70 px-4 py-3 text-sm text-white">
+                {s.status === "failed"
+                  ? t("This video isn't available at the moment.")
+                  : s.status === "processing"
+                    ? pending
+                    : t("This recording can't be played here right now. Reload the page to try again.")}
+              </p>
+            </Thumbnail>
+          )}
         </div>
         {s.expires_at != null && (
           <p hidden={theater} className="shrink-0 text-sm text-muted">
@@ -227,12 +287,14 @@ function Shared({ playOn, onPick, onError, ...s }: Shown & { playOn: boolean; on
         <aside key={s.item} hidden={theater && !hasChat} className={theater ? "min-h-0" : "min-w-0 space-y-6 xl:col-start-2 xl:row-span-full"}>
           {hasChat && (
             <ChatReplay
+              // a saved one's starts afresh: the gaps that were filled in moved it
+              key={key}
               from={from}
               recording={s.item}
               platform={platformOf(s.login)}
               userId={s.user_id}
               position={position}
-              live={false}
+              live={live}
               videoRef={video}
               fill={theater}
               onLeave={theater ? () => onTheater(false) : undefined}
@@ -314,7 +376,7 @@ function Playlist({ items, item, hidden, onPick }: ShareInfo & { hidden: boolean
                   <span className="3xl:hidden"> · </span>
                   <span className="3xl:block">{dateTime(i.started_at, lang)}</span>
                 </span>
-                {i.length != null && <span className="shrink-0">{duration(i.length)}</span>}
+                <span className="shrink-0">{i.status === "recording" ? <LiveBadge /> : i.length != null && duration(i.length)}</span>
               </span>
             </button>
           </li>

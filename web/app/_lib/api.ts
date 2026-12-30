@@ -339,16 +339,26 @@ export type ShareLink = {
   items: ShareItem[];
 };
 
-// A video of a share link: a recording, or one clip of it (its name is "" when nobody named it).
-type SharedVideo = { title: string | null; channel: string; started_at: number; length: number | null; clip: { name: string } | null };
+// A video of a share link: a recording, or one clip of it (its name is "" when nobody named it). One that is `recording` or
+// `processing` plays live, one that `failed` not until it is saved after all.
+type SharedVideo = {
+  title: string | null;
+  channel: string;
+  started_at: number;
+  length: number | null; // null while it records
+  status: HistoryStatus;
+  clip: { name: string } | null;
+};
 
 // What a share link opens (/play/{token}/info): one of its videos with what is shown beside it, and which others there are.
 // `/play/{token}.{id}/…` is about the one with that id.
 export type ShareInfo = SharedVideo & {
   item: number;
   items: (SharedVideo & { id: number })[];
+  capturing: boolean; // false between two parts of a running recording, while it goes on
+  boxes: string[]; // what was chosen to be shown, with or without anything in it yet
   subtitles: boolean;
-  download: boolean;
+  download: boolean; // it is allowed, and the video is saved
   expires_at: number | null;
   login: string;
   user_id: string | null;
@@ -358,7 +368,7 @@ export type ShareInfo = SharedVideo & {
   highlights: boolean;
   transcript: boolean;
   clips: Clip[];
-} & Pick<HistoryDetail, "chapters" | "titles" | "viewers" | "gaps" | "summary" | "quality" | "resolution" | "previews" | "previews_at">;
+} & Pick<HistoryDetail, "chapters" | "titles" | "viewers" | "gaps" | "summary" | "quality" | "resolution" | "previews" | "previews_at" | "stream_started_at">;
 
 // A moment clearly more people than usual wrote in chat at once: the burst is `from`–`to` in the video, `at` (a little
 // before it) is where to watch from, `strength` how many times busier than usual chat was.

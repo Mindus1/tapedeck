@@ -548,6 +548,10 @@ const de: Record<string, string> = {
   "The video file isn't there. The drive it's on may not be connected.":
     "Die Videodatei ist nicht da. Vielleicht ist das Laufwerk, auf dem sie liegt, nicht angeschlossen.",
   "This link is valid until {date}": "Dieser Link ist bis {date} gültig",
+  Interrupted: "Unterbrochen",
+  "The recording is interrupted. It goes on here by itself.": "Die Aufnahme ist unterbrochen. Hier geht es von selbst weiter.",
+  "The stream is over, and the video is being saved.": "Der Stream ist vorbei, das Video wird gespeichert.",
+  "This video isn't available at the moment.": "Dieses Video ist im Moment nicht verfügbar.",
   "This link has expired or was revoked.": "Dieser Link ist abgelaufen oder wurde widerrufen.",
   "This link no longer works": "Dieser Link funktioniert nicht mehr",
   "Share…": "Teilen…",

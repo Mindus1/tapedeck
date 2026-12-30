@@ -84,6 +84,7 @@ export function Player({
   fromLive,
   start,
   playing,
+  pending = null,
   poster,
   heat,
   clip = {},
@@ -107,7 +108,8 @@ export function Player({
   live: boolean;
   fromLive: boolean; // join a running recording at its newest part
   start: number; // where it starts unless it joins live: ?t=, or where a saved recording was left
-  playing: boolean; // whether a saved one goes on playing: it takes over from another player
+  playing: boolean; // whether it goes on playing: it takes over from another player. One that joins live always does
+  pending?: string | null; // why no more video comes for now, said once a running one has played to its newest
   poster?: string | null;
   heat: Heatmap | null;
   clip?: Clip;
@@ -434,7 +436,7 @@ export function Player({
     const from = live && seekable.length ? seekable.start(0) : 0;
     setRange((r) => (r.from === from && r.to === to ? r : { from, to }));
     setBuffered(ranges(loaded));
-    if (live && seekable.length) setClockOffset((kept) => runtimeOffset(kept, Date.now() / 1000, to, own?.stream_started_at ?? h.started_at));
+    if (live && seekable.length) setClockOffset((kept) => runtimeOffset(kept, Date.now() / 1000, to, h.stream_started_at ?? h.started_at));
     if (live && fromLive && !started.current && seekable.length) {
       started.current = true;
       video.currentTime = Math.max(from, to - liveTarget.current);
@@ -462,9 +464,12 @@ export function Player({
         poster={poster ?? undefined}
         preload="metadata"
         playsInline
-        onPlay={() => {
+        onPlay={(e) => {
           bar.onPlay();
           onPaused?.(false);
+          // the browser only lets it play after a click: live has moved on since it joined
+          const never = playingSince.current === Number.POSITIVE_INFINITY;
+          if (fromLive && never && h.status === "recording" && behind(e.currentTarget) >= LIVE_EDGE) seekTo(range.to - liveTarget.current);
         }}
         onPause={() => {
           bar.onPause();
@@ -473,7 +478,8 @@ export function Player({
         onEnded={onEnded}
         onTimeUpdate={(e) => {
           const video = e.currentTarget;
-          if (bar.resume.current) return;
+          // without a source it is at 0, which says nothing of where it was: hls.js took its own away
+          if (bar.resume.current || video.readyState === HTMLMediaElement.HAVE_NOTHING) return;
           // only what plays on over its end: a seek past it is how a clip is made longer
           const over = !video.seeking && clip.end != null && last.current <= clip.end && video.currentTime >= clip.end;
           if (loop && clip.start != null && over) video.currentTime = clip.start;
@@ -494,9 +500,10 @@ export function Player({
           update(video);
           // audio alone has no picture; otherwise none means this browser can't decode the video's codec
           if (!video.videoWidth && h.quality !== "audio_only") bar.setFailed("format");
-          if (!live && !started.current) {
+          if (!(live && fromLive) && !started.current) {
             started.current = true;
-            if (start > 0) video.currentTime = start;
+            // hls.js starts there by itself
+            if (!live && start > 0) video.currentTime = start;
             if (playing) video.play().catch(() => {});
           }
         }}
@@ -539,7 +546,7 @@ export function Player({
       <Cue text={cue} raised={shown} size={prefs.size} />
       {playable && <PlayState paused={paused} waiting={bar.waiting} onPlay={bar.togglePlay} />}
       {/* over the play button's shape: on a phone a sentence reaches down to it */}
-      <Flash note={bar.flash} />
+      <Flash note={bar.flash ?? (pending && live && range.to > 0 && latency < LIVE_EDGE ? { side: 0, text: pending } : null)} />
 
       {!playable ? (
         <Unplayable

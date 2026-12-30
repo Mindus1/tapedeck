@@ -45,6 +45,7 @@ export const test = base.extend<{ errors: string[]; policy: void; restored: void
         INSERT OR IGNORE INTO settings SELECT * FROM kept;
         DELETE FROM channel_rules; DELETE FROM now_layouts; DELETE FROM push_subscriptions;
         DELETE FROM history WHERE status = 'recording' OR substr(login, 1, instr(login, ':')) NOT IN ('', 'yt:', 'kick:', 'web:');
+        DELETE FROM share_items WHERE history_id NOT IN (SELECT id FROM history);
         COMMIT`);
       db.close();
     },
@@ -212,6 +213,9 @@ export function byteRange(range: string | undefined, video = VIDEO, contentType 
   return { status: from == null ? 200 : 206, contentType, headers, body: video.subarray(start, end + 1) };
 }
 
+// The files of the HLS sample: 40 s of VP9.
+export const sample = (name: string) => readFileSync(join(process.cwd(), "tests", "e2e", name));
+
 // A setting written straight into the test backend's database.
 export function setSetting(key: string, value: string) {
   const db = database();
@@ -278,6 +282,13 @@ export function seedRecording(r: {
   if (r.starredBy != null) db.prepare("INSERT INTO stars(viewer, history_id) VALUES (?, ?)").run(r.starredBy, lastInsertRowid);
   db.close();
   return Number(lastInsertRowid);
+}
+
+// Deletes a recording, a running one too, as the server does with one that turns out to be too short.
+export function forgetRecording(id: number) {
+  const db = database();
+  for (const [table, column] of [["share_items", "history_id"], ["history", "id"]]) db.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(id);
+  db.close();
 }
 
 // Takes a channel's seeded recordings out again: one of a service that isn't installed changes every page's list of services.

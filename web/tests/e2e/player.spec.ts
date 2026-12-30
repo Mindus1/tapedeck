@@ -1,9 +1,7 @@
 // System tests: the player: its controls, theater mode, casting, recordings that run or change.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import {
-  answerWith, byteRange, expect, meAs, mediaSrc, openPlayer, panelOf, PIXEL, recordDialog, recordingAs, searchFinds, seedRecording, shareToken,
+  answerWith, byteRange, expect, meAs, mediaSrc, openPlayer, panelOf, PIXEL, recordDialog, recordingAs, sample, searchFinds, seedRecording, shareToken,
   showTab, test,
 } from "./fixtures";
 
@@ -428,8 +426,6 @@ test("a running recording isn't cast before hls.js plays it", async ({ page, bas
 
 // a seeded recording as one that still runs
 const stillRunning = (page: Page, id: number) => recordingAs(page, id, { status: "recording", ended_at: null });
-// the HLS sample's files
-const sample = (name: string) => readFileSync(join(process.cwd(), "tests", "e2e", name));
 
 test("a running recording plays on after the server was away", async ({ page }) => {
   test.slow();
