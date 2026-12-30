@@ -36,6 +36,7 @@ test("a service the server adds shows up wherever services are listed", async ({
   await page.goto("/library");
   await page.getByRole("button", { name: "All services" }).click();
   await expect(page.getByRole("checkbox", { name: "Demo" })).toBeChecked();
+  await expect(page.locator("label", { hasText: "Demo" }).locator("svg")).toHaveCount(1);
 
   await page.goto("/settings?section=demo");
   const nav = page.getByRole("navigation", { name: "Settings" });

@@ -15,6 +15,26 @@ test("the Library heads older recordings with their month, and dates their cards
   await expect(month("Today").getByRole("link", { name: /Month today/ })).not.toContainText("Today");
 });
 
+test("a card shows its service above its menu, clear of it, and so does the services filter", async ({ page }) => {
+  // one name on two services, with titles of one line, where the icon and the menu are closest
+  seedRecording({ login: "samename", name: "Same Name", title: "Service icon" });
+  seedRecording({ login: "kick:samename", name: "Same Name", title: "Service icon" });
+  await page.goto("/library?q=Service+icon");
+  for (const service of ["Twitch", "Kick"]) {
+    const card = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: new RegExp(`Same Name.*${service}$`) }) });
+    const icon = card.getByRole("img", { name: service });
+    await expect(icon).toHaveAttribute("title", service);
+    const [mark, menu] = [(await icon.boundingBox())!, (await card.getByRole("button", { name: "Actions for Service icon" }).boundingBox())!];
+    expect(mark.x + mark.width / 2).toBeCloseTo(menu.x + menu.width / 2, 0);
+    expect(mark.y + mark.height).toBeLessThanOrEqual(menu.y);
+  }
+  // the filter says what the icons stand for
+  await page.getByRole("button", { name: "All services" }).click();
+  const options = page.locator("[popover]:popover-open label");
+  await expect(options).toHaveText(["Twitch", "YouTube", "Kick", "Other sites"]);
+  for (const option of await options.all()) await expect(option.locator("svg")).toHaveCount(1);
+});
+
 test("on a phone the Library's filters fold behind a button that counts them", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/library");

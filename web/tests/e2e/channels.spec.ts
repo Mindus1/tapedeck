@@ -225,8 +225,12 @@ test("a channel transcodes with its own codec, encoder and arguments, and shows 
 
 test("a channel's simulcast twin is saved with its rules", async ({ page }) => {
   await page.route("**/api/live?*", (route) => route.fulfill({ json: { login: YOUTUBE, live: false, stream: null, user: { display_name: "@LofiGirl", profile_image_url: "" } } }));
+  seedRecording({ login: YOUTUBE, name: "@LofiGirl", title: "Card with a twin" });
   await page.goto(`/channel?name=${YOUTUBE}`);
   const header = page.locator("section").first();
+  const card = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: /Card with a twin/ }) });
+  await expect(card).toBeVisible();
+  await expect(card.getByRole("img", { name: "YouTube" })).toHaveCount(0);
   // without twins: its own link, no platform mark (the link's only icon is the external one)
   // what the links read (the external icon's joiner aside)
   const links = (...texts: string[]) => texts.map((text) => new RegExp(`^${RegExp.escape(text)}\\W?$`));
@@ -238,6 +242,7 @@ test("a channel's simulcast twin is saved with its rules", async ({ page }) => {
   await page.reload();
   await expect(page.getByLabel("Same streams on Twitch (simulcast)")).toHaveValue("twitch.tv/lofigirl");
   await expect(header.getByRole("link")).toHaveText(links("youtube.com/@LofiGirl", "twitch.tv/lofigirl"));
+  await expect(card.getByRole("img", { name: "YouTube" })).toBeVisible();
   await expect(header.getByRole("link", { name: "twitch.tv/lofigirl" })).toHaveAttribute("href", "https://www.twitch.tv/lofigirl");
   await expect(header.getByRole("link").first().locator("svg")).toHaveCount(2); // the YouTube mark, then the external icon
   // linked both ways, the YouTube twin by its handle

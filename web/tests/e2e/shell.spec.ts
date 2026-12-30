@@ -155,6 +155,7 @@ test("a single running recording keeps half its card for the preview, however lo
   const [cardWidth, previewWidth] = [(await card.boundingBox())!.width, (await preview.boundingBox())!.width];
   expect(previewWidth / cardWidth).toBeCloseTo(0.5, 1);
   await expect(card.getByRole("link", { name: "Watch live" })).toHaveAttribute("href", "/watch?id=1&live=1");
+  await expect(card.getByRole("img", { name: "Twitch" })).toHaveAttribute("title", "Twitch"); // like the cards
   await card.getByRole("button", { name: "Skip the missed parts" }).click();
   await expect.poll(() => skipped).toBe(true);
   // Stop shows it is working until it is done
@@ -272,12 +273,41 @@ test("a calendar entry shows when its recording started, and the name gives way 
   expect(await time.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
 });
 
+test("the calendar tells one name on two services apart by a gray icon, which a narrow day leaves out", async ({ page }) => {
+  const at = new Date().setHours(12, 0, 0, 0) / 1000;
+  const entry = { display_name: "Anna", title: "Evening stream", started_at: at };
+  await page.route("**/api/history?limit=500*", (route) =>
+    route.fulfill({ json: [{ ...entry, id: 1, login: "anna", status: "done", starred: true }, { ...entry, id: 2, login: "kick:anna", status: "failed" }] }),
+  );
+  await stubChannels(page, schedule("yt:anna", "Anna", 1, [], { kind: "planned", plan: { dates: [], weekly: null, monthly: null } }));
+  await page.route("**/api/plan/days", (route) => route.fulfill({ json: [new Date().toLocaleDateString("sv")] }));
+  await page.goto("/calendar");
+  const entries = [
+    page.getByRole("link", { name: /Anna Twitch/ }).and(page.getByTitle("Anna (Twitch): Evening stream")),
+    page.getByRole("link", { name: /Anna Kick/ }).and(page.getByTitle("Anna (Kick): Evening stream")),
+    page.getByTitle("Anna (YouTube): planned").filter({ hasText: "YouTube" }),
+  ];
+  const muted = await page.locator("p.text-muted").first().evaluate((p) => getComputedStyle(p).color);
+  const heights = [];
+  for (const shown of entries) {
+    const icon = shown.locator("svg").first();
+    await expect(icon).toBeVisible();
+    await expect(icon).toHaveCSS("color", muted);
+    // before the star and the warning, so the icons line up
+    expect((await icon.boundingBox())!.x).toBe((await entries[0].locator("svg").first().boundingBox())!.x);
+    heights.push((await shown.boundingBox())!.height);
+  }
+  expect(new Set(heights).size).toBe(1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const shown of entries) await expect(shown.locator("svg").first()).toBeHidden();
+});
+
 test("a day of the calendar with many recordings shows the rest of them in place", async ({ page }) => {
   const noon = new Date();
   noon.setHours(12, 0, 0, 0);
   await page.route("**/api/history?limit=500&from=*", (route) =>
     route.fulfill({
-      json: [5, 4, 3, 2, 1].map((n) => ({ id: n, display_name: `Channel ${n}`, title: "", status: "done", started_at: noon.getTime() / 1000 + n * 60 })),
+      json: [5, 4, 3, 2, 1].map((n) => ({ id: n, login: `channel${n}`, display_name: `Channel ${n}`, title: "", status: "done", started_at: noon.getTime() / 1000 + n * 60 })),
     }),
   );
   await page.goto("/calendar");
@@ -301,7 +331,7 @@ test("the calendar shows the month picked last, also when the one before it answ
     if (!months.includes(from)) months.push(from);
     const back = months.indexOf(from);
     if (back === 1) await waiting;
-    await route.fulfill({ json: [{ id: back + 1, display_name: `${back} back`, title: "", status: "done", started_at: Number(from) + 14 * 86400 }] });
+    await route.fulfill({ json: [{ id: back + 1, login: "back", display_name: `${back} back`, title: "", status: "done", started_at: Number(from) + 14 * 86400 }] });
   });
   await page.goto("/calendar");
   await expect(page.getByRole("link", { name: "0 back" })).toBeVisible();
@@ -325,10 +355,10 @@ test("a removed channel's planned days leave the calendar, also beside two chann
   await page.clock.install();
   await page.goto("/calendar");
   const chips = page.locator("p[title$=': planned']");
-  await expect(chips).toHaveText(["Other planned", "Same planned", "Same planned"]);
+  await expect(chips).toHaveText(["Other Twitch planned", "Same Twitch planned", "Same Kick planned"]);
   schedules = schedules.slice(1);
   await page.clock.fastForward(31_000); // the next poll
-  await expect(chips).toHaveText(["Same planned", "Same planned"]);
+  await expect(chips).toHaveText(["Same Twitch planned", "Same Kick planned"]);
 });
 
 test("the activity feed shows in German", async ({ page }) => {
