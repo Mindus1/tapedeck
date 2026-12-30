@@ -340,6 +340,21 @@ test("the activity feed shows in German", async ({ page }) => {
   await expect(page.getByText("Something new")).toBeVisible(); // a text it doesn't know stays as it is
 });
 
+test("a catalog's key in the activity breaks instead of running out of its box", async ({ page }) => {
+  // without a hyphen, where a line may break anyway
+  const key = "ed25519:godSSpZwfa_jYhoVvi0GUfcO7wukeCmhu8txGAK17Rk";
+  const text = `Remembered the key of example.org: ${key}`;
+  await page.route("**/api/activity*", (route) => route.fulfill({ json: [{ id: 1, at: 1_790_000_000, kind: "other", login: null, history_id: null, text }] }));
+  // on a small phone the box is narrower than the key on both pages
+  await page.setViewportSize({ width: 320, height: 844 });
+  for (const path of ["/", "/activity"]) {
+    await page.goto(path);
+    const entry = page.getByText(key);
+    await expect(entry).toBeVisible();
+    expect(await entry.evaluate((p) => p.scrollWidth - p.clientWidth), path).toBe(0);
+  }
+});
+
 test("the activity feed stays whole as new entries come in while it is scrolled back", async ({ page }) => {
   let newest = 150;
   let broken = false;
