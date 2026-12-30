@@ -1,7 +1,7 @@
 // Settings › Extensions: catalogs, what they have, and what is installed. The first test installs for real, from a
 // catalog on this computer.
 import type { Page } from "@playwright/test";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -12,19 +12,37 @@ const DEMO = join(process.cwd(), "..", "docs", "examples", "demo");
 const { manifest } = JSON.parse(readFileSync(join(DEMO, "installed.json"), "utf8"));
 const program = readFileSync(join(DEMO, "1.0.0", "program"));
 
-// A web server with a catalog that has the example extension, in the versions `publish` was given.
+type Version = { version: string; changes?: string; manifest: object; files: { any: { url: string; sha256: string } } };
+
+// Someone with a key, who signs versions of the example extension.
+function author() {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  return {
+    key: `ed25519:${publicKey.export({ format: "jwk" }).x}`,
+    signed: (version: Version) => {
+      const text = JSON.stringify({ id: "demo", ...version, files: { any: version.files.any.sha256 } });
+      return { ...version, signed: text, signature: sign(null, Buffer.from(`tapedeck-extension-v1\n${text}`), privateKey).toString("base64url") };
+    },
+  };
+}
+
+// A web server with a catalog that has the example extension, in the versions `publish` was given, all signed by whom
+// `signedBy` was given last.
 async function catalog() {
-  let versions: object[] = [];
+  let versions: Version[] = [];
+  let by: ReturnType<typeof author> | null = null;
   const server = createServer((request, response) => {
     if (request.url === "/program") return response.end(program);
-    const extensions = [{ id: "demo", description: { en: "Records a made-up service." }, homepage: "https://demo.example/", versions }];
-    response.end(JSON.stringify({ name: "Try-outs", extensions }));
+    const all = by ? versions.map(by.signed) : versions;
+    const extensions = [{ id: "demo", description: { en: "Records a made-up service." }, homepage: "https://demo.example/", versions: all }];
+    response.end(JSON.stringify({ name: "Try-outs", key: by?.key, extensions }));
   });
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const file = { url: `${base}/program`, sha256: createHash("sha256").update(program).digest("hex") };
   return {
     address: `${base}/catalog.json`,
+    signedBy: (who: typeof by) => (by = who),
     publish: (version: string, changes?: string) => (versions = [...versions, { version, changes, manifest, files: { any: file } }]),
     close: () => server.close(),
   };
@@ -33,7 +51,9 @@ async function catalog() {
 const offer = (id: string, name: string, more: object = {}) => ({
   id, name, icon: null, description: null, homepage: null, version: "1.0.0", changes: null, refused: null, installed: null, newer: false, ...more,
 });
-const shelf = (address: string, name: string | null, more: object = {}) => ({ address, name, error: null, extensions: [], ...more });
+const shelf = (address: string, name: string | null, more: object = {}) => ({
+  address, name, error: null, state: "unsigned", key: null, remembered: null, extensions: [], ...more,
+});
 
 // What the catalogs answer; one that isn't among them keeps everyone waiting.
 const answer = (page: Page, ...shelves: { address: string }[]) =>
@@ -58,6 +78,7 @@ test("an extension is installed from a catalog, updated and removed", async ({ p
   const found = catalogs.getByRole("group", { name: "Try-outs" });
   await expect(found.getByText("1 extension: Demo")).toBeVisible();
   await expect(found.getByText("Only add catalogs you trust.", { exact: false })).toBeVisible();
+  await expect(found.getByText("This catalog isn't signed", { exact: false })).toBeVisible();
   await expect(panelOf(page, "Available").getByText("Demo")).toHaveCount(0);
   await found.getByRole("button", { name: "Add catalog" }).click();
   await expect(page.getByText("Try-outs added")).toBeVisible();
@@ -107,6 +128,78 @@ test("an extension is installed from a catalog, updated and removed", async ({ p
   await expect(installed.getByText("No extensions installed.")).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Demo" })).toHaveCount(0);
   expect(errors).toEqual([]);
+  shop.close();
+});
+
+test("a signed catalog installs nothing once its key has changed, until that is accepted", async ({ page }) => {
+  const [anna, bea, carl] = [author(), author(), author()];
+  const shop = await catalog();
+  shop.signedBy(anna);
+  shop.publish("1.0.0");
+  await page.goto("/settings?section=extensions");
+  const catalogs = panelOf(page, "Catalogs");
+  const address = catalogs.getByRole("textbox", { name: "Address of the catalog" });
+  const add = catalogs.getByRole("button", { name: "Add", exact: true });
+  await address.fill(`${shop.address}#key=${bea.key}`);
+  await add.click();
+  await expect(catalogs.getByRole("alert").getByText("The catalog doesn't have the key that is named in its address")).toBeVisible();
+  await address.fill(`${shop.address}#key=${anna.key}`);
+  await add.click();
+  const found = catalogs.getByRole("group", { name: "Try-outs" });
+  await expect(found.getByText(`Signed with ${anna.key}`)).toBeVisible();
+  // with another one by the time it is added, it isn't
+  shop.signedBy(bea);
+  await found.getByRole("button", { name: "Add catalog" }).click();
+  await expect(page.getByText("The catalog doesn't have the key that is named in its address")).toBeVisible();
+  shop.signedBy(anna);
+  await found.getByRole("button", { name: "Add catalog" }).click();
+  await expect(page.getByText("Try-outs added")).toBeVisible();
+  const row = catalogs.getByRole("listitem").filter({ hasText: shop.address.replace("http://", "") });
+  await expect(row.getByText(`Signed with ${anna.key}`)).toBeVisible();
+  await expect(row.getByRole("button", { name: "Copy" })).toHaveAccessibleDescription(`Signed with ${anna.key}`);
+  await panelOf(page, "Available").getByRole("button", { name: "Install" }).click();
+  await expect(page.getByText("Demo installed")).toBeVisible();
+
+  // found by the daily look, say: known when the page opens, so it asks the catalog once
+  const lookedAt = () => page.request.post("/api/extensions/available", { data: { address: shop.address } });
+  shop.publish("1.1.0");
+  shop.signedBy(bea);
+  await lookedAt();
+  await page.reload();
+  const installed = panelOf(page, "Installed");
+  await expect(row.getByRole("alert")).toContainText("This catalog has another key than before");
+  await expect(row.getByText(`Old key ${anna.key}`)).toBeVisible();
+  await expect(row.getByText(`New key ${bea.key}`)).toBeVisible();
+  await expect(installed.getByText("No updates: its catalog's key has changed")).toBeVisible();
+  await expect(installed.getByRole("button", { name: /^Update to/ })).toHaveCount(0);
+
+  // what is accepted is the key that is shown
+  shop.signedBy(carl);
+  const accept = async (name: string) => {
+    await row.getByRole("button", { name }).click();
+    await confirm(row.getByRole("button", { name: /Confirm/ }));
+  };
+  await accept("Accept the new key: Try-outs");
+  await expect(page.getByText("The catalog has another key by now: compare it again")).toBeVisible();
+  await expect(row.getByText(`New key ${carl.key}`)).toBeVisible();
+  await accept("Accept the new key: Try-outs");
+  await expect(page.getByText("New key accepted")).toBeVisible();
+  await expect(row.getByText(`Signed with ${carl.key}`)).toBeVisible();
+  await installed.getByRole("button", { name: "Update to 1.1.0" }).click();
+  await expect(page.getByText("Demo updated to 1.1.0")).toBeVisible();
+
+  // or while the page is open, and once more before the first change was accepted
+  shop.signedBy(bea);
+  await lookedAt();
+  await expect(row.getByText(`New key ${bea.key}`)).toBeVisible();
+  shop.signedBy(null);
+  await lookedAt();
+  await expect(row.getByRole("alert")).toContainText("This catalog was signed and isn't any more");
+  await accept("Accept without a key: Try-outs");
+  await expect(row.getByText("1 extension · Not signed")).toBeVisible();
+  await page.goto("/activity");
+  // once for each change
+  await expect(page.getByText(`${shop.address} has another key, which isn't signed with the one before`, { exact: false })).toHaveCount(3);
   shop.close();
 });
 
@@ -270,7 +363,7 @@ test("a catalog that can't be read says why, and the others still work", async (
   await expect(two.getByRole("button")).toHaveCount(0);
 
   const row = (address: string) => panelOf(page, "Catalogs").getByRole("listitem").filter({ hasText: address.replace("https://", "") });
-  await expect(row(good).getByText("2 extensions")).toBeVisible();
+  await expect(row(good).getByText("2 extensions · Not signed")).toBeVisible();
   await expect(row(bad).getByText("The server answered 404 Not Found")).toBeVisible();
   await expect(row(empty).getByText("This catalog has no extensions yet.")).toBeVisible();
 });

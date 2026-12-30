@@ -346,6 +346,8 @@ pub struct Extensions {
     changing: tokio::sync::Mutex<()>,
     /// How many changes by hand wait for that.
     by_hand: std::sync::atomic::AtomicUsize,
+    /// Held while a catalog's key is compared with the remembered one, and that is replaced.
+    keys: Mutex<()>,
 }
 
 impl Extensions {
@@ -467,7 +469,7 @@ fn no_need_to_tell(s: &St, prefix: &str) {
 }
 
 /// Every setting of the services that aren't built in, installed or not, for a backup: which channels are whose, their
-/// defaults and their own settings, and the catalogs.
+/// defaults and their own settings, and the catalogs with their keys.
 pub fn exported(s: &St) -> rusqlite::Result<Vec<(String, String)>> {
     let db = s.db.lock().unwrap();
     let ids = super::added_ids(&db)?;
@@ -475,7 +477,8 @@ pub fn exported(s: &St) -> rusqlite::Result<Vec<(String, String)>> {
         .prepare("SELECT key, value FROM settings")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
-    rows.retain(|(key, _)| key == super::LINKS_SETTING || key == store::CATALOGS || owner(key).is_some_and(|id| ids.contains(id)));
+    let shared = [super::LINKS_SETTING, store::CATALOGS, store::KEYS];
+    rows.retain(|(key, _)| shared.contains(&key.as_str()) || owner(key).is_some_and(|id| ids.contains(id)));
     Ok(rows)
 }
 
@@ -498,7 +501,7 @@ pub fn restored(s: &St, saved: &BTreeMap<String, String>) -> Vec<(String, String
     let catalogs: Option<Vec<String>> = saved.get(store::CATALOGS).and_then(|json| serde_json::from_str(json).ok());
     if let Some(catalogs) = catalogs {
         let mut addresses: Vec<String> = Vec::new();
-        for address in catalogs.iter().filter_map(|address| store::address(address).ok()) {
+        for address in catalogs.iter().filter_map(|address| Some(store::address(address).ok()?.0)) {
             if !addresses.contains(&address) {
                 addresses.push(address);
             }
@@ -511,9 +514,10 @@ pub fn restored(s: &St, saved: &BTreeMap<String, String>) -> Vec<(String, String
     rows
 }
 
-/// Has what `restored` gave count, now that it is stored.
-pub fn use_restored(s: &St) -> rusqlite::Result<()> {
+/// Has what `restored` gave count, now that it is stored, and adds the catalogs' keys, which may have changed meanwhile.
+pub fn use_restored(s: &St, saved: &BTreeMap<String, String>) -> rusqlite::Result<()> {
     super::use_links(&s.db.lock().unwrap())?;
+    store::restore_keys(s, saved)?;
     store::distrust_unlisted(s)?;
     settings_changed(s);
     Ok(())
