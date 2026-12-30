@@ -519,7 +519,7 @@ This signs the new key with the old one, notes that in `key_history`, and signs 
 Keys and signatures are in base64url without padding.
 
 - A repository's catalog is read from its default branch. An address with `/tree/<branch>` takes that branch instead.
-- A catalog can be 1 MB, a program 100 MB.
+- A catalog can be 10 MB, a program 100 MB. Tapedeck 0.5.0 and older can't read a catalog over 1 MB at all, so keep yours below that for as long as people use them, for example by leaving out old versions of your extensions.
 - Tapedeck reads all catalogs while someone has *Settings › Extensions* open, and once a day those that something is installed from. It updates an extension by itself only where that is switched on.
 - Tapedeck remembers a catalog's key when it is added, or when it first sees one, also after the catalog is taken off the list. From then on that one counts, and a new one only if `key_history` leads to it.
 - An older version never replaces a newer one that is installed.

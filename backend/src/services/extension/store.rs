@@ -53,7 +53,7 @@ const FOR_VERSION: &str = "tapedeck-extension-v1";
 const FOR_KEY: &str = "tapedeck-key-v1";
 const FILE: &str = "catalog.json";
 /// How big a catalog and a program may be.
-const CATALOG_MAX: usize = 1024 * 1024;
+const CATALOG_MAX: usize = 10 * 1024 * 1024;
 const PROGRAM_MAX: usize = 100 * 1024 * 1024;
 
 const NOT_LISTED: &str = "This catalog isn't on the list";
@@ -1597,14 +1597,12 @@ mod tests {
         let at = |path: &str| format!("{}{path}", server.base);
         server.put("/page", "<html>");
         server.put("/nameless", r#"{"name": " ", "extensions": []}"#);
-        server.put("/huge", vec![b' '; CATALOG_MAX + 1]);
         server.put("/mixed", json!({ "name": "Mixed", "extensions": [1, { "id": "Not An Id" }, { "id": "echo1", "versions": [server.release("echo1", "1.0.0", "x")] },
             { "id": "echo1", "versions": [server.release("echo1", "2.0.0", "y")] }] }).to_string());
         for (path, why) in [
             ("/gone", "The server answered 404 Not Found"),
             ("/page", "This is no catalog: expected value at line 1 column 1"),
             ("/nameless", "This is no catalog: its name is empty or too long"),
-            ("/huge", "The file is too big"),
         ] {
             assert_eq!(look(&s, &at(path)).await.error.as_deref(), Some(why), "{path}");
         }
@@ -1612,6 +1610,18 @@ mod tests {
         let mixed = look(&s, &at("/mixed")).await;
         assert_eq!((mixed.name.as_deref(), mixed.extensions.len()), (Some("Mixed"), 1));
         assert_eq!((mixed.extensions[0].name.as_str(), mixed.extensions[0].version.as_deref()), ("ECHO1", Some("1.0.0")));
+    }
+
+    #[tokio::test]
+    async fn a_catalog_can_have_10_mb_and_no_more() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let mut catalog = json!({ "name": "Big", "extensions": [] }).to_string();
+        catalog += &" ".repeat(10 * 1024 * 1024 - catalog.len());
+        for (rest, name, why) in [("", Some("Big"), None), (" ", None, Some("The file is too big"))] {
+            server.put("/catalog.json", catalog.clone() + rest);
+            let shelf = look(&s, &format!("{}/catalog.json", server.base)).await;
+            assert_eq!((shelf.name.as_deref(), shelf.error.as_deref()), (name, why));
+        }
     }
 
     /// An author's folder as docs/extensions.md has it, whose program is on the server, too; it and the program. The extension has
