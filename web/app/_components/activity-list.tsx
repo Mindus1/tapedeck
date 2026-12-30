@@ -36,7 +36,7 @@ export function ActivityList({ items }: { items: Activity[] }) {
           {/* the 16 px icon centered on the text's first line */}
           <span className="mt-0.5 flex">{ICON[a.kind] ?? <ActivityIcon className="text-muted" />}</span>
           <div className="min-w-0 space-y-0.5">
-            <p id={`activity-${a.id}`} className="text-sm leading-snug">
+            <p id={`activity-${a.id}`} className="text-sm leading-snug wrap-anywhere">
               {serverText(a.text, t)}
             </p>
             <p className="text-xs text-muted">
