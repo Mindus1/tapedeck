@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/Mindus1/tapedeck/compare/v0.4.0...v0.5.0) (2026-12-30)
+
+
+### Added
+
+* **extensions:** Tapedeck brings the key of its own catalog, so that a changed one can't be trusted by mistake ([#66](https://github.com/Mindus1/tapedeck/issues/66)) ([08f9482](https://github.com/Mindus1/tapedeck/commit/08f94828a47d1a4cc4a9be7c5ceeac723ec44666))
+
 ## [0.4.0](https://github.com/Mindus1/tapedeck/compare/v0.3.0...v0.4.0) (2026-12-30)
 
 
