@@ -52,7 +52,7 @@ const offer = (id: string, name: string, more: object = {}) => ({
   id, name, icon: null, description: null, homepage: null, version: "1.0.0", changes: null, refused: null, installed: null, newer: false, ...more,
 });
 const shelf = (address: string, name: string | null, more: object = {}) => ({
-  address, name, error: null, state: "unsigned", key: null, remembered: null, extensions: [], ...more,
+  address, name, error: null, state: "unsigned", key: null, verified: false, remembered: null, extensions: [], ...more,
 });
 
 // What the catalogs answer; one that isn't among them keeps everyone waiting.
@@ -147,6 +147,8 @@ test("a signed catalog installs nothing once its key has changed, until that is 
   await add.click();
   const found = catalogs.getByRole("group", { name: "Try-outs" });
   await expect(found.getByText(`Signed with ${anna.key}`)).toBeVisible();
+  // whoever adds it still has to compare the key
+  await expect(found.getByText("Verified")).toHaveCount(0);
   // with another one by the time it is added, it isn't
   shop.signedBy(bea);
   await found.getByRole("button", { name: "Add catalog" }).click();
@@ -156,6 +158,7 @@ test("a signed catalog installs nothing once its key has changed, until that is 
   await expect(page.getByText("Try-outs added")).toBeVisible();
   const row = catalogs.getByRole("listitem").filter({ hasText: shop.address.replace("http://", "") });
   await expect(row.getByText(`Signed with ${anna.key}`)).toBeVisible();
+  await expect(row.getByText("Verified")).toBeVisible();
   await expect(row.getByRole("button", { name: "Copy" })).toHaveAccessibleDescription(`Signed with ${anna.key}`);
   await panelOf(page, "Available").getByRole("button", { name: "Install" }).click();
   await expect(page.getByText("Demo installed")).toBeVisible();
@@ -170,6 +173,7 @@ test("a signed catalog installs nothing once its key has changed, until that is 
   await expect(row.getByRole("alert")).toContainText("This catalog has another key than before");
   await expect(row.getByText(`Old key ${anna.key}`)).toBeVisible();
   await expect(row.getByText(`New key ${bea.key}`)).toBeVisible();
+  await expect(row.getByText("Verified")).toHaveCount(0);
   await expect(installed.getByText("No updates: its catalog's key has changed")).toBeVisible();
   await expect(installed.getByRole("button", { name: /^Update to/ })).toHaveCount(0);
 

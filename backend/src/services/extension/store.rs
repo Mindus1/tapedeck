@@ -180,6 +180,8 @@ pub struct Shelf {
     pub state: Option<State>,
     /// The catalog's own key.
     pub key: Option<String>,
+    /// Whether signatures were checked with it and fit: a key alone proves nothing.
+    pub verified: bool,
     /// The one it had, if it has changed.
     pub remembered: Option<String>,
     pub extensions: Vec<Available>,
@@ -579,8 +581,16 @@ fn fits(s: &St, catalog: &str, manifest: &Manifest) -> Result<(), String> {
 
 /// What the catalog at `address` has, if it has the key that is `named` with it.
 pub async fn look(s: &St, address: &str, named: Option<&str>) -> Shelf {
-    let mut shelf =
-        Shelf { address: address.into(), name: None, error: None, state: None, key: None, remembered: None, extensions: Vec::new() };
+    let mut shelf = Shelf {
+        address: address.into(),
+        name: None,
+        error: None,
+        state: None,
+        key: None,
+        verified: false,
+        remembered: None,
+        extensions: Vec::new(),
+    };
     let found = match read(s, address, named, false).await {
         Ok(found) => found,
         Err(error) => return Shelf { error: Some(error), ..shelf },
@@ -610,6 +620,9 @@ pub async fn look(s: &St, address: &str, named: Option<&str>) -> Shelf {
             id: offer.id,
         }
     };
+    // versions that aren't signed may be from before the key, but an extension with nothing else isn't its author's
+    let fits_key = found.offers.iter().any(|offer| !offer.releases.is_empty()) && !found.offers.iter().any(|offer| offer.none_signed);
+    shelf.verified = found.state == State::Signed && fits_key;
     shelf.extensions = found.offers.into_iter().map(show).collect();
     let remembered = found.known.filter(|_| found.state == State::Changed);
     Shelf { name: Some(found.name), state: Some(found.state), key: found.key, remembered, ..shelf }
@@ -1346,6 +1359,35 @@ mod tests {
         assert_eq!(slot(PRESET, None), PRESET);
         assert_ne!(slot(PRESET, Some(&a.key())), slot(PRESET, Some(&b.key())));
         assert_eq!(super::address(&slot(PRESET, Some(&a.key()))), Ok((PRESET.into(), Some(a.key()))));
+    }
+
+    #[tokio::test]
+    async fn a_catalog_is_verified_only_by_signatures_that_fit_its_key() {
+        let (s, server) = (crate::test_state(), Server::start().await);
+        let (anna, eve) = (Author::new(), Author::new());
+        let by = |author: &Author, id: &str| author.signs(id, server.release(id, "1.0.0", "x"));
+        let plain = server.release("alfa7", "0.9.0", "x");
+        let of = |id: &str, versions: &[Value]| json!({ "id": id, "versions": versions });
+        for (what, key, extensions, expected) in [
+            ("signed", Some(&anna), json!([of("alfa7", &[by(&anna, "alfa7")])]), true),
+            ("with an old version from before", Some(&anna), json!([of("alfa7", &[plain.clone(), by(&anna, "alfa7")])]), true),
+            ("beside one without versions", Some(&anna), json!([of("alfa7", &[by(&anna, "alfa7")]), of("bravo7", &[])]), true),
+            ("by someone else", Some(&anna), json!([of("alfa7", &[by(&eve, "alfa7")])]), false),
+            (
+                "one of two by someone else",
+                Some(&anna),
+                json!([of("alfa7", &[by(&anna, "alfa7")]), of("bravo7", &[by(&eve, "bravo7")])]),
+                false,
+            ),
+            ("only a key", Some(&anna), json!([]), false),
+            ("no key", None, json!([of("alfa7", std::slice::from_ref(&plain))]), false),
+        ] {
+            let address = format!("{}/{}.json", server.base, what.replace(' ', "-"));
+            let catalog = json!({ "name": "Tests", "key": key.map(Author::key), "extensions": extensions });
+            server.put(&format!("/{}.json", what.replace(' ', "-")), catalog.to_string());
+            let shelf = look(&s, &address).await;
+            assert_eq!((shelf.error, shelf.verified), (None, expected), "{what}");
+        }
     }
 
     #[tokio::test]
