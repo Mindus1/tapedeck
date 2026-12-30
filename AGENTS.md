@@ -8,11 +8,15 @@ Tapedeck records Twitch, YouTube and Kick live streams, other sites through Stre
 
 ## Furēmu
 
-Tapedeck always follows [Furēmu](https://github.com/Mindus1/furemu), the design system and handbook that all of Mindus' apps share. Read `docs/furemu.md` first; this file has only what is Tapedeck's own.
+**Before anything else, read the rules that all of Mindus' apps share, as they are now:**
 
-@docs/furemu.md
+```sh
+curl -fsSL https://raw.githubusercontent.com/Mindus1/furemu/main/RULES.md
+```
 
-Tapedeck is older than Furēmu and a web app, so this counts instead:
+They are the short version of [Furēmu](https://github.com/Mindus1/furemu): design, code, tests, repository, releases. They change, so they come from GitHub each time, never from memory, a copy or a checkout on this computer. Claude Code loads them by itself when a session starts (`.claude/settings.json`). Every other agent runs the command, and so does a subagent that doesn't have them. A check compares each pull request with them.
+
+This file has only what is Tapedeck's own. Where the two differ, this one counts. Tapedeck is older than Furēmu and a web app, so in particular:
 
 - **Look:** Tapedeck's own, in [`docs/design.md`](docs/design.md): its tokens, sizes, corners and pieces. No frame, no sheet, and the user can pick the accent. Furēmu's rules for behavior, focus, loading, errors and words hold here too.
 - **Commands and code:** those below. What is said there about GPUI, `themes/`, `check.sh` and installers is for desktop apps.

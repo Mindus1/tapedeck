@@ -13,6 +13,8 @@ Everyone here follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 [Development](docs/development.md) has what to install, how to run Tapedeck from source and how to test it. [How it works](docs/architecture.md) explains the recording pipeline, and [Design system](docs/design.md) the UI.
 
+Tapedeck follows [Furēmu](https://github.com/Mindus1/furemu), the design system and handbook it shares with its siblings, as it is on GitHub now. [Its rules in short](https://github.com/Mindus1/furemu/blob/main/RULES.md) are worth reading first, for people and for agents. A check in every pull request compares the two and says how to take over what has changed.
+
 ## Pull requests
 
 1. Fork the repository and cut a branch from `main`.
