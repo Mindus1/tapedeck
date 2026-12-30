@@ -670,3 +670,29 @@ test("removing the entries of several recordings speaks of all of them", async (
   await page.getByRole("region", { name: "Selection" }).getByRole("button", { name: "Remove entry from Tapedeck" }).click();
   await expect(page.getByText(/^Their chapters, transcripts and watch positions are removed too\. The video files stay on disk\./)).toBeVisible();
 });
+
+test("resetting the Library's filters the moment its search would be written doesn't bring the search back", async ({ page }) => {
+  const id = seedRecording({ title: "Reset at once" });
+  // the search is written 250 ms after typing: held here, to be let go in the same moment as the click
+  await page.addInitScript(() => {
+    const [set, clear, held] = [window.setTimeout, window.clearTimeout, new Map<number, () => void>()];
+    const stub = (run: () => void, ms?: number) => {
+      const id = set(ms === 250 ? () => {} : run, ms);
+      if (ms === 250) held.set(id, run);
+      return id;
+    };
+    Object.assign(window, { held, setTimeout: stub, clearTimeout: (id: number) => (held.delete(id), clear(id)) });
+  });
+  await page.goto("/library?q=Reset+at+once&starred=true");
+  const reset = page.getByRole("button", { name: "Reset filters" });
+  await expect(reset).toBeVisible();
+  await reset.evaluate(async (button: HTMLButtonElement) => {
+    button.click();
+    // the page has the new address, but nothing that waits for its next task has run
+    for (let i = 0; i < 20; i++) await null;
+    for (const run of [...(window as unknown as { held: Map<number, () => void> }).held.values()]) run();
+  });
+  await expect(page.locator(`a[href="/watch?id=${id}"]`).first()).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Search titles and channels" })).toHaveValue("");
+  await expect(page).toHaveURL(/\/library$/);
+});

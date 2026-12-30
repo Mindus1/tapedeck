@@ -121,6 +121,8 @@ function Library() {
     setQuery({ q: text });
   });
   useEffect(() => {
+    // nothing to write, and a write still under way would bring back a search that was just reset
+    if (typed.trim() === written.current) return;
     const timer = setTimeout(() => writeSearch(typed.trim()), 250);
     return () => clearTimeout(timer);
   }, [typed]);
