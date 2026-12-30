@@ -5,17 +5,17 @@ import { serverText } from "../_lib/format";
 import { rich, type T, useT } from "../_lib/i18n";
 import { type Platform, textIn } from "../_lib/services";
 import { useActions } from "./actions";
-import { PlatformIcon } from "./icons";
+import { PlatformIcon, ShieldCheckIcon } from "./icons";
 import { useShell } from "./shell";
 import { useSettingsDraft } from "./settings-draft";
-import { ActionButton, button, Card, ConfirmButton, CopyButton, ExternalLink, field, inset, link, Notice, Row, rows, Skeleton, SubmitButton, Toggle, useSubmit } from "./ui";
+import { ActionButton, badge, button, Card, ConfirmButton, CopyButton, ExternalLink, field, inset, link, Notice, Row, rows, Skeleton, SubmitButton, Toggle, useSubmit } from "./ui";
 
 const GUIDE = "https://github.com/Mindus1/tapedeck/blob/main/docs/extensions.md";
 
 // What a catalog has, on the list or not
 const look = (address: string) => api<Shelf>("/extensions/available", "POST", { address });
 const shelfOf = (address: string) =>
-  look(address).catch((e: Error): Shelf => ({ address, name: null, error: e.message, state: null, key: null, remembered: null, extensions: [] }));
+  look(address).catch((e: Error): Shelf => ({ address, name: null, error: e.message, state: null, key: null, verified: false, remembered: null, extensions: [] }));
 
 const short = (address: string) => address.replace(/^https?:\/\//, "");
 
@@ -221,7 +221,7 @@ export function ExtensionsSection({ extensions: { installed, broken, catalogs, c
                       </p>
                     )
                   )}
-                  {shelf?.state === "signed" && <Key label={t("Signed with")} value={shelf.key!} />}
+                  {shelf?.state === "signed" && <Key label={t("Signed with")} value={shelf.key!} verified={shelf.verified} />}
                 </div>
                 <ConfirmButton
                   label={t("Remove")}
@@ -311,9 +311,11 @@ const ItemSkeleton = () => (
   </li>
 );
 
-// A catalog's public key, to compare it with what its author says it is.
-function Key({ label, value }: { label: string; value: string }) {
+// A catalog's public key, to compare it with what its author says it is. Verified only on the list: before a catalog is
+// added, nobody has compared its key yet.
+function Key({ label, value, verified }: { label: string; value: string; verified?: boolean }) {
   const id = useId();
+  const { t } = useT();
   const { toast } = useActions();
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -321,6 +323,13 @@ function Key({ label, value }: { label: string; value: string }) {
         {label} <span className="font-mono break-all text-fg-2">{value}</span>
       </p>
       <CopyButton text={value} className={button.small} aria-describedby={id} onError={(message) => toast(false, message)} />
+      {verified && (
+        // 2 px less on the icon's side, as its glyph is inset
+        <span className={`${badge} gap-1 bg-ok-soft pl-1.5 text-ok`}>
+          <ShieldCheckIcon />
+          {t("Verified")}
+        </span>
+      )}
     </div>
   );
 }

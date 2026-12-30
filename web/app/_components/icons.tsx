@@ -379,6 +379,12 @@ export const ShieldIcon = (p: P) => (
     <path d="M12 3.5l7 2.5v5.5c0 4.2-2.8 7.4-7 9-4.2-1.6-7-4.8-7-9V6z" />
   </Icon>
 );
+export const ShieldCheckIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M12 3.5l7 2.5v5.5c0 4.2-2.8 7.4-7 9-4.2-1.6-7-4.8-7-9V6z" />
+    <path d="M8.8 12l2.3 2.3 4.1-4.4" />
+  </Icon>
+);
 export const GemIcon = (p: P) => (
   <Icon {...p}>
     <path d="M7 4.5h10l4 5-9 10-9-10z" />
