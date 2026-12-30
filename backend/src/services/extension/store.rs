@@ -27,9 +27,9 @@ use tokio::io::AsyncWriteExt;
 
 /// The catalog there is until an admin changes the list.
 const PRESET: &str = "https://github.com/Mindus1/tapedeck-extensions";
-/// The key that one is signed with, as `ed25519:…`. None yet: its owner has to make it, and until then it is met like any other
-/// catalog.
-const PRESET_KEY: Option<&str> = None;
+/// The key that one is signed with, also named in `SECURITY.md`. While the catalog has another key, or none, nothing is installed
+/// from it: change it there first (`key_history`), then here.
+const PRESET_KEY: &str = "ed25519:godSS-Zwfa_jYhoVvi0GUfcO7-ukeCmhu8txGAK17Rk";
 /// The setting with the catalogs' addresses, as a JSON list.
 pub const CATALOGS: &str = "extension_catalogs";
 /// The setting with the key each catalog was signed with last, by `slot`, as a JSON object. An empty one: an admin has accepted
@@ -359,7 +359,7 @@ fn verify(catalog: Catalog, remembered: Option<&str>, built_in: Option<&str>) ->
 #[cfg(fuzzing)]
 pub fn check_catalog(input: &Value) {
     let Ok(catalog) = serde_json::from_value(input.clone()) else { return };
-    let Ok(found) = verify(catalog, None, PRESET_KEY) else { return };
+    let Ok(found) = verify(catalog, None, None) else { return };
     found.offers.iter().for_each(|offer| drop(offer.newest()));
 }
 
@@ -397,7 +397,7 @@ fn promised(version: Value, id: &str, key: &str) -> Option<Release> {
 
 /// The key Tapedeck brings for a catalog.
 fn built_in(address: &str) -> Option<&'static str> {
-    PRESET_KEY.filter(|_| address == PRESET)
+    (address == PRESET).then_some(PRESET_KEY)
 }
 
 /// What a catalog's key is remembered under: its address, with the built-in key if it has one. So what was remembered beside
@@ -1339,6 +1339,9 @@ mod tests {
         assert_eq!(state(Some(&later), &[a.hands_over(&b)], Some(&a)), State::Changed);
         // an admin has accepted that there is none any more
         assert_eq!(state(Some(""), &[], None), State::Unsigned);
+        // the key that Tapedeck brings can be read, and is for its own catalog alone
+        assert_eq!(built_in(PRESET).map(key_bytes).map(|key| key.is_ok()), Some(true));
+        assert_eq!(built_in("https://github.com/anna/x"), None);
         // what was remembered counts beside the built-in key it was remembered with
         assert_eq!(slot(PRESET, None), PRESET);
         assert_ne!(slot(PRESET, Some(&a.key())), slot(PRESET, Some(&b.key())));
