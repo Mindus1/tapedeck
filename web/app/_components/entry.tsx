@@ -37,6 +37,7 @@ import {
   MultiFilter,
   overlay,
   Progress,
+  ServiceIcons,
   Skeleton,
   statusStyle,
   summary,
@@ -586,18 +587,20 @@ export function CardsSkeleton({ n = 4, className }: { n?: number; className: str
   );
 }
 
-// A recording as a card in a list (a <ul> with `cardGrid`): thumbnail with its length, title, channel and time; the menu
-// sits beside the link. A saved one's frames play over the thumbnail while the mouse rests on it.
+// A recording as a card in a list (a <ul> with `cardGrid`): thumbnail with its length, title, channel, time and service; the
+// menu sits beside the link. A saved one's frames play over the thumbnail while the mouse rests on it.
 export function RecordingCard({
   h,
   menu,
   channel = true,
+  service = true,
   dated = true,
   select,
 }: {
   h: HistoryEntry;
   menu?: MenuItem[];
   channel?: boolean;
+  service?: boolean; // false on a page where every card's is the same
   dated?: boolean; // false under a heading that is its day
   select?: Selectable; // where several can be picked
 }) {
@@ -637,7 +640,7 @@ export function RecordingCard({
       )}
       <Link href={h.status === "recording" ? liveHref(h.id) : watchHref(h.id)} onPointerEnter={startSlides} className="flex flex-1 flex-col">
       <EntryThumbnail h={h} chipsAt={chipsAt}>{sliding && <Slideshow h={h} />}</EntryThumbnail>
-      <div className="flex flex-1 flex-col gap-1 p-3 pr-10">
+      <div className="relative flex flex-1 flex-col gap-1 p-3 pr-10">
         <p title={h.title ?? undefined} className="line-clamp-2 text-sm leading-snug font-medium wrap-anywhere group-hover:text-accent-text">
           {h.title || t("Untitled stream")}
         </p>
@@ -650,6 +653,12 @@ export function RecordingCard({
           {(isFinished(h) || h.status === "recording") && h.bytes != null && ` · ${size(h.bytes, lang)}`}
         </p>
         {h.status === "failed" && <p className="text-xs text-danger">{failureSummary(h.error, t)}</p>}
+        {service && (
+          // centered above the menu's dots, and clear of its button also under a title of one line
+          <span className="absolute top-3 right-3.25">
+            <ServiceIcons login={h.login} />
+          </span>
+        )}
       </div>
       </Link>
       {menu && menu.length > 0 && (

@@ -22,7 +22,7 @@ Every color is a token, set once for both themes with `light-dark()`. The always
 | `accent`, `accent-hover`, `accent-soft`, `accent-text` | The one accent: primary buttons, selection, focus, links. Violet unless picked under Settings › Appearance: `_lib/accent.ts` derives all four from the pick, moving its lightness until the contrast rules hold, and they're set on `<html>` |
 | `live` | A running recording |
 | `ok`, `warn`, `danger` (+ `-soft`) | Outcomes, in text and in the soft boxes behind it |
-| `twitch`, `youtube`, `kick` | Platform marks only. An extension's mark has the color it brings, moved in lightness until it is readable (`inBothThemes`), or `muted`; a service without a mark has the plug in `muted` |
+| `twitch`, `youtube`, `kick` | Platform marks only. An extension's mark has the color it brings, moved in lightness until it is readable (`inBothThemes`), or `muted`; a service without a mark has the plug in `muted`. Where dozens stand together (the calendar's month) all marks are gray: `PlatformIcon` with `muted` |
 
 Text keeps 4.5:1 on the surfaces it's used on, and shapes that carry a state keep 3:1, in both themes. [`web/tests/unit/contrast.test.ts`](../web/tests/unit/contrast.test.ts) checks the token pairs, so a changed color can't slip below.
 
@@ -94,7 +94,7 @@ From `ui.tsx`:
 | `field`, `Select`, `SearchField`, `checkbox`, `Toggle`, `Segmented` | Form controls. `Select` is the native select with the dropdown arrow; its width goes in `className`. The picked segment has a `control` ring: its fill alone is too close to the track's |
 | `radioKeys` | The arrow keys of radio buttons that aren't a `Segmented` (the transcription engines, as cards) |
 | `NumberWithUnit` | A number field with what it counts after it, a word or a `Select` of units, always the same width |
-| `Filter`, `MultiFilter`, `ServiceFilter`, `ResetFilters` | A list's filters: one value (a small `Select`), or several (a popover of checkboxes with All and None); `ServiceFilter` is the services one. `ResetFilters` follows them, shown only while they leave something out. More of them than a phone has room for go into a `FilterBar`, which folds them there behind a button that counts the active ones. It has the row under the page's title and buttons to itself and `ResetFilters` the right end of the list's first heading, so nothing moves as filters come and go |
+| `Filter`, `MultiFilter`, `ServiceFilter`, `ResetFilters` | A list's filters: one value (a small `Select`), or several (a popover of checkboxes with All and None); `ServiceFilter` is the services one, each with its mark. `ResetFilters` follows them, shown only while they leave something out. More of them than a phone has room for go into a `FilterBar`, which folds them there behind a button that counts the active ones. It has the row under the page's title and buttons to itself and `ResetFilters` the right end of the list's first heading, so nothing moves as filters come and go |
 | `summary`, `disclosureArrow` | A disclosure (`<details className="group">`): its arrow points right and turns down while it's open. `Select` and `MultiFilter` draw a dropdown's arrow, which points down and turns up while the list is open |
 | `Card`, `Section`, `PageTitle`, `Row`, `Label` | Page structure. `PageTitle` names the browser's tab too; a page without one does it with `useTitle`. A `Row` goes by its card's width, not the screen's (`Card` is a container): label and control stand side by side from `@xl`, and a control's own width is written the same way (`@xl:w-56`). So do the rows of the channel list, the jobs and the settings' overview. A `Row`'s label is its control's name, its hint the description |
 | `flash` | What the settings search outlines for a moment: `Row` has it, anything else with an `id` in the search's list adds it |
@@ -110,7 +110,7 @@ From `ui.tsx`:
 | Toasts (`act` and `toast` from `useActions`, actions.tsx) | What an action has to say once it is done: a message goes by itself (not from under the pointer or the focus), an error stays until it is closed, and the same words again replace the ones before. While a dialog is open they go into it, since nothing outside it can be reached |
 | `link`, `ExternalLink` | Text links, underlined inside a paragraph, where the color alone wouldn't tell them from the words around them; one opening another site shows the external icon |
 | `CopyButton` | Copies a text (a link, a snippet) and says "Copied" on itself for a moment; a refusal goes to its `onError`. In a list its `of` names the row, as for `ConfirmButton` |
-| `Avatar`, `ChannelLink`, `ServiceIcons` | A channel: its picture (with its service's mark in the corner unless it is on Twitch), its name as a link to its page, and the marks of its service and its simulcast twins (`size-3.5`, each named for screen readers and in a tooltip). Where `ServiceIcons` sits next to the name, the avatar goes without its mark |
+| `Avatar`, `ChannelLink`, `ServiceIcons` | A channel: its picture (with its service's mark in the corner unless it is on Twitch), its name as a link to its page, and the marks of its service and its simulcast twins (`size-3.5`, each named for screen readers and in a tooltip). Where `ServiceIcons` sits next to the name or on the same card, the avatar goes without its mark |
 | `badge`, `overlay`, `statusStyle`, `LiveBadge` | Chips; `overlay` for chips over a picture or video, 20 px tall. What a chip explains in a tooltip stands in words on the page it is about (`EntryNotes` on a recording's), as a phone shows no tooltips |
 | `caption` | Small headings over a group |
 | `marked` | The words a search found, in the text it found them in (`<mark>`): Ctrl K's results, a chat's search |
@@ -135,7 +135,7 @@ A recording looks the same on Now, in the Library and on a channel's page. Its t
 - bottom right: the length
 - along the bottom edge: how far you watched, until it counts as watched
 
-Below it: the title (two lines at most), then channel · date · quality · size, and the "⋯" menu in the bottom right corner. A page leaves out only what it says already: the channel on its own page, the day under a heading that is that day. A running recording's card opens it live; its menu has From the start, Open channel, Skip the missed parts while it fetches them, Stop, and Stop and remove schedule. The Now page shows a single running recording as one wide card, the same thumbnail beside its details and buttons.
+Below it: the title (two lines at most), then channel · date · quality · size, its service's mark in the top right corner, and the "⋯" menu in the bottom right one, below the mark. A page leaves out only what it says already: the channel on its own page, and the service too unless the channel has simulcast twins; the day under a heading that is that day. A running recording's card opens it live; its menu has From the start, Open channel, Skip the missed parts while it fetches them, Stop, and Stop and remove schedule. The Now page shows a single running recording as one wide card, the same thumbnail beside its details and buttons, the service's mark beside its menu.
 
 ## The seek bar
 

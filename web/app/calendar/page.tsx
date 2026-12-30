@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useCallback, useState } from "react";
-import { AlertIcon, ChevronIcon, StarIcon } from "../_components/icons";
+import { AlertIcon, ChevronIcon, PlatformIcon, StarIcon } from "../_components/icons";
 import { button, caption, Notice, PageTitle } from "../_components/ui";
 import { api, type HistoryEntry, type Schedule } from "../_lib/api";
 import { isoDate, monthCells, timeOfDay, watchHref, WEEKDAYS } from "../_lib/format";
 import { useT } from "../_lib/i18n";
+import { platformOf, serviceName } from "../_lib/services";
 import { useLive } from "../_lib/use-live";
 
 const SHOWN_PER_DAY = 3;
@@ -23,6 +24,9 @@ async function recordedIn(range: string): Promise<HistoryEntry[]> {
   }
 }
 
+// An entry's service, first in its line so that a day's icons line up; hidden where the time is.
+const mark = (login: string) => <PlatformIcon platform={platformOf(login)} muted className="hidden size-3.5 @[7rem]:block" />;
+
 // A month of recordings, plus the days planned schedules will record on (from today on).
 export default function CalendarPage() {
   const [month, setMonth] = useState(() => {
@@ -36,6 +40,7 @@ export default function CalendarPage() {
   // the day that shows all of its recordings
   const [open, setOpen] = useState<string | null>(null);
   const { t, lang } = useT();
+  const service = (login: string) => serviceName(platformOf(login), t);
 
   const cells = monthCells(month);
   // oxlint-disable-next-line react/purity -- the day it is
@@ -130,11 +135,12 @@ export default function CalendarPage() {
                   <Link
                     key={h.id}
                     href={watchHref(h.id)}
-                    title={`${h.display_name}: ${h.title || t("Untitled stream")}`}
+                    title={`${h.display_name} (${service(h.login)}): ${h.title || t("Untitled stream")}`}
                     className={`flex items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 text-xs transition-colors ${
                       h.status === "failed" ? "bg-danger-soft text-danger hover:border-danger" : "bg-raised text-fg-2 hover:bg-border hover:text-fg"
                     }`}
                   >
+                    {mark(h.login)}
                     {h.status === "failed" && (
                       <>
                         <AlertIcon className="size-3.5" />
@@ -143,6 +149,7 @@ export default function CalendarPage() {
                     )}
                     {h.starred && <StarIcon filled className="size-3.5 text-warn" />}
                     <span className="min-w-0 truncate">{h.display_name}</span>
+                    <span className="sr-only"> {service(h.login)}</span>
                     {/* a day as narrow as on a phone has room for the name only */}
                     <span className="ml-auto hidden shrink-0 pl-1 text-muted @[7rem]:inline">{timeOfDay(h.started_at, lang)}</span>
                   </Link>
@@ -158,9 +165,17 @@ export default function CalendarPage() {
                   </button>
                 )}
                 {plans.map(({ login, display_name: name }) => (
-                  <p key={login} title={`${name}: ${t("planned")}`} className="truncate rounded-md border border-dashed border-control px-1.5 py-0.5 text-xs text-muted">
-                    {name}
-                    <span className="sr-only"> {t("planned")}</span>
+                  <p
+                    key={login}
+                    title={`${name} (${service(login)}): ${t("planned")}`}
+                    className="flex items-center gap-1 rounded-md border border-dashed border-control px-1.5 py-0.5 text-xs text-muted"
+                  >
+                    {mark(login)}
+                    <span className="min-w-0 truncate">{name}</span>
+                    <span className="sr-only">
+                      {" "}
+                      {service(login)} {t("planned")}
+                    </span>
                   </p>
                 ))}
               </div>

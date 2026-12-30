@@ -509,7 +509,7 @@ export function ServiceFilter({
             ? t("No services")
             : t("{n} of {total} services", { n: shown, total: services.length })
       }
-      options={services.map(({ id }): [string, string] => [id, serviceName(id, t)])}
+      options={services.map(({ id }) => [id, serviceName(id, t), <PlatformIcon key={id} platform={id} />])}
       off={off}
       onChange={onChange}
       small={small}
@@ -560,7 +560,7 @@ export function MultiFilter({
 }: {
   label: string;
   text: string;
-  options: [string, string][];
+  options: [string, string, ReactNode?][]; // an icon before the name, if any
   off: string[];
   onChange: (off: string[]) => void;
   small?: boolean;
@@ -592,7 +592,7 @@ export function MultiFilter({
           </button>
         </div>
         <div role="group" aria-label={label} className={`grid gap-x-4 gap-y-2 text-sm ${many ? "sm:grid-cols-2" : ""}`}>
-          {options.map(([v, name]) => (
+          {options.map(([v, name, icon]) => (
             <label key={v} className="flex items-center gap-2 pointer-coarse:min-h-9">
               <input
                 type="checkbox"
@@ -600,6 +600,7 @@ export function MultiFilter({
                 checked={!off.includes(v)}
                 onChange={(e) => onChange(e.target.checked ? off.filter((o) => o !== v) : [...off, v])}
               />
+              {icon}
               {name}
             </label>
           ))}
@@ -694,7 +695,7 @@ export function Empty({ title, text, children }: { title?: ReactNode; text: stri
 
 // The service a channel is on, then one mark per simulcast twin whose chat is saved with its recordings ("Kick: xqc").
 // A YouTube twin's key is a channel id, which names nobody: its mark says the service alone.
-export function ServiceIcons({ login, twins }: { login: string; twins: string[] }) {
+export function ServiceIcons({ login, twins = [] }: { login: string; twins?: string[] }) {
   const { t } = useT();
   return (
     <span className="flex shrink-0 items-center gap-1">

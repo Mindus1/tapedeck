@@ -281,10 +281,16 @@ const MARKS: Record<Platform, [(p: P) => ReactElement, string] | undefined> = {
   kick: [KickIcon, "text-kick"],
   other: [GlobeIcon, "text-muted"],
 };
-// A platform's mark in its color; an extension's is the one it brings (`icon` for one that isn't installed), else the plug.
-export function PlatformIcon({ platform, icon = serviceOf(platform)?.icon, className = "" }: P & { platform: Platform; icon?: ServiceIcon | null }) {
+// A platform's mark in its color, or gray (`muted`) where there are many; an extension's is the one it brings (`icon` for one
+// that isn't installed), else the plug.
+export function PlatformIcon({
+  platform,
+  icon = serviceOf(platform)?.icon,
+  muted,
+  className = "",
+}: P & { platform: Platform; icon?: ServiceIcon | null; muted?: boolean }) {
   if (icon) {
-    const color = icon.color && inBothThemes(icon.color);
+    const color = !muted && icon.color && inBothThemes(icon.color);
     return (
       <svg
         viewBox="0 0 24 24"
@@ -298,7 +304,7 @@ export function PlatformIcon({ platform, icon = serviceOf(platform)?.icon, class
     );
   }
   const [Mark, color] = MARKS[platform] ?? [PlugIcon, "text-muted"];
-  return <Mark className={`${className} ${color}`} />;
+  return <Mark className={`${className} ${muted ? "text-muted" : color}`} />;
 }
 // Centered by eye: the triangle's center of mass sits a little right of the middle, where it looks centered (its box
 // would sit further right, its centroid alone looks too far left), so no button needs to nudge it.

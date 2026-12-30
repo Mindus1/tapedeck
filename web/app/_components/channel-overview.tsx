@@ -223,6 +223,7 @@ function Channel({ login }: { login: string }) {
                   key={h.id}
                   h={h}
                   channel={false}
+                  service={twins.length > 0}
                   menu={entryMenu(h, act, t, admin, share)}
                   select={admin ? selection.box(h.id) : undefined}
                 />
