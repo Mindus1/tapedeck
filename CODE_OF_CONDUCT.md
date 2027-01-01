@@ -6,6 +6,6 @@ In short: be kind, assume good intentions, criticize ideas and not people. Haras
 
 ## Reporting
 
-Report a problem privately to the maintainer through [GitHub's private report form](https://github.com/ferrichrome/tapedeck/security/advisories/new); say at the top that it is about conduct. Reports are read by the maintainer only, are kept confidential, and get an answer within a week. What follows depends on what happened, from a private word to a ban from the project.
+Report a problem privately to the maintainers through [GitHub's private report form](https://github.com/ferrichrome/tapedeck/security/advisories/new); say at the top that it is about conduct. Reports are read by the maintainers only, are kept confidential, and get an answer within a week. What follows depends on what happened, from a private word to a ban from the project.
 
 GitHub's own staff can be reached through [Report abuse](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam) for anything that breaks the platform's rules.
