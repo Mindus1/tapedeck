@@ -512,6 +512,11 @@ const de: Record<string, string> = {
   "{n} recordings ({size}) move to the trash, where you can restore them for 7 days. A star keeps one.":
     "{n} Aufnahmen ({size}) kommen in den Papierkorb und lassen sich dort 7 Tage lang wiederherstellen. Was du markierst, bleibt.",
   "Nothing moves to the trash tonight.": "Heute Nacht kommt nichts in den Papierkorb.",
+  "The file of 1 recording isn't there. It goes too if its drive is back by then.":
+    "Die Datei von 1 Aufnahme ist nicht da. Sie kommt dazu, wenn ihr Laufwerk bis dahin wieder da ist.",
+  "The files of {n} recordings aren't there. They go too if their drive is back by then.":
+    "Die Dateien von {n} Aufnahmen sind nicht da. Sie kommen dazu, wenn ihr Laufwerk bis dahin wieder da ist.",
+  "File not there": "Datei nicht da",
   "Cleanup rules are on each channel's page, and for a whole service under Settings › Services.":
     "Aufräumregeln stehen auf der Seite jedes Kanals, für einen ganzen Dienst unter Einstellungen › Dienste.",
   Stays: "Bleibt",

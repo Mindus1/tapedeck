@@ -854,11 +854,10 @@ pub(super) struct RetentionOut {
 }
 
 pub(super) async fn get_retention(State(s): State<St>, Path(login): Path<String>) -> ApiResult<RetentionOut> {
-    let (own, defaults) = {
-        let db = s.db.lock().unwrap();
-        (storage::own_policy(&db, &login)?, storage::service_policy(&db, Platform::of(&login)))
-    };
-    let expired_now = storage::tonight(&s, vec![login]).await?.len();
+    let db = s.db.lock().unwrap();
+    let own = storage::own_policy(&db, &login)?;
+    let defaults = storage::service_policy(&db, Platform::of(&login));
+    let expired_now = storage::tonight(&db, &login)?.len();
     Ok(Json(RetentionOut { policy: WithDefaults { own, defaults }, expired_now }))
 }
 
@@ -884,13 +883,12 @@ pub(super) struct ServiceRetentionOut {
 
 pub(super) async fn get_service_retention(State(s): State<St>, Path(name): Path<String>) -> ApiResult<ServiceRetentionOut> {
     let platform = service(&name)?;
-    let (policy, mut logins) = {
-        let db = s.db.lock().unwrap();
-        (storage::service_policy(&db, platform), storage::recorded_channels(&db)?)
-    };
-    logins.retain(|login| Platform::of(login) == platform);
-    let expired_now = storage::tonight(&s, logins).await?.len();
-    Ok(Json(ServiceRetentionOut { policy, expired_now }))
+    let db = s.db.lock().unwrap();
+    let mut expired_now = 0;
+    for login in storage::recorded_channels(&db)?.iter().filter(|login| Platform::of(login) == platform) {
+        expired_now += storage::tonight(&db, login)?.len();
+    }
+    Ok(Json(ServiceRetentionOut { policy: storage::service_policy(&db, platform), expired_now }))
 }
 
 pub(super) async fn put_service_retention(
@@ -2021,19 +2019,13 @@ mod tests {
         assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM schedules"), 0);
     }
 
-    /// Saved recordings `(id, channel, when it began)`, each with a file of its own in `dir`.
-    fn recorded(s: &crate::St, dir: &std::path::Path, recordings: &[(i64, &str, i64)]) {
-        for (id, login, started_at) in recordings {
-            let file = dir.join(format!("{id}.mp4"));
-            std::fs::write(&file, "video").unwrap();
-            saved(s, *id, login, *started_at, &file);
-        }
-    }
-
     #[tokio::test]
     async fn keeps_retention_rules_per_channel() {
         let s = crate::test_state();
-        recorded(&s, &test_dir("retention"), &[(1, "vexa", 10), (2, "vexa", 20)]);
+        seed(
+            &s,
+            "INSERT INTO history(login, started_at, status, file) VALUES ('vexa', 10, 'done', 'a.mp4'), ('vexa', 20, 'done', 'b.mp4')",
+        );
         let put = async |policy: Value| call(&s, "PUT", "/channels/vexa/retention", Some(policy), None).await;
         assert_eq!(put(json!({ "keep_last": -1 })).await.status, StatusCode::BAD_REQUEST);
         assert_eq!(put(json!({ "keep_last": 1 })).await.json()["expired_now"], 1);
@@ -2047,13 +2039,15 @@ mod tests {
         let s = crate::test_state();
         let dir = test_dir("cleanup-preview");
         // thirty days old at midnight, but not yet
-        let tonight = crate::storage::next_midnight() - 30 * 86400 - 1;
-        recorded(
-            &s,
-            &dir,
-            &[(1, "vexa", 10), (2, "vexa", 20), (3, "vexa", 30), (4, "kick:moss", tonight), (5, "kick:moss", tonight + 3600)],
-        );
-        // one whose file is gone stays where it is, as its disk may only be away
+        let tonight = crate::storage::start_of_day(1) - 30 * 86400 - 1;
+        for (id, login, started_at) in
+            [(1, "vexa", 10), (2, "vexa", 20), (3, "vexa", 30), (4, "kick:moss", tonight), (5, "kick:moss", tonight + 3600)]
+        {
+            let file = dir.join(format!("{id}.mp4"));
+            std::fs::write(&file, "video").unwrap();
+            saved(&s, id, login, started_at, &file);
+        }
+        // one whose file is gone stays where it is, as its disk may only be away: it goes once that is back
         saved(&s, 6, "vexa", 5, &dir.join("away.mp4"));
         seed(
             &s,
@@ -2061,15 +2055,16 @@ mod tests {
         );
         let list = async || call(&s, "GET", "/cleanup", None, None).await;
         let found = list().await;
-        assert_eq!(ids(&found), [1, 2, 4]); // the oldest first
-        let why = |at: usize| (found.json()[at]["why"].clone(), found.json()[at]["limit"].clone());
-        assert_eq!((why(0), why(2)), ((json!("keep_last"), json!(1)), (json!("keep_days"), json!(30))));
-        // the counts beside the rules are of the same recordings
+        assert_eq!(ids(&found), [6, 1, 2, 4]); // the oldest first
+        let why = |at: usize| (found.json()[at]["why"].clone(), found.json()[at]["limit"].clone(), found.json()[at]["away"].clone());
+        assert_eq!(why(0), (json!("keep_last"), json!(1), json!(true)));
+        assert_eq!((why(1).2, why(3)), (json!(false), (json!("keep_days"), json!(30), json!(false))));
+        // the counts beside the rules go by the tables alone, so that a disk that hangs doesn't hold up the page
         let count = async |path: &str| call(&s, "GET", path, None, None).await.json()["expired_now"].clone();
-        assert_eq!((count("/channels/vexa/retention").await, count("/services/kick/retention").await), (json!(2), json!(1)));
+        assert_eq!((count("/channels/vexa/retention").await, count("/services/kick/retention").await), (json!(3), json!(1)));
 
         call(&s, "PUT", "/history/2/star", Some(json!({ "starred": true })), None).await;
-        assert_eq!(ids(&list().await), [1, 4]);
+        assert_eq!(ids(&list().await), [6, 1, 4]);
     }
 
     #[tokio::test]
@@ -2110,8 +2105,10 @@ mod tests {
     #[tokio::test]
     async fn keeps_defaults_per_service() {
         let s = crate::test_state();
-        let dir = test_dir("service-retention");
-        recorded(&s, &dir, &[(1, "vexa", 10), (2, "vexa", 20)]);
+        seed(
+            &s,
+            "INSERT INTO history(login, started_at, status, file) VALUES ('vexa', 10, 'done', 'a.mp4'), ('vexa', 20, 'done', 'b.mp4')",
+        );
         let rules = json!({ "min_minutes": 30, "chat": false, "games": ["Chess"] });
         let saved = call(&s, "PUT", "/services/twitch/rules", Some(rules), None).await.json();
         assert_eq!((&saved["min_minutes"], &saved["games"]), (&json!(30), &json!([])));
@@ -2123,7 +2120,11 @@ mod tests {
         // YouTube's defaults are its own
         assert_eq!(call(&s, "GET", "/channels/yt:UCx/rules", None, None).await.json()["defaults"]["min_minutes"], Value::Null);
         // tonight's count is over all of the service's channels
-        recorded(&s, &dir, &[(3, "moss", 10), (4, "moss", 20), (5, "kick:moss", 10), (6, "kick:moss", 20)]);
+        seed(
+            &s,
+            "INSERT INTO history(login, started_at, status, file) VALUES ('moss', 10, 'done', 'c.mp4'), ('moss', 20, 'done', 'd.mp4'),
+                ('kick:moss', 10, 'done', 'e.mp4'), ('kick:moss', 20, 'done', 'f.mp4')",
+        );
         let defaults = call(&s, "PUT", "/services/twitch/retention", Some(json!({ "keep_last": 1 })), None).await.json();
         assert_eq!((&defaults["keep_last"], &defaults["expired_now"]), (&json!(1), &json!(2)));
         let retention = call(&s, "GET", "/channels/vexa/retention", None, None).await.json();

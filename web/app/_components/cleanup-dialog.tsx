@@ -47,8 +47,10 @@ export function CleanupDialog({ login, service, onClose }: CleanupScope & { onCl
       if (!starred) setKept((list) => list.filter((k) => k.id !== h.id));
     });
 
-  const going = (tonight ?? []).filter((h) => (!login || h.login === login) && (!service || platformOf(h.login) === service));
-  const list = [...going, ...staying].sort((a, b) => a.started_at - b.started_at || a.id - b.id);
+  const listed = (tonight ?? []).filter((h) => (!login || h.login === login) && (!service || platformOf(h.login) === service));
+  const going = listed.filter((h) => !h.away);
+  const away = listed.length - going.length;
+  const list = [...listed, ...staying].sort((a, b) => a.started_at - b.started_at || a.id - b.id);
   const bytes = size(going.reduce((sum, h) => sum + (h.bytes ?? 0), 0), lang);
   const title = t("Cleanup tonight");
   return (
@@ -65,6 +67,8 @@ export function CleanupDialog({ login, service, onClose }: CleanupScope & { onCl
               : going.length === 1
                 ? t("1 recording ({size}) moves to the trash, where you can restore it for 7 days. A star keeps it.", { size: bytes })
                 : t("{n} recordings ({size}) move to the trash, where you can restore them for 7 days. A star keeps one.", { n: going.length, size: bytes }))}
+          {away > 0 &&
+            ` ${away === 1 ? t("The file of 1 recording isn't there. It goes too if its drive is back by then.") : t("The files of {n} recordings aren't there. They go too if their drive is back by then.", { n: away })}`}
         </p>
       </div>
       {error && (
@@ -98,7 +102,13 @@ export function CleanupDialog({ login, service, onClose }: CleanupScope & { onCl
                         {h.bytes != null && `\u00a0· ${size(h.bytes, lang)}`}
                       </p>
                     </div>
-                    <span className={`${badge} shrink-0 ${keep ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn"}`}>{keep ? t("Stays") : cleanupReason(h, t, lang)}</span>
+                    {keep ? (
+                      <span className={`${badge} shrink-0 bg-ok-soft text-ok`}>{t("Stays")}</span>
+                    ) : h.away ? (
+                      <span className={`${badge} shrink-0 bg-raised text-muted`}>{t("File not there")}</span>
+                    ) : (
+                      <span className={`${badge} shrink-0 bg-warn-soft text-warn`}>{cleanupReason(h, t, lang)}</span>
+                    )}
                   </div>
                   <ActionButton className={`${button.small} sm:min-w-25`} aria-pressed={keep} aria-label={`${keep ? t("Starred") : t("Star")}: ${name}`} onClick={() => star(h, !keep)}>
                     <StarIcon filled={keep} className="size-3.5" />

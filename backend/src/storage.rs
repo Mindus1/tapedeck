@@ -1004,35 +1004,33 @@ fn empty_trash(s: &St) {
 }
 
 /// What a channel's rules let go at `at`.
-fn let_go(s: &St, login: &str, at: i64) -> rusqlite::Result<Vec<(i64, Reason)>> {
-    let db = s.db.lock().unwrap();
-    Ok(expired(&policy(&db, login)?, &candidates(&db, login)?, at))
+fn let_go(db: &Connection, login: &str, at: i64) -> rusqlite::Result<Vec<(i64, Reason)>> {
+    Ok(expired(&policy(db, login)?, &candidates(db, login)?, at))
 }
 
 /// Whether cleanup can move a recording. One whose file isn't there frees no space, and its disk may only be away: nothing
-/// would move, and once the trash forgot the recording, its files would stay on that disk unknown.
-fn there(s: &St, id: i64) -> bool {
+/// would move, and once the trash forgot the recording, its files would stay on that disk unknown. Reads the disk.
+pub fn there(s: &St, id: i64) -> bool {
     file_of(s, id).is_ok_and(|file| file.is_some_and(|file| file.exists()))
 }
 
-/// When the next nightly cleanup is due: the daily maintenance begins with the day.
-pub fn next_midnight() -> i64 {
-    let today = crate::local(now());
-    today.tomorrow().and_then(|day| day.start_of_day()).map_or(today.timestamp(), |day| day.timestamp()).as_second()
+/// Whether anyone starred a recording.
+fn starred(s: &St, id: i64) -> bool {
+    let any = "SELECT EXISTS(SELECT 1 FROM stars WHERE history_id = ?1)";
+    s.db.lock().unwrap().query_row(any, [id], |r| r.get(0)).unwrap_or(true)
 }
 
-/// What tonight's cleanup would move to the trash of these channels' recordings, as the rules and stars are now.
-pub async fn tonight(s: &St, logins: Vec<String>) -> rusqlite::Result<Vec<(i64, Reason)>> {
-    let (s, at) = (s.clone(), next_midnight());
-    // it looks at the files, which may be on a slow disk: off the runtime's threads
-    let looking = tokio::task::spawn_blocking(move || {
-        let mut out = Vec::new();
-        for login in logins {
-            out.extend(let_go(&s, &login, at)?.into_iter().filter(|(id, _)| there(&s, *id)));
-        }
-        Ok(out)
-    });
-    looking.await.unwrap()
+/// When the day began, or the one in `days` begins. Cleanup counts ages up to here, whenever in the day it runs: it takes
+/// what the day before showed for the night, and nothing that only got old enough since.
+pub fn start_of_day(days: i64) -> i64 {
+    let now = crate::local(now());
+    now.checked_add(jiff::Span::new().days(days)).and_then(|day| day.start_of_day()).unwrap_or(now).timestamp().as_second()
+}
+
+/// What tonight's cleanup lets go of a channel's recordings, as the rules and stars are now. It moves those whose file is
+/// `there`, which this doesn't look at: a disk that hangs would hold up whoever asks.
+pub fn tonight(db: &Connection, login: &str) -> rusqlite::Result<Vec<(i64, Reason)>> {
+    let_go(db, login, start_of_day(1))
 }
 
 /// The channels with recordings outside the trash.
@@ -1051,10 +1049,11 @@ async fn clean_up(s: &St) {
             .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
             .unwrap_or_default();
     for (login, name) in channels {
-        let Ok(gone) = let_go(s, &login, now()) else { continue };
+        let Ok(gone) = let_go(&s.db.lock().unwrap(), &login, start_of_day(0)) else { continue };
         let mut moved = 0;
         for (id, _) in gone {
-            moved += (there(s, id) && trash(s, id).await.is_ok()) as usize;
+            // the ones before it took their time to move, and someone may have starred it since
+            moved += (there(s, id) && !starred(s, id) && trash(s, id).await.is_ok()) as usize;
         }
         if moved > 0 {
             s.activity("cleanup", &login, None, format!("{name}: cleanup moved {} to the trash", recordings(moved)));
@@ -1523,6 +1522,26 @@ mod tests {
         assert!(!old.exists() && new.exists());
         assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM history WHERE deleted_at IS NOT NULL"), 1);
         assert_eq!(one::<String>(&s, "SELECT text FROM activity"), "Chan: cleanup moved 1 recording to the trash");
+    }
+
+    #[tokio::test]
+    async fn cleanup_counts_ages_up_to_the_days_start_and_heeds_a_star_given_while_it_runs() {
+        let s = crate::test_state();
+        let root = crate::test_path("cleanup-day");
+        let midnight = super::start_of_day(0);
+        // thirty days old only since a moment after midnight: last night's list didn't have it, tonight's does
+        for (id, started_at) in [(1, midnight - 30 * DAY + 1), (2, midnight - 31 * DAY), (3, midnight - 32 * DAY)] {
+            recording(&s, &root, id, &format!("rec{id}"), 0);
+            crate::exec(&s, "UPDATE history SET started_at = ?2 WHERE id = ?1", params![id, started_at]);
+        }
+        crate::seed(
+            &s,
+            "INSERT INTO retention(login, keep_days) VALUES ('chan', 30);
+             CREATE TRIGGER star AFTER UPDATE OF deleted_at ON history WHEN NEW.id = 2 BEGIN INSERT INTO stars VALUES ('admin', 3); END",
+        );
+        super::clean_up(&s).await;
+        assert_eq!(crate::all::<i64>(&s, "SELECT id FROM history WHERE deleted_at IS NOT NULL"), [2]);
+        assert_eq!(super::tonight(&s.db.lock().unwrap(), "chan").unwrap(), [(1, Reason::KeepDays(30))]);
     }
 
     #[tokio::test]

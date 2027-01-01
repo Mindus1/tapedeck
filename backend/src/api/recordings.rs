@@ -1393,21 +1393,32 @@ pub(super) struct LetGo {
     /// `why` and `limit`: the rule that lets it go, by its name in `/channels/{login}/retention`, and its number.
     #[serde(flatten)]
     reason: storage::Reason,
+    /// Its file isn't there, so it stays unless its disk is back by then.
+    away: bool,
 }
 
-/// What tonight's cleanup would move to the trash, over all channels, the oldest first.
+/// What tonight's cleanup lets go, over all channels, the oldest first.
 pub(super) async fn cleanup_preview(State(s): State<St>, headers: axum::http::HeaderMap) -> ApiResult<Vec<LetGo>> {
-    let logins = storage::recorded_channels(&s.db.lock().unwrap())?;
-    let gone = storage::tonight(&s, logins).await?;
     let known = Known::now(&s, &headers)?;
-    let db = s.db.lock().unwrap();
-    let mut one = db.prepare(&format!("SELECT {HISTORY_COLUMNS} FROM history WHERE id = ?1"))?;
     let mut out = Vec::new();
-    for (id, reason) in gone {
-        out.extend(one.query_row([id], |r| history_row(r, &known)).optional()?.map(|entry| LetGo { entry, reason }));
+    {
+        let db = s.db.lock().unwrap();
+        let mut one = db.prepare(&format!("SELECT {HISTORY_COLUMNS} FROM history WHERE id = ?1"))?;
+        for login in storage::recorded_channels(&db)? {
+            for (id, reason) in storage::tonight(&db, &login)? {
+                out.push(LetGo { entry: one.query_row([id], |r| history_row(r, &known))?, reason, away: false });
+            }
+        }
     }
     out.sort_by_key(|r| (r.entry.started_at, r.entry.id));
-    Ok(Json(out))
+    // the files may be on a slow disk: off the runtime's threads
+    let looking = tokio::task::spawn_blocking(move || {
+        for r in &mut out {
+            r.away = !storage::there(&s, r.entry.id);
+        }
+        out
+    });
+    Ok(Json(looking.await?))
 }
 
 /// How the asking viewer arranged the Now page: its sections by the names the UI gives them, in order, and the hidden

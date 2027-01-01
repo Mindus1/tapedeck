@@ -589,8 +589,9 @@ export type StorageSettings = {
 export type Policy = { keep_days: number | null; keep_last: number | null; max_gb: number | null; watched_days: number | null };
 // a channel's cleanup rules, its service's defaults, and how many recordings they let go tonight
 export type Retention = Policy & { defaults: Policy; expired_now: number };
-// a recording that goes to the trash tonight: the rule that lets it go, and that rule's number
-export type CleanupEntry = HistoryEntry & { why: keyof Policy; limit: number };
+// a recording that goes to the trash tonight: the rule that lets it go, that rule's number, and whether its file isn't
+// there, which keeps it until its drive is back
+export type CleanupEntry = HistoryEntry & { why: keyof Policy; limit: number; away: boolean };
 
 export type ChannelResult = {
   broadcaster_login: string;

@@ -284,6 +284,8 @@ test("the trash is emptied only while all of it shows, every service with it, an
 test("the trash shows what cleanup brings tonight and why, and a star keeps a recording from it", async ({ page }) => {
   const old = seedRecording({ login: "tidyvexa", name: "TidyVexa", title: "Old evening", started: 1_790_000_000, video: true });
   seedRecording({ login: "tidyvexa", name: "TidyVexa", title: "Latest evening", started: 1_790_100_000, video: true });
+  // no file: its drive isn't connected
+  seedRecording({ login: "tidyvexa", name: "TidyVexa", title: "On another drive", started: 1_789_900_000 });
   const rules = (data: object) => page.request.put("/api/channels/tidyvexa/retention", { data });
   await rules({ keep_last: 1 });
   await page.goto("/library?trash=true");
@@ -292,6 +294,9 @@ test("the trash shows what cleanup brings tonight and why, and a star keeps a re
   const row = dialog.getByRole("listitem").filter({ hasText: "Old evening" });
   await expect(row).toContainText("Not the newest");
   await expect(dialog.getByText("Latest evening")).toHaveCount(0);
+  await expect(dialog.getByRole("listitem").filter({ hasText: "On another drive" })).toContainText("File not there");
+  await expect(dialog.getByRole("status")).toContainText("1 recording (");
+  await expect(dialog.getByRole("status")).toContainText("The file of 1 recording isn't there.");
 
   // it stays in the list, so the star can be taken back
   const star = row.getByRole("button", { name: /: Old evening$/ });
