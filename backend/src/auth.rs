@@ -89,8 +89,9 @@ pub fn allowed(protected: bool, role: Option<Role>, method: &Method, path: &str)
         // where a viewer stopped watching, what they watched and what they starred are their own, and a play link only
         // lets them watch elsewhere
         Some(Role::Viewer) if method == Method::PUT && ["/progress", "/watched", "/star"].iter().any(|own| path.ends_with(own)) => Ok(()),
-        // as is how they arranged the Now page
+        // as is what they set under Appearance; the handlers refuse the viewer password (`person`)
         Some(Role::Viewer) if method == Method::PUT && path == "/now/layout" => Ok(()),
+        Some(Role::Viewer) if (method == Method::PUT || method == Method::POST) && path == "/appearance" => Ok(()),
         Some(Role::Viewer) if method == Method::POST && path.ends_with("/play-link") => Ok(()),
         // the days a plan falls on: a POST for the plan in its body, which changes nothing
         Some(Role::Viewer) if method == Method::POST && path == "/plan/days" => Ok(()),
@@ -377,6 +378,12 @@ pub fn viewer(s: &St, headers: &HeaderMap) -> String {
     }
 }
 
+/// The `viewer` what is set under Settings › Appearance is kept for; nobody after the viewer password: several people may
+/// share it, and one's theme would be everyone's. Locks `db`.
+pub fn person(s: &St, headers: &HeaderMap) -> Option<String> {
+    Some(viewer(s, headers)).filter(|viewer| viewer != Role::Viewer.name())
+}
+
 /// Who is asking (everyone is admin while there is no admin password).
 pub fn role_of(s: &St, headers: &HeaderMap) -> Role {
     match password(s, "admin_password") {
@@ -450,7 +457,7 @@ pub fn cross_site(method: &Method, headers: &HeaderMap) -> bool {
 }
 
 const LOG_IN: &str = "Log in to continue";
-const ONLY_WATCH: &str = "Viewers can watch recordings but not change anything";
+pub const ONLY_WATCH: &str = "Viewers can watch recordings but not change anything";
 
 /// The largest body a route takes (a channel's picture); `guard` reads no more, and of a stranger's request only this much.
 pub const MAX_BODY: usize = 10 << 20;
@@ -1860,7 +1867,8 @@ mod tests {
         // the sidebar's disks and services, and the calendar's planned days
         may(get, &["/storage", "/settings"]);
         may(post, &["/plan/days", "/history/3/play-link"]);
-        may(put, &["/history/3/progress", "/history/3/star", "/history/3/watched", "/now/layout"]);
+        may(put, &["/history/3/progress", "/history/3/star", "/history/3/watched", "/now/layout", "/appearance"]);
+        may(post, &["/appearance"]);
         // a viewer's bookmarks are their own; the handlers keep them to their viewer
         may(post, &["/history/1/bookmarks"]);
         may(patch, &["/bookmarks/1"]);

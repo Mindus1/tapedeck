@@ -1,18 +1,21 @@
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { ACCENT_VARS, accentVars, parseColor } from "../_lib/accent";
-import { api, type NowLayout } from "../_lib/api";
-import { setLang, useLangChoice, useT } from "../_lib/i18n";
+import { type Appearance, api, type KeptAppearance, type NowLayout } from "../_lib/api";
+import { DEFAULTS, settle } from "../_lib/appearance";
+import { pickedLang, setLang, useLangChoice, useT } from "../_lib/i18n";
 import { arrange, move, type NowSection } from "../_lib/now-layout";
 import { useLive } from "../_lib/use-live";
 import { useActions } from "./actions";
 import { ChevronIcon } from "./icons";
 import { button, Card, field, Notice, Row, rows, Segmented, Skeleton, Toggle } from "./ui";
 
-type Theme = "system" | "light" | "dark";
+type Theme = Required<Appearance>["theme"];
 
-// Theme and language belong to this browser, the Now page's layout to the viewer; they apply at once.
+// Each pick applies at once. All of it is kept on the server for the person, after the viewer password in the browser.
 export function AppearanceSection() {
   const { t } = useT();
+  const pick = usePick();
+  const saved = useSavedWhere();
   const theme = useSyncExternalStore<Theme>(
     onThemeChange,
     () => (document.documentElement.dataset.theme as Theme | undefined) ?? "system",
@@ -25,7 +28,7 @@ export function AppearanceSection() {
   return (
     <Card>
       <div className={rows}>
-        <Row id="theme" group label={t("Theme")} hint={t("Saved in this browser.")}>
+        <Row id="theme" group label={t("Theme")} hint={saved}>
           <Segmented
             label={t("Theme")}
             className="grid w-full auto-cols-fr grid-flow-col @xl:w-88"
@@ -35,11 +38,11 @@ export function AppearanceSection() {
               ["light", t("Light")],
               ["dark", t("Dark")],
             ]}
-            onChange={applyTheme}
+            onChange={(theme) => pick({ theme })}
           />
         </Row>
         <AccentRow />
-        <Row id="language" group label={t("Language")} hint={t("Saved in this browser.")}>
+        <Row id="language" group label={t("Language")} hint={saved}>
           <Segmented
             label={t("Language")}
             className="grid w-full auto-cols-fr grid-flow-col @xl:w-88"
@@ -49,10 +52,10 @@ export function AppearanceSection() {
               ["en", "English"],
               ["de", "Deutsch"],
             ]}
-            onChange={(l) => setLang(l === "auto" ? null : l)}
+            onChange={(language) => pick({ language })}
           />
         </Row>
-        <Row id="length" group label={t("Length shown")} hint={t("The video leaves out gaps that couldn't be filled. Saved in this browser.")}>
+        <Row id="length" group label={t("Length shown")} hint={`${t("The video leaves out gaps that couldn't be filled.")} ${saved}`}>
           <Segmented
             label={t("Length shown")}
             className="grid w-full auto-cols-fr grid-flow-col @xl:w-88"
@@ -61,22 +64,22 @@ export function AppearanceSection() {
               ["stream", t("Stream")],
               ["recorded", t("Video")],
             ]}
-            onChange={(l) => lengthShown.write(l === "recorded" ? l : "")}
+            onChange={(length) => pick({ length })}
           />
         </Row>
         <Row
           id="volume_boost"
           label={t("Allow volume above 100%")}
-          hint={t("Above 100% the sound can fall slightly behind the picture. Saved in this browser.")}
+          hint={`${t("Above 100% the sound can fall slightly behind the picture.")} ${saved}`}
         >
-          <Toggle checked={boost} onChange={boostAllowed.set} />
+          <Toggle checked={boost} onChange={(volume_boost) => pick({ volume_boost })} />
         </Row>
         <Row
           id="player_keys"
           label={t("Letter and number shortcuts in the player")}
-          hint={t("Such as Space, F and M, anywhere on its page. Off, the arrow keys and Esc still work. Saved in this browser.")}
+          hint={`${t("Such as Space, F and M, anywhere on its page. Off, the arrow keys and Esc still work.")} ${saved}`}
         >
-          <Toggle checked={letters} onChange={letterKeys.set} />
+          <Toggle checked={letters} onChange={(player_keys) => pick({ player_keys })} />
         </Row>
         <NowLayoutRow />
       </div>
@@ -85,16 +88,17 @@ export function AppearanceSection() {
 }
 
 // The Now page's sections, each moved up or down and shown or hidden: buttons rather than dragging, which a keyboard
-// and a touch screen do badly. Saved on the server, for the viewer, with each change.
+// and a touch screen do badly. Saved with each change.
 function NowLayoutRow() {
   const { t } = useT();
+  const saved = useSavedWhere();
   const { act } = useActions();
   const [layout, setLayout] = useState<NowLayout | null>(null);
   // the last change sent, and how many aren't through yet
   const sent = useRef<Promise<unknown>>(Promise.resolve());
   const open = useRef(0);
   const load = useCallback(async () => {
-    const saved = await api<NowLayout>("/now/layout");
+    const saved = await loadNowLayout();
     // a change on its way is newer
     if (open.current === 0) setLayout(saved);
   }, []);
@@ -110,7 +114,7 @@ function NowLayoutRow() {
     setLayout(next);
     open.current++;
     // one after the other: of two at once, the older could get there last and stay
-    const saving = sent.current.then(() => api("/now/layout", "PUT", next)).finally(() => open.current--);
+    const saving = sent.current.then(() => saveNowLayout(next)).finally(() => open.current--);
     sent.current = saving.catch(() => {});
     // a layout the server didn't take goes back to the one it has
     act(() =>
@@ -121,7 +125,7 @@ function NowLayoutRow() {
     );
   };
   return (
-    <Row id="now_layout" wide group label={t("Now page")} hint={t("The order of its sections and which ones show. Saved on the server: the same in every browser.")}>
+    <Row id="now_layout" wide group label={t("Now page")} hint={`${t("The order of its sections and which ones show.")} ${saved}`}>
       {layout ? (
         <ol className={`${rows} rounded-xl border border-border @xl:w-120`}>
           {order.map((section, i) => (
@@ -164,11 +168,11 @@ function NowLayoutRow() {
   );
 }
 
-const VIOLET = "#7c3aed";
-
 // The accent: a swatch for the browser's picker and a field for a hex or RGB value, which applies once it reads as one.
 function AccentRow() {
   const { t } = useT();
+  const save = usePick();
+  const saved = useSavedWhere();
   const stored = useSyncExternalStore(accentStore.subscribe, accentStore.read, () => "");
   const pick = storedPick(stored);
   // the field while it is typed in, before it reads as a color
@@ -180,7 +184,7 @@ function AccentRow() {
       label={t("Accent color")}
       hint={
         <>
-          {t("Saved in this browser.")} {pick && accentVars(pick).adjusted && t("Adjusted so text on it stays readable.")}{" "}
+          {saved} {pick && accentVars(pick).adjusted && t("Adjusted so text on it stays readable.")}{" "}
           {t("Red and green also mark errors and success.")}
         </>
       }
@@ -189,21 +193,22 @@ function AccentRow() {
         <input
           type="color"
           aria-label={t("Pick a color")}
-          value={pick ?? VIOLET}
+          value={pick ?? DEFAULTS.accent}
           onChange={(e) => {
             setTyped(null);
-            applyAccent(e.target.value);
+            // the browser's picker tells of every color it is dragged over
+            save({ accent: e.target.value }, 300);
           }}
           className="h-9.5 w-12 shrink-0 cursor-pointer rounded-lg border border-border bg-surface p-1"
         />
         <input
           aria-label={t("Hex or RGB value")}
           spellCheck={false}
-          value={typed ?? pick ?? VIOLET}
+          value={typed ?? pick ?? DEFAULTS.accent}
           onChange={(e) => {
             setTyped(e.target.value);
             const color = parseColor(e.target.value);
-            if (color) applyAccent(color);
+            if (color) save({ accent: color });
           }}
           onBlur={() => setTyped(null)}
           className={`${field} min-w-0 font-mono`}
@@ -214,7 +219,7 @@ function AccentRow() {
             className={button.secondary}
             onClick={() => {
               setTyped(null);
-              applyAccent(null);
+              save({ accent: DEFAULTS.accent });
             }}
           >
             {t("Reset")}
@@ -233,16 +238,16 @@ function storedPick(stored: string) {
   }
 }
 
-function applyAccent(pick: string | null) {
+function applyAccent(pick: string) {
   const style = document.documentElement.style;
   for (const name of ACCENT_VARS) style.removeProperty(name);
-  if (!pick || pick === VIOLET) return accentStore.write("");
+  if (pick === DEFAULTS.accent) return accentStore.write("");
   const { vars } = accentVars(pick);
   for (const [name, value] of Object.entries(vars)) style.setProperty(name, value);
   accentStore.write(JSON.stringify({ pick, vars }));
 }
 
-// The theme lives on <html data-theme> and in this browser's storage; layout.tsx applies it before the first paint.
+// The theme lives on <html data-theme> and in the browser's copy; layout.tsx applies it before the first paint.
 function applyTheme(t: Theme) {
   try {
     if (t === "system") localStorage.removeItem("theme");
@@ -254,21 +259,134 @@ function applyTheme(t: Theme) {
   window.dispatchEvent(new Event("themechange"));
 }
 
+// Shows what `a` has, and keeps it as the browser's copy.
+function apply(a: Appearance) {
+  if (a.theme) applyTheme(a.theme);
+  if (a.accent) applyAccent(a.accent);
+  if (a.language) setLang(a.language === "auto" ? null : a.language);
+  if (a.length) lengthShown.write(a.length === "recorded" ? a.length : "");
+  if (a.volume_boost != null) boostAllowed.set(a.volume_boost);
+  if (a.player_keys != null) letterKeys.set(a.player_keys);
+}
+
+// What this browser has, without what was never picked.
+function copy(): Appearance {
+  let theme: string | null | undefined;
+  try {
+    theme = localStorage.getItem("theme");
+  } catch {
+    theme = document.documentElement.dataset.theme;
+  }
+  const accent = storedPick(accentStore.read());
+  const language = pickedLang();
+  return {
+    ...((theme === "light" || theme === "dark") && { theme }),
+    ...(accent && { accent }),
+    ...(language && { language }),
+    ...(lengthShown.read() === "recorded" && { length: "recorded" }),
+    ...(!boostAllowed.read() && { volume_boost: false }),
+    ...(!letterKeys.read() && { player_keys: false }),
+  };
+}
+
+// What the server has as far as this page knows, and the picks it doesn't have yet: on their way, and waiting for those.
+let kept: Appearance | null = null;
+let sending: Appearance = {};
+let waiting: Appearance = {};
+const show = () => apply({ ...DEFAULTS, ...kept, ...sending, ...waiting });
+
+// Loads and saves go one after the other: a load's answer never has less than what was saved before it.
+let last: Promise<unknown> = Promise.resolve();
+function inTurn(work: () => Promise<void>) {
+  const done = last.then(work);
+  last = done.catch(() => {});
+  return done;
+}
+
+let synced = false;
+export const syncAppearance = () => inTurn(sync);
+
+async function sync() {
+  const answer = await api<KeptAppearance>("/appearance");
+  const [had, owner] = [copy(), copyOwner.read()];
+  const settled = settle(answer, had, owner, readOwn());
+  kept = settled.take ? (await api<KeptAppearance>("/appearance", "POST", settled.show)).settings : settled.show;
+  // nobody's stays as it is: another tab may have picked something since
+  if (answer.person || owner) show();
+  if (!answer.person) ownCopy.write("");
+  else if (!owner) ownCopy.write(JSON.stringify(had));
+  copyOwner.write(answer.person ?? "");
+  synced = true;
+}
+
+// Applies a pick and saves it, after `pause` ms if more may follow right away. One that can't be saved goes back.
+function usePick() {
+  const { toast } = useActions();
+  return (pick: Appearance, pause = 0) => {
+    kept ??= copy();
+    waiting = { ...waiting, ...pick };
+    apply(pick);
+    inTurn(async () => {
+      // it went with the one before
+      if (Object.keys(waiting).length === 0) return;
+      if (pause) await new Promise((done) => setTimeout(done, pause));
+      [sending, waiting] = [waiting, {}];
+      try {
+        if (!synced) await sync();
+        if (copyOwner.read()) await api("/appearance", "PUT", sending);
+        kept = { ...kept, ...sending };
+        sending = {};
+      } catch (e) {
+        sending = {};
+        show();
+        throw e;
+      }
+    }).catch((e: Error) => toast(false, e.message));
+  };
+}
+
+// Where a pick is saved, for the hint below it.
+function useSavedWhere() {
+  const { t } = useT();
+  const onServer = useSyncExternalStore(copyOwner.subscribe, copyOwner.read, () => "") !== "";
+  return onServer ? t("Saved on the server: the same in every browser.") : t("Saved in this browser.");
+}
+
+const LAYOUT = "now_layout";
+
+// The Now page's layout: the person's, or after the viewer password the one in this browser.
+export async function loadNowLayout(): Promise<NowLayout> {
+  const layout = await api<NowLayout | null>("/now/layout");
+  if (layout) return layout;
+  let own: NowLayout | null = null;
+  try {
+    own = JSON.parse(localStorage.getItem(LAYOUT)!);
+  } catch {} // storage blocked
+  return own ?? { order: [], hidden: [] };
+}
+
+async function saveNowLayout(layout: NowLayout) {
+  if (!synced) await syncAppearance();
+  if (copyOwner.read()) await api("/now/layout", "PUT", layout);
+  else localStorage.setItem(LAYOUT, JSON.stringify(layout));
+}
+
 // What useSyncExternalStore subscribes with: the window event this file sends when a pick changes.
 export const listen = (event: string) => (onChange: () => void) => {
   window.addEventListener(event, onChange);
   return () => window.removeEventListener(event, onChange);
 };
 
-// A text in this browser's storage, for useSyncExternalStore; with storage blocked it lasts for this page.
-export function storedText(key: string, event: string) {
+// A text in this browser's storage, for useSyncExternalStore; with storage blocked it lasts for this page. Each tab has its
+// own once it read it, unless it is `shared`.
+export function storedText(key: string, event: string, shared = false) {
   let copy: string | null = null;
   const read = () => {
-    if (copy == null) {
+    if (copy == null || shared) {
       try {
         copy = localStorage.getItem(key) ?? "";
       } catch {
-        copy = "";
+        copy ??= "";
       }
     }
     return copy;
@@ -287,11 +405,22 @@ export function storedText(key: string, event: string) {
 // later starts shown.
 export const libraryHidden = storedText("library_hidden", "libraryfilter");
 const onThemeChange = listen("themechange");
-const lengthShown = storedText("length", "lengthchange");
+const lengthShown = storedText("length", "lengthchange", true);
 // {"pick": "#rrggbb", "vars": {…}} as applyAccent stores it; layout.tsx sets the vars before the first paint
-const accentStore = storedText("accent", "accentchange");
+const accentStore = storedText("accent", "accentchange", true);
+// whose the browser's copy is, by the id the server gives a person; "" for nobody's
+const copyOwner = storedText("appearance_of", "appearanceowner", true);
+// what the browser had before its copy was somebody's, for the next login with the viewer password
+const ownCopy = storedText("appearance_own", "appearanceown", true);
+function readOwn(): Appearance {
+  try {
+    return JSON.parse(ownCopy.read()) ?? {};
+  } catch {
+    return {};
+  }
+}
 
-// Whether lengths leave out what the video misses, in this browser's storage like the theme.
+// Whether lengths leave out what the video misses.
 export const useRecordedLength = () => useSyncExternalStore(lengthShown.subscribe, lengthShown.read, () => "") === "recorded";
 
 // A switch in this browser's storage, on unless turned off. A player open in another tab hears of a change through the

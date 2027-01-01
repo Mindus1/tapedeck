@@ -21,7 +21,7 @@ const subscribe = (onChange: () => void) => {
   return () => window.removeEventListener("langchange", onChange);
 };
 
-function stored(): Lang | null {
+export function pickedLang(): Lang | null {
   try {
     const lang = localStorage.getItem("lang");
     return lang === "en" || lang === "de" ? lang : null;
@@ -31,7 +31,7 @@ function stored(): Lang | null {
 }
 
 // The picked language; null: automatic.
-export const useLangChoice = () => useSyncExternalStore(subscribe, stored, () => null);
+export const useLangChoice = () => useSyncExternalStore(subscribe, pickedLang, () => null);
 
 // Pages are prerendered in English, so the server snapshot is English too; the language switches right after hydration.
 export function useT() {
@@ -990,9 +990,9 @@ const de: Record<string, string> = {
   "Save and leave": "Speichern und weiter",
   "Ctrl S": "Strg S",
   "Saved in this browser.": "In diesem Browser gespeichert.",
+  "Saved on the server: the same in every browser.": "Auf dem Server gespeichert: in jedem Browser gleich.",
   "Now page": "Seite „Jetzt“",
-  "The order of its sections and which ones show. Saved on the server: the same in every browser.":
-    "Reihenfolge der Abschnitte und welche angezeigt werden. Auf dem Server gespeichert: in jedem Browser gleich.",
+  "The order of its sections and which ones show.": "Reihenfolge der Abschnitte und welche angezeigt werden.",
   "Up next and activity": "Als Nächstes und Aktivität",
   "Move {name} up": "{name} nach oben",
   "Move {name} down": "{name} nach unten",
@@ -1006,15 +1006,13 @@ const de: Record<string, string> = {
   "Length shown": "Angezeigte Länge",
   Stream: "Stream",
   Video: "Video",
-  "The video leaves out gaps that couldn't be filled. Saved in this browser.":
-    "Das Video lässt Lücken weg, die nicht gefüllt werden konnten. In diesem Browser gespeichert.",
+  "The video leaves out gaps that couldn't be filled.": "Das Video lässt Lücken weg, die nicht gefüllt werden konnten.",
   "Letter and number shortcuts in the player": "Buchstaben- und Zahlenkürzel im Player",
-  "Such as Space, F and M, anywhere on its page. Off, the arrow keys and Esc still work. Saved in this browser.":
-    "Etwa Leertaste, F und M, überall auf seiner Seite. Ausgeschaltet funktionieren Pfeiltasten und Esc weiterhin. In diesem Browser gespeichert.",
+  "Such as Space, F and M, anywhere on its page. Off, the arrow keys and Esc still work.":
+    "Etwa Leertaste, F und M, überall auf seiner Seite. Ausgeschaltet funktionieren Pfeiltasten und Esc weiterhin.",
   "Letters and numbers are turned off under {appearance}.": "Buchstaben und Zahlen sind unter {appearance} ausgeschaltet.",
   "Allow volume above 100%": "Lautstärke über 100 % erlauben",
-  "Above 100% the sound can fall slightly behind the picture. Saved in this browser.":
-    "Über 100 % kann der Ton dem Bild etwas hinterherhinken. In diesem Browser gespeichert.",
+  "Above 100% the sound can fall slightly behind the picture.": "Über 100 % kann der Ton dem Bild etwas hinterherhinken.",
   "The volume is back at 100%. Reload the page to play the sound without the extra delay.":
     "Die Lautstärke ist wieder bei 100 %. Lade die Seite neu, damit der Ton ohne die zusätzliche Verzögerung spielt.",
   "Saved": "Gespeichert",

@@ -3,7 +3,7 @@ import { api, type Service } from "./api";
 import { services, setServices } from "./services";
 
 // What the server reports as changed (see AppState::changed); "all" after a reconnect or a user action.
-type Kind = "recordings" | "history" | "schedules" | "activity" | "settings" | "jobs" | "layout" | "services";
+type Kind = "recordings" | "history" | "schedules" | "activity" | "settings" | "jobs" | "layout" | "appearance" | "services";
 
 const bus = new EventTarget();
 let source: EventSource | null = null;

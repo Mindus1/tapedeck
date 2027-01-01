@@ -161,6 +161,7 @@ fn router() -> Router<St> {
         .route("/history/{id}/watched", put(mark_watched))
         .route("/continue", get(continue_watching))
         .route("/now/layout", get(now_layout).put(save_now_layout))
+        .route("/appearance", get(appearance).put(change_appearance).post(take_appearance))
         .route("/history/{id}/previews/{sheet}", get(preview_sheet))
         .route("/clips/{id}", delete(delete_clip).patch(rename_clip))
         .route("/clips/{id}/file", get(clip_file))

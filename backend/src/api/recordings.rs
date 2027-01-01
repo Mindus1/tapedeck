@@ -1496,7 +1496,7 @@ pub(super) async fn continue_watching(State(s): State<St>, headers: axum::http::
     Ok(Json(rows))
 }
 
-/// How the asking viewer arranged the Now page: its sections by the names the UI gives them, in order, and the hidden
+/// How the asking person arranged the Now page: its sections by the names the UI gives them, in order, and the hidden
 /// ones. The UI puts what is missing or unknown in order itself (`_lib/now-layout.ts`); empty until they arrange it.
 #[derive(Serialize, Deserialize, Default)]
 pub(super) struct NowLayout {
@@ -1504,11 +1504,12 @@ pub(super) struct NowLayout {
     hidden: Vec<String>,
 }
 
-pub(super) async fn now_layout(State(s): State<St>, headers: axum::http::HeaderMap) -> ApiResult<NowLayout> {
-    let viewer = auth::viewer(&s, &headers); // locks the db: not while holding it below
+pub(super) async fn now_layout(State(s): State<St>, headers: axum::http::HeaderMap) -> ApiResult<Option<NowLayout>> {
+    // the viewer password's is in the browser
+    let Some(person) = auth::person(&s, &headers) else { return Ok(Json(None)) };
     let stored: Option<String> =
-        s.db.lock().unwrap().query_row("SELECT layout FROM now_layouts WHERE viewer = ?1", [&viewer], |r| r.get(0)).optional()?;
-    Ok(Json(stored.and_then(|l| serde_json::from_str(&l).ok()).unwrap_or_default()))
+        s.db.lock().unwrap().query_row("SELECT layout FROM now_layouts WHERE viewer = ?1", [&person], |r| r.get(0)).optional()?;
+    Ok(Json(Some(stored.and_then(|l| serde_json::from_str(&l).ok()).unwrap_or_default())))
 }
 
 pub(super) async fn save_now_layout(
@@ -1521,13 +1522,124 @@ pub(super) async fn save_now_layout(
     if b.order.len() > 10 || b.hidden.len() > 10 || !b.order.iter().chain(&b.hidden).all(name) {
         return Err(bad("Not a layout of the Now page"));
     }
-    let viewer = auth::viewer(&s, &headers); // locks the db: not while holding it below
+    let person = only_a_person(&s, &headers)?;
     s.db.lock().unwrap().execute(
         "INSERT INTO now_layouts(viewer, layout) VALUES (?1, ?2) ON CONFLICT(viewer) DO UPDATE SET layout = excluded.layout",
-        params![viewer, json!(b).to_string()],
+        params![person, json!(b).to_string()],
     )?;
-    // the viewer's other browsers show it
+    // their other browsers show it
     s.changed("layout");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The person to save something of Appearance for. Locks `db`.
+fn only_a_person(s: &St, headers: &axum::http::HeaderMap) -> Result<String, ApiError> {
+    auth::person(s, headers).ok_or_else(|| ApiError(StatusCode::FORBIDDEN, auth::ONLY_WATCH.into()))
+}
+
+/// What can be picked under Settings › Appearance beside the Now page's layout, or some of it: a change has only what
+/// changes, and what was never picked isn't saved.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Appearance {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    theme: Option<Theme>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    accent: Option<Accent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    language: Option<Language>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    length: Option<Length>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    volume_boost: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    player_keys: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Theme {
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Language {
+    Auto,
+    En,
+    De,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Length {
+    Stream,
+    Recorded,
+}
+
+/// A color as `#rrggbb`.
+#[derive(Serialize, Deserialize)]
+#[serde(try_from = "String")]
+struct Accent(String);
+
+impl TryFrom<String> for Accent {
+    type Error = &'static str;
+
+    fn try_from(color: String) -> Result<Self, Self::Error> {
+        let hex = color.strip_prefix('#').is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|c| c.is_ascii_hexdigit()));
+        if hex { Ok(Self(color.to_ascii_lowercase())) } else { Err("not a color like #7c3aed") }
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct Kept {
+    /// An id that tells a browser whether its copy is still this person's. It stays in the browser after they log out, so it
+    /// isn't their name. None after the viewer password.
+    person: Option<String>,
+    /// None until they picked something.
+    settings: Option<Value>,
+}
+
+/// What is kept for `person`.
+fn kept(s: &St, person: Option<String>) -> ApiResult<Kept> {
+    let db = s.db.lock().unwrap();
+    let settings: Option<String> =
+        db.query_row("SELECT settings FROM appearances WHERE viewer = ?1", [&person], |r| r.get(0)).optional()?;
+    Ok(Json(Kept { person: person.map(|p| auth::token_hash(&p)), settings: settings.and_then(|l| serde_json::from_str(&l).ok()) }))
+}
+
+pub(super) async fn appearance(State(s): State<St>, headers: axum::http::HeaderMap) -> ApiResult<Kept> {
+    kept(&s, auth::person(&s, &headers))
+}
+
+/// Takes over what a browser has, unless there is something already, and answers what is kept then.
+pub(super) async fn take_appearance(State(s): State<St>, headers: axum::http::HeaderMap, Json(b): Json<Appearance>) -> ApiResult<Kept> {
+    let person = only_a_person(&s, &headers)?;
+    let taken =
+        s.db.lock()
+            .unwrap()
+            .execute("INSERT OR IGNORE INTO appearances(viewer, settings) VALUES (?1, ?2)", params![person, json!(b).to_string()])?;
+    if taken > 0 {
+        s.changed("appearance");
+    }
+    kept(&s, Some(person))
+}
+
+pub(super) async fn change_appearance(
+    State(s): State<St>,
+    headers: axum::http::HeaderMap,
+    Json(b): Json<Appearance>,
+) -> Result<StatusCode, ApiError> {
+    let person = only_a_person(&s, &headers)?;
+    s.db.lock().unwrap().execute(
+        "INSERT INTO appearances(viewer, settings) VALUES (?1, ?2)
+         ON CONFLICT(viewer) DO UPDATE SET settings = json_patch(settings, excluded.settings)",
+        params![person, json!(b).to_string()],
+    )?;
+    // their other browsers follow
+    s.changed("appearance");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -3269,6 +3381,85 @@ mod tests {
             assert!(save(bad.clone()).await.is_client_error(), "{bad}");
         }
         assert_eq!(layout("ann").await, arranged);
+    }
+
+    #[tokio::test]
+    async fn keeps_what_each_person_picked_under_appearance() {
+        let s = behind_proxy();
+        let kept = async |user: &str| as_user(&s, user, "GET", "/appearance", None).await.json();
+        let change = async |user: &str, method: &str, body: serde_json::Value| as_user(&s, user, method, "/appearance", Some(body)).await;
+        let ann = kept("ann").await["person"].clone();
+        assert!(ann.as_str().is_some_and(|id| !id.contains("ann")), "{ann}");
+        assert_ne!(kept("bob").await["person"], ann);
+        assert_eq!(kept("ann").await["settings"], json!(null)); // nothing yet, so a browser's are taken over
+
+        // the first browser's count, and the next one gets those
+        let first = json!({ "theme": "dark", "accent": "#2563eb" });
+        let sent = json!({ "theme": "dark", "accent": "#2563EB" });
+        assert_eq!(change("ann", "POST", sent).await.json(), json!({ "person": ann, "settings": first }));
+        assert_eq!(change("ann", "POST", json!({ "theme": "light", "length": "recorded" })).await.json()["settings"], first);
+
+        // a change leaves the rest as it is, and the other browsers hear of it
+        let mut events = s.events.subscribe();
+        assert_eq!(change("ann", "PUT", json!({ "theme": "system", "player_keys": false })).await.status, StatusCode::NO_CONTENT);
+        assert_eq!(events.try_recv().unwrap(), "appearance");
+        assert_eq!(kept("ann").await["settings"], json!({ "theme": "system", "accent": "#2563eb", "player_keys": false }));
+        assert_eq!(
+            change("ann", "PUT", json!({ "language": "de", "length": "recorded", "volume_boost": false })).await.status,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(kept("ann").await["settings"]["language"], json!("de"));
+        assert_eq!(kept("bob").await["settings"], json!(null)); // ann's are hers
+
+        // only known names and values
+        let before = kept("ann").await;
+        for bad in [
+            json!({ "font": "serif" }),
+            json!({ "theme": "blue" }),
+            json!({ "language": "fr" }),
+            json!({ "length": "short" }),
+            json!({ "volume_boost": "no" }),
+            json!({ "accent": "red" }),
+            json!({ "accent": "#2563eb;x" }),
+            json!({ "accent": "#25é3b" }),
+        ] {
+            for method in ["PUT", "POST"] {
+                assert!(change("ann", method, bad.clone()).await.status.is_client_error(), "{method} {bad}");
+            }
+        }
+        assert_eq!(kept("ann").await, before);
+    }
+
+    #[tokio::test]
+    async fn keeps_nothing_of_appearance_for_the_viewer_password() {
+        let (s, admin, vic) = protected().await;
+        let layout = json!({ "order": ["recent"], "hidden": [] });
+        let changes = [
+            ("PUT", "/now/layout", layout.clone()),
+            ("PUT", "/appearance", json!({ "theme": "dark" })),
+            ("POST", "/appearance", json!({ "theme": "dark" })),
+        ];
+        for (method, path, body) in &changes {
+            assert_eq!(call(&s, method, path, Some(body.clone()), Some(&vic)).await.status, StatusCode::FORBIDDEN, "{method} {path}");
+        }
+        assert_eq!(one::<i64>(&s, "SELECT (SELECT COUNT(*) FROM now_layouts) + (SELECT COUNT(*) FROM appearances)"), 0);
+        assert_eq!(call(&s, "GET", "/now/layout", None, Some(&vic)).await.json(), json!(null));
+        assert_eq!(call(&s, "GET", "/appearance", None, Some(&vic)).await.json(), json!({ "person": null, "settings": null }));
+        // the admin password is one person's
+        assert!(call(&s, "GET", "/appearance", None, Some(&admin)).await.json()["person"].is_string());
+
+        // and so is a viewer's single sign-on
+        seed(
+            &s,
+            "INSERT INTO users(id, name, role, first_seen) VALUES ('sso:vic', 'vic', 'viewer', 0);
+             UPDATE sessions SET user = 'sso:vic' WHERE rowid = (SELECT MAX(rowid) FROM sessions);",
+        );
+        for (method, path, body) in &changes {
+            assert!(call(&s, method, path, Some(body.clone()), Some(&vic)).await.status.is_success(), "{method} {path}");
+        }
+        assert_eq!(call(&s, "GET", "/now/layout", None, Some(&vic)).await.json(), layout);
+        assert_eq!(call(&s, "GET", "/appearance", None, Some(&vic)).await.json()["settings"], json!({ "theme": "dark" }));
+        assert_eq!(call(&s, "GET", "/appearance", None, Some(&admin)).await.json()["settings"], json!(null));
     }
 
     #[tokio::test]

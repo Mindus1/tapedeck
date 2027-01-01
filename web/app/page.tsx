@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Fragment, type ReactNode, useCallback, useEffect } from "react";
 import { useActions } from "./_components/actions";
 import { ActivityList, ActivitySkeleton } from "./_components/activity-list";
+import { loadNowLayout } from "./_components/appearance";
 import { cardGrid, CardsSkeleton, EntryThumbnail, entryMenu, RecordingCard, runningEntry, skipFetch, stopRecording, videoCard } from "./_components/entry";
 import { PlayIcon, PlusIcon } from "./_components/icons";
 import { type ChannelGroup, groupSchedules, resumeSchedule, ScheduleChip } from "./_components/schedules";
@@ -38,7 +39,7 @@ export default function NowPage() {
       api<HistoryEntry[]>("/history?status=processing,done,failed&limit=10"),
       api<Activity[]>("/activity"),
       api<HistoryEntry[]>("/continue"),
-      api<NowLayout>("/now/layout"),
+      loadNowLayout(),
     ]);
     // what Up next says about a channel's next stream; the page works without it
     Promise.all([api<Hints["usual"]>("/usual"), api<Hints["announced"]>("/announced")])

@@ -1,6 +1,6 @@
 // System tests: the Library, its statistics and trash, a recording's card and menu, several at once.
 import type { Locator } from "@playwright/test";
-import { confirm, dir, expect, job, meAs, menuOf, nextFrame, panelOf, PIXEL, seedClip, seedRecording, setSetting, test, YOUTUBE } from "./fixtures";
+import { confirm, dir, expect, job, meAs, menuOf, nextFrame, panelOf, pickLanguage, PIXEL, seedClip, seedRecording, setSetting, test, YOUTUBE } from "./fixtures";
 
 test("the Library heads older recordings with their month, and dates their cards", async ({ page }) => {
   const at = (iso: string) => new Date(iso).getTime() / 1000;
@@ -79,7 +79,7 @@ test("the Library's list and buttons stay where they are as filters come and go"
   const card = main.locator("section a").first();
   const trash = main.getByRole("button", { name: "Trash", exact: true });
   for (const lang of ["en", "de"]) {
-    await page.addInitScript((lang) => localStorage.setItem("lang", lang), lang);
+    await pickLanguage(page, lang);
     const at = async (query: string) => {
       await page.goto(`/library${query}`);
       await expect(card).toBeVisible();
@@ -92,7 +92,7 @@ test("the Library's list and buttons stay where they are as filters come and go"
     };
     expect(await at("?starred=true"), lang).toEqual(await at(""));
   }
-  await page.addInitScript(() => localStorage.setItem("lang", "en"));
+  await pickLanguage(page, "en");
   await page.goto("/library");
   const before = await trash.boundingBox();
   await trash.click();

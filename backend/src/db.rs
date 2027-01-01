@@ -452,6 +452,10 @@ const STEPS: &[&str] = &[
      DELETE FROM play_links WHERE shared;
      ALTER TABLE play_links DROP COLUMN shared;
      ALTER TABLE play_links DROP COLUMN clip_id;",
+    // 47: what a person (`auth::person`) picked under Settings › Appearance, as JSON. Nothing of it is kept for the viewer
+    // password, which several people share: its layout of the Now page goes.
+    "CREATE TABLE appearances(viewer TEXT PRIMARY KEY, settings TEXT NOT NULL);
+     DELETE FROM now_layouts WHERE viewer = 'viewer';",
 ];
 
 #[cfg(test)]
@@ -698,6 +702,14 @@ mod tests {
         // a link goes with its last recording
         db.execute("DELETE FROM share_items WHERE history_id = 1", []).unwrap();
         assert_eq!(rows(&db, "SELECT token_hash FROM shares"), ["clip"]);
+    }
+
+    #[test]
+    fn the_viewer_passwords_layout_of_the_now_page_goes() {
+        let db = at_version(46);
+        db.execute_batch("INSERT INTO now_layouts(viewer, layout) VALUES ('viewer', '{}'), ('admin', '{}'), ('sso:vic', '{}')").unwrap();
+        migrate(&db).unwrap();
+        assert_eq!(rows::<String>(&db, "SELECT viewer FROM now_layouts ORDER BY viewer"), ["admin", "sso:vic"]);
     }
 
     #[test]
