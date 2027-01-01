@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.6.0](https://github.com/ferrichrome/tapedeck/compare/v0.5.0...v0.6.0) (2027-01-01)
+
+
+### Added
+
+* a recording can be starred while it is still running ([#101](https://github.com/ferrichrome/tapedeck/issues/101)) ([ed268f3](https://github.com/ferrichrome/tapedeck/commit/ed268f3a92720518303f9d9ef2f2b26e91881301))
+* a running recording can be shared, live now and as the finished video under the same link later ([#83](https://github.com/ferrichrome/tapedeck/issues/83)) ([44107ba](https://github.com/ferrichrome/tapedeck/commit/44107ba694722e39b2638c23b1ee0487ef21832d))
+* a shared video plays with chapters, gaps, chat activity and theater mode, and a link's videos are listed on the left ([#82](https://github.com/ferrichrome/tapedeck/issues/82)) ([f243a52](https://github.com/ferrichrome/tapedeck/commit/f243a52832e26ada4dabb27f731470c0e7b29234))
+* every clip and bookmark can be browsed on one page in the Library ([#93](https://github.com/ferrichrome/tapedeck/issues/93)) ([788ec3b](https://github.com/ferrichrome/tapedeck/commit/788ec3bc23992a08217df1ea9ba78c7e4f10f524))
+* **extensions:** a catalog can be signed with a key that is also safe from quantum computers ([#81](https://github.com/ferrichrome/tapedeck/issues/81)) ([e3f4545](https://github.com/ferrichrome/tapedeck/commit/e3f4545a37a9f71ea440a49cb5742072e010ac48))
+* **extensions:** a catalog can be up to 10 MB ([#79](https://github.com/ferrichrome/tapedeck/issues/79)) ([0ccdf8b](https://github.com/ferrichrome/tapedeck/commit/0ccdf8b75456a791240ba5ae40631efe9b794a29))
+* **extensions:** a catalog whose signatures fit its key shows a green "Verified" ([#74](https://github.com/ferrichrome/tapedeck/issues/74)) ([71bba75](https://github.com/ferrichrome/tapedeck/commit/71bba757556806f86cf9e9cd8690c15788197a83))
+* Now tells admins what to change while their Docker image still comes from its old address ([#111](https://github.com/ferrichrome/tapedeck/issues/111)) ([781d192](https://github.com/ferrichrome/tapedeck/commit/781d192fdb68a8ed3c6a50c1f23626733953d92f))
+* **player:** a sleep timer pauses after 15, 30 or 60 minutes or at the end of the chapter ([#97](https://github.com/ferrichrome/tapedeck/issues/97)) ([efcea3d](https://github.com/ferrichrome/tapedeck/commit/efcea3d200fd21c6cd00d0b724b65ff10163802f))
+* recording cards, service filters and the calendar show each service's icon ([#80](https://github.com/ferrichrome/tapedeck/issues/80)) ([f6d5b9c](https://github.com/ferrichrome/tapedeck/commit/f6d5b9c657c76094ea0dfa6348d3eee6f0855c66))
+* see which recordings cleanup takes tonight and why, and keep one with a star ([#95](https://github.com/ferrichrome/tapedeck/issues/95)) ([20558c2](https://github.com/ferrichrome/tapedeck/commit/20558c2fcb53a45b454df8267435302595d98143))
+* Tapedeck moved to github.com/ferrichrome/tapedeck, and so did its image and its website ([#110](https://github.com/ferrichrome/tapedeck/issues/110)) ([04de69f](https://github.com/ferrichrome/tapedeck/commit/04de69fece4a4414c8dbaaa4a39cab397e3ad9a8))
+* the Library can be filtered by category, also with a click in the statistics ([#96](https://github.com/ferrichrome/tapedeck/issues/96)) ([8a04c55](https://github.com/ferrichrome/tapedeck/commit/8a04c55ba07d587a64c8fd821ec82f0a1c7831eb))
+* the lock screen, a headset and media keys show and control what the player plays ([#94](https://github.com/ferrichrome/tapedeck/issues/94)) ([f804a0a](https://github.com/ferrichrome/tapedeck/commit/f804a0a860a77629f41123aec6c82ea82a9f038b))
+* the settings and every share page link to Tapedeck's website ([#109](https://github.com/ferrichrome/tapedeck/issues/109)) ([8715a0d](https://github.com/ferrichrome/tapedeck/commit/8715a0d85dc969085e11ad6426f544a2adfee913))
+* theme, language and the rest of Appearance are saved on the server and the same in every browser ([#102](https://github.com/ferrichrome/tapedeck/issues/102)) ([766e263](https://github.com/ferrichrome/tapedeck/commit/766e2630999425b56aceadb245ceb16b8f58c80d))
+
+
+### Fixed
+
+* a shared recording is kept as long as its link works ([#99](https://github.com/ferrichrome/tapedeck/issues/99)) ([41111fe](https://github.com/ferrichrome/tapedeck/commit/41111fe048d4027068d784a3605c651e4d118384))
+* **player:** a key pressed right after the page opens is no longer lost ([#103](https://github.com/ferrichrome/tapedeck/issues/103)) ([7f55a92](https://github.com/ferrichrome/tapedeck/commit/7f55a9238754a9b9bd50fa342481d1fa7693e366))
+* the checkbox for picking several recordings no longer sticks out on their cards ([#106](https://github.com/ferrichrome/tapedeck/issues/106)) ([fa19727](https://github.com/ferrichrome/tapedeck/commit/fa1972721105061c9a3426d54090cfb950fabbfe))
+* the sidebar's list of services opens on top of the page, no longer behind the player ([#98](https://github.com/ferrichrome/tapedeck/issues/98)) ([f18b677](https://github.com/ferrichrome/tapedeck/commit/f18b677f1c8c576fccdb013cbf087bcb7c814b2a))
+* the watch page no longer goes on far below its end when the chat has many badges ([#105](https://github.com/ferrichrome/tapedeck/issues/105)) ([137cb3b](https://github.com/ferrichrome/tapedeck/commit/137cb3bb6380a7e35605ac915d2db5b89a9fddfc))
+* **ui:** a long key in the activity stays inside its box ([#78](https://github.com/ferrichrome/tapedeck/issues/78)) ([a372798](https://github.com/ferrichrome/tapedeck/commit/a3727984fd333c0e3d27c4a52e2b07f4ed86ba60))
+
 ## [0.5.0](https://github.com/ferrichrome/tapedeck/compare/v0.4.0...v0.5.0) (2026-12-30)
 
 
