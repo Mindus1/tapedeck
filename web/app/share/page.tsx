@@ -7,7 +7,7 @@ import { Player } from "../_components/player";
 import { type Sleep } from "../_components/sleep-timer";
 import { theaterGrid, useTheater } from "../_components/theater";
 import { useHeatmap } from "../_components/timeline";
-import { badge, button, Empty, field, imageEdge, Label, LiveBadge, panel, Skeleton, SubmitButton, Thumbnail, useSubmit, useTitle } from "../_components/ui";
+import { badge, button, Empty, field, imageEdge, Label, LiveBadge, panel, Skeleton, SubmitButton, Thumbnail, useSubmit, useTitle, WEBSITE } from "../_components/ui";
 import { Chapters, ClipDialog, Clips, Highlights, SummaryCard, Transcript, ViewersAndGaps } from "../_components/watch-panels";
 import { api, ApiError, type Clip, type ShareInfo } from "../_lib/api";
 import { clipOutside, dateTime, duration, movedTo, serverText } from "../_lib/format";
@@ -108,9 +108,12 @@ export default function SharePage() {
     // as tall as the window, so a player on its own shrinks to keep its controls in sight (a phone held sideways included);
     // what doesn't fit even then scrolls, as does what is beside it
     <div className={`flex h-dvh flex-col overflow-y-auto ${sidebar ? "3xl:pt-6 3xl:pl-60" : ""}`}>
-      <header className={`flex shrink-0 items-center gap-2.5 px-4 py-4 font-semibold md:px-6 ${sidebar ? "3xl:fixed 3xl:top-0 3xl:left-0 3xl:z-10" : ""}`}>
-        <LogoMark />
-        Tapedeck
+      <header className={`flex shrink-0 px-4 py-4 font-semibold md:px-6 ${sidebar ? "3xl:fixed 3xl:top-0 3xl:left-0 3xl:z-10" : ""}`}>
+        {/* whoever got the link may not know Tapedeck; a tab of its own, so the video goes on */}
+        <a href={WEBSITE} target="_blank" rel="noreferrer" className="flex items-center gap-2.5">
+          <LogoMark />
+          Tapedeck
+        </a>
       </header>
       {shared === "dead" ? (
         <Dead />

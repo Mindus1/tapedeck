@@ -189,6 +189,16 @@ test("a share page keeps to the link in its address and says when it has ended",
   await expect(stranger.getByText("This link has expired or was revoked.")).toBeVisible();
 });
 
+test("the name on a share page leads to Tapedeck's website, in a tab of its own", async ({ page, visitor }) => {
+  const id = seedRecording({ title: "Shared with someone new" });
+  const stranger = await visitor.newPage();
+  await stranger.goto(`/share#${await shareToken(page, id)}`);
+  const name = stranger.getByRole("link", { name: "Tapedeck" });
+  await expect(name).toHaveAttribute("href", "https://mindus1.github.io/tapedeck/");
+  // the video goes on
+  await expect(name).toHaveAttribute("target", "_blank");
+});
+
 test("a dead share link says so", async ({ page, visitor }) => {
   const stranger = await visitor.newPage();
   const asked = otherRequests(stranger);
