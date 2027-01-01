@@ -1,7 +1,7 @@
 # Checks every pull request. release.yml runs the same checks on main before it publishes anything.
 #
 # The jobs run side by side; "CI passed" sums them up and is the one check a pull request needs. A change to
-# documentation alone runs only the repository's own checks.
+# documentation or the website alone runs only the repository's own checks.
 # Actions are pinned to commits with the version in the comment; Dependabot keeps both current.
 name: CI
 
@@ -10,7 +10,7 @@ on:
   workflow_call:
     outputs:
       code:
-        description: "'true' when the last commit changed more than documentation"
+        description: "'true' when the last commit changed more than documentation or the website"
         value: ${{ jobs.changes.outputs.code }}
 
 concurrency:
@@ -42,7 +42,7 @@ jobs:
       - id: diff
         run: |
           code=true
-          if git diff --quiet HEAD^1 HEAD -- . ':!*.md' ':!docs/images' ':!.github/ISSUE_TEMPLATE' ':!.github/rulesets'; then code=false; fi
+          if git diff --quiet HEAD^1 HEAD -- . ':!*.md' ':!docs/images' ':!site' ':!.github/ISSUE_TEMPLATE' ':!.github/rulesets'; then code=false; fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
   repository:
@@ -79,6 +79,8 @@ jobs:
           python3 "$RUNNER_TEMP/follows.py"
       - name: Every pinned version is where the weekly check looks for it
         run: python3 scripts/pinned-versions.py --check
+      - name: Website
+        run: node site/check.mjs
 
   dependencies:
     name: New dependencies

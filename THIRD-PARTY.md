@@ -8,7 +8,7 @@ Tapedeck itself is under the [MIT License](LICENSE). It is built from and works 
 |---|---|---|
 | **Server** | the Rust crates in [`backend/Cargo.lock`](backend/Cargo.lock), linked into the program, SQLite among them | MIT, Apache-2.0, BSD, ISC, Zlib, 0BSD, Unicode, CDLA-Permissive-2.0; SQLite is in the public domain |
 | **Web UI** | [Next.js](https://nextjs.org), [React](https://react.dev), [hls.js](https://github.com/video-dev/hls.js), [SWC's helpers](https://swc.rs) and [Tailwind CSS](https://tailwindcss.com) | MIT, Apache-2.0 |
-| **Fonts** | [Geist and Geist Mono](https://github.com/vercel/geist-font) | [SIL Open Font License 1.1](docs/licenses/Geist.txt) |
+| **Fonts**, also on the website | [Geist and Geist Mono](https://github.com/vercel/geist-font) | [SIL Open Font License 1.1](docs/licenses/Geist.txt) |
 
 The Docker image has the full license texts under `/usr/share/licenses/tapedeck/`. [`scripts/third-party.py`](scripts/third-party.py) collects them from the packages when the image is built.
 
