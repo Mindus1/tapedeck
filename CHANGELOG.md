@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/ferrichrome/tapedeck/compare/v0.6.0...v0.6.1) (2027-01-01)
+
+
+### Fixed
+
+* Tapedeck's own extension catalog is read from where it moved, and keeps its key and your settings ([#113](https://github.com/ferrichrome/tapedeck/issues/113)) ([6cd7966](https://github.com/ferrichrome/tapedeck/commit/6cd7966bfc96946096affbefd76f550590d411bf))
+
 ## [0.6.0](https://github.com/ferrichrome/tapedeck/compare/v0.5.0...v0.6.0) (2027-01-01)
 
 
