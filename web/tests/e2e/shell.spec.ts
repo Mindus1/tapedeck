@@ -257,6 +257,21 @@ test("the sidebar sums up the services and shows each one's state on hover", asy
   await expect(tooltip.getByText("Laut Kick ist xqc live, aber Kick nennt keine Adresse des Streams")).toBeVisible();
 });
 
+test("the list of services lies on top of the player it reaches over", async ({ page }) => {
+  // wide enough that the player reaches down to the list
+  await page.setViewportSize({ width: 2560, height: 1080 });
+  await answerWith(page, "**/api/settings", { client_id: "id", client_secret_set: true, twitch_account: "vexaplays" });
+  await page.goto(`/watch?id=${seedRecording({ title: "Beside the list" })}`);
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /Services connected|needs? attention/ }).hover();
+  const list = page.getByRole("tooltip").getByRole("list");
+  await expect(list).toBeVisible();
+  const [card, player] = [(await list.boundingBox())!, (await page.locator("video").boundingBox())!];
+  const end = { x: card.x + card.width - 4, y: card.y + card.height / 2 };
+  expect(end.x).toBeGreaterThan(player.x);
+  expect(end.y).toBeLessThan(player.y + player.height);
+  expect(await list.evaluate((list, { x, y }) => list.contains(document.elementFromPoint(x, y)), end)).toBe(true);
+});
+
 test("a calendar entry shows when its recording started, and the name gives way first", async ({ page }) => {
   const id = seedRecording({ login: "longname", name: "AChannelWithAVeryLongNameIndeed", title: "Evening stream" });
   const at = new Date().setHours(21, 10, 0, 0) / 1000;

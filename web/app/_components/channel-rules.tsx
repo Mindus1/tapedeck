@@ -747,7 +747,7 @@ const LIMITS: [keyof Policy, string, string][] = [
 ];
 
 // Cleanup rules of a channel (`initial` carries its service's defaults then) or a service's defaults: each
-// night, recordings they let go move to the trash. Starred ones are always kept.
+// night, recordings they let go move to the trash. Starred ones are always kept, shared ones while their link works.
 export function CleanupForm({ path, initial }: { path: string; initial: (Policy & { expired_now: number }) | Retention }) {
   const { act } = useActions();
   const { t } = useT();
@@ -803,7 +803,7 @@ export function CleanupForm({ path, initial }: { path: string; initial: (Policy 
         <SubmitButton className={button.primary} running={saving}>{t("Save cleanup rules")}</SubmitButton>
         {dirty && !saving && <UnsavedNote onDiscard={() => setForm(saved)} />}
         <p className="text-xs text-muted">
-          {t("Tapedeck checks these rules each night and moves what they let go to the trash for 7 days. Starred recordings are always kept, and only an admin's watching counts as watched.")}
+          {t("Tapedeck checks these rules each night and moves what they let go to the trash for 7 days. Starred recordings are always kept, and shared ones while their link works. Only an admin's watching counts as watched.")}
           {expired > 0 && ` ${expired === 1 ? t("Tonight: 1 recording.") : t("Tonight: {n} recordings.", { n: expired })}`}
         </p>
       </div>

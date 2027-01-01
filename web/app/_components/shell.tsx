@@ -292,7 +292,7 @@ function Sidebar({
     <nav
       data-nav
       aria-label={t("Main")}
-      className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-6 border-r border-border bg-surface px-3 py-5 md:flex short:overflow-x-hidden short:overflow-y-auto"
+      className="sticky top-0 z-30 hidden h-dvh w-60 shrink-0 flex-col gap-6 border-r border-border bg-surface px-3 py-5 md:flex short:overflow-x-hidden short:overflow-y-auto"
     >
       <div className="px-3">
         <Brand />

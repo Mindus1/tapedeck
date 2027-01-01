@@ -4031,7 +4031,7 @@ pub(crate) mod tests {
 /// The real pipeline: streamlink and ffmpeg against local files and a local HLS stream. Needs both:
 /// `cargo test -- --ignored captures_and_joins_parts` (or all of them with `--ignored`).
 #[cfg(test)]
-pub(crate) mod pipeline_test {
+mod pipeline_test {
     use super::{announce_on_video, open_recording, run, spawn_capture};
     use crate::finalize::{claim_finalize, finish_part};
     use crate::twitch::StreamInfo;
@@ -4047,7 +4047,7 @@ pub(crate) mod pipeline_test {
     }
 
     /// Where the first sound track's packets are further apart than one and a half AAC frames: `(time, length)`.
-    pub(crate) fn audio_gaps(path: &Path) -> Vec<(f64, f64)> {
+    fn audio_gaps(path: &Path) -> Vec<(f64, f64)> {
         let probe = |entries: &str| -> Vec<f64> {
             ffprobe(path, &[entries, "-select_streams", "a:0"]).lines().filter_map(|l| l.parse().ok()).collect()
         };

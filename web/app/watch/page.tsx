@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useActions } from "../_components/actions";
 import { useRecordedLength } from "../_components/appearance";
-import { ArchivedLabel, canSaveAgain, downloadUrl, EntryError, EntryNotes, entryLength, entryMenu, entryThumbnail, filesBusy, fileVersion, hasStatus, hasVideo, isFinished, OnlyCopyBadge, restore, saveAgain, savedMp4, skipFetch, StatusBadge, stopConverting, trimming } from "../_components/entry";
+import { ArchivedLabel, canSaveAgain, downloadUrl, EntryError, EntryNotes, entryLength, entryMenu, entryThumbnail, filesBusy, fileVersion, hasStatus, hasVideo, isFinished, OnlyCopyBadge, restore, saveAgain, savedMp4, skipFetch, StatusBadge, stopConverting, toggleStar, trimming } from "../_components/entry";
 import { type Cut, CutDialog, cutItems, CUTS } from "../_components/cut-dialog";
 import { KIND } from "../_components/jobs";
 import { ChevronIcon, DownloadIcon, StarIcon } from "../_components/icons";
@@ -218,7 +218,6 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
     if (playingId != null) video.current?.pause();
   }, [playingId]);
 
-  const star = () => act(() => api(`/history/${id}/star`, "PUT", { starred: !h?.starred }));
   const usePicture = () => act(() => api(`/history/${id}/avatar`, "POST", { at: position }).then(() => t("Channel picture saved")));
   // the next one may be marked while this one is cut
   const saveClip = () =>
@@ -402,11 +401,11 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
                 )}
                 {h.source_gone_at != null && <OnlyCopyBadge login={h.login} />}
                 {h.archived && <ArchivedLabel />}
-                {isFinished(h) && h.deleted_at == null && (
+                {h.deleted_at == null && (
                   <ActionButton
                     aria-pressed={h.starred}
                     className={button.secondary}
-                    onClick={star}
+                    onClick={() => act(() => toggleStar(h))}
                     title={h.starred ? t("Starred: kept when cleaning up") : t("Star it")}
                   >
                     <StarIcon filled={h.starred} />

@@ -51,6 +51,17 @@ macro_rules! watched {
     };
 }
 
+/// Whether someone wants a `history` row's recording kept, an SQL condition: anyone starred it, or a share link that still
+/// works has it or a clip of it. Neither the cleanup rules nor the minimum length take it then. A player's link is for
+/// watching, not for keeping.
+macro_rules! kept {
+    () => {
+        "(EXISTS(SELECT 1 FROM stars WHERE history_id = history.id)
+          OR EXISTS(SELECT 1 FROM share_items i JOIN shares s ON s.id = i.share_id
+                    WHERE i.history_id = history.id AND (s.expires_at IS NULL OR s.expires_at > unixepoch())))"
+    };
+}
+
 /// Whether `w` counts its `history` row as started: past the first minute, not watched yet. Continue watching and the
 /// Library's Started filter go by it.
 macro_rules! started {
@@ -404,7 +415,7 @@ const STEPS: &[&str] = &[
         OR substr(resolution, instr(resolution, 'p') + 1)
             IN ('23', '26', '29', '31', '46', '47', '49', '51', '52', '57', '58', '59', '61', '62', '63');",
     // 37: the recordings joined before a part's segments kept their timestamps, with a short gap in the sound at every
-    // segment, so the sound runs ahead of the picture: Settings › Storage offers to repair them (`transcode::fix_sound`)
+    // segment, so the sound runs ahead of the picture: marked for a repair Settings offered until step 47
     "ALTER TABLE history ADD COLUMN sound_gaps INTEGER NOT NULL DEFAULT 0;
      UPDATE history SET sound_gaps = 1 WHERE status = 'done' AND file LIKE '%.mp4';",
     // 38: what 0.1.9rc8's repair did stretched the sound to the picture's gapped timeline, which chat and chapters don't
@@ -452,10 +463,64 @@ const STEPS: &[&str] = &[
      DELETE FROM play_links WHERE shared;
      ALTER TABLE play_links DROP COLUMN shared;
      ALTER TABLE play_links DROP COLUMN clip_id;",
-    // 47: what a person (`auth::person`) picked under Settings › Appearance, as JSON. Nothing of it is kept for the viewer
+    // 47: the sound repair of steps 37 and 38 is gone: only versions before the first public one made such recordings
+    "ALTER TABLE history DROP COLUMN sound_gaps;
+     DELETE FROM jobs WHERE kind = 'fix_sound';",
+    // 48: what a person (`auth::person`) picked under Settings › Appearance, as JSON. Nothing of it is kept for the viewer
     // password, which several people share: its layout of the Now page goes.
     "CREATE TABLE appearances(viewer TEXT PRIMARY KEY, settings TEXT NOT NULL);
      DELETE FROM now_layouts WHERE viewer = 'viewer';",
+];
+
+/// What may keep the recording 1, as SQL, and whether it does: for the two places that go by it, cleanup and the minimum length.
+#[cfg(test)]
+pub(crate) const KEEPING: [(&str, &str, bool); 10] = [
+    ("nothing", "", false),
+    ("a star", "INSERT INTO stars(viewer, history_id) VALUES ('sso:vic', 1);", true),
+    (
+        "a link",
+        "INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, unixepoch() + 60, 0, NULL);
+        INSERT INTO share_items VALUES (1, 1, 0, 1, NULL);",
+        true,
+    ),
+    (
+        "a link to a clip of it",
+        "INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, unixepoch() + 60, 0, NULL);
+        INSERT INTO share_items VALUES (1, 1, 0, 1, 7);",
+        true,
+    ),
+    (
+        "a link without an end",
+        "INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, NULL, 0, NULL);
+        INSERT INTO share_items VALUES (1, 1, 0, 1, NULL);",
+        true,
+    ),
+    (
+        "a link that has expired",
+        "INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, unixepoch() - 60, 0, NULL);
+        INSERT INTO share_items VALUES (1, 1, 0, 1, NULL);",
+        false,
+    ),
+    (
+        "a link that was revoked",
+        "INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, NULL, 0, NULL);
+        INSERT INTO share_items VALUES (1, 1, 0, 1, NULL); DELETE FROM share_items WHERE share_id = 1;",
+        false,
+    ),
+    (
+        "two links, one of them expired",
+        "INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, unixepoch() - 60, 0, NULL),
+            (2, 'b', 'b', '', NULL, 0, '', 0, unixepoch() + 60, 0, NULL);
+        INSERT INTO share_items VALUES (1, 1, 0, 1, NULL), (2, 2, 0, 1, NULL);",
+        true,
+    ),
+    (
+        "a link to another recording",
+        "INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, NULL, 0, NULL);
+        INSERT INTO share_items VALUES (1, 1, 0, 2, NULL);",
+        false,
+    ),
+    ("a player's link", "INSERT INTO play_links(token_hash, history_id, expires_at) VALUES ('p', 1, unixepoch() + 60);", false),
 ];
 
 #[cfg(test)]
@@ -706,7 +771,7 @@ mod tests {
 
     #[test]
     fn the_viewer_passwords_layout_of_the_now_page_goes() {
-        let db = at_version(46);
+        let db = at_version(47);
         db.execute_batch("INSERT INTO now_layouts(viewer, layout) VALUES ('viewer', '{}'), ('admin', '{}'), ('sso:vic', '{}')").unwrap();
         migrate(&db).unwrap();
         assert_eq!(rows::<String>(&db, "SELECT viewer FROM now_layouts ORDER BY viewer"), ["admin", "sso:vic"]);
@@ -830,16 +895,18 @@ mod tests {
     }
 
     #[test]
-    fn marks_the_sound_0_1_9rc8_stretched_for_another_repair() {
-        let db = at_version(37);
+    fn forgets_the_sound_repair_and_its_jobs() {
+        let db = at_version(46);
         db.execute_batch(
-            "INSERT INTO history(id, login, started_at, status, file, sound_gaps) VALUES
-                (1, 'a', 0, 'done', 'a.mp4', 0), (2, 'a', 0, 'done', 'b.mp4', 1), (3, 'a', 0, 'done', 'c.mp4', 0);
-             INSERT INTO jobs(kind, history_id, state, created_at, updated_at) VALUES ('fix_sound', 1, 'done', 0, 0), ('fix_sound', 2, 'queued', 0, 0);",
+            "INSERT INTO history(id, login, started_at, status, file, sound_gaps) VALUES (1, 'a', 0, 'done', 'a.mp4', 1);
+             INSERT INTO jobs(kind, history_id, state, created_at, updated_at) VALUES
+                ('fix_sound', 1, 'queued', 0, 0), ('fix_sound', 1, 'failed', 0, 0), ('fix_sound', 1, 'done', 0, 0), ('verify', 1, 'done', 0, 0);",
         )
         .unwrap();
         migrate(&db).unwrap();
-        assert_eq!(rows::<i64>(&db, "SELECT sound_gaps FROM history ORDER BY id"), [2, 1, 0]);
+        assert_eq!(rows::<String>(&db, "SELECT kind FROM jobs"), ["verify"]);
+        assert_eq!(rows::<String>(&db, "SELECT file FROM history"), ["a.mp4"]);
+        assert!(db.prepare("SELECT sound_gaps FROM history").is_err());
     }
 
     #[test]

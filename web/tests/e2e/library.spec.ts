@@ -1,6 +1,6 @@
 // System tests: the Library, its statistics and trash, a recording's card and menu, several at once.
 import type { Locator } from "@playwright/test";
-import { confirm, dir, expect, job, meAs, menuOf, nextFrame, panelOf, pickLanguage, PIXEL, seedClip, seedRecording, setSetting, test, YOUTUBE } from "./fixtures";
+import { confirm, dir, endRecording, expect, forgetRecording, job, meAs, menuOf, nextFrame, panelOf, pickLanguage, PIXEL, seedClip, seedRecording, setSetting, test, YOUTUBE } from "./fixtures";
 
 test("the Library heads older recordings with their month, and dates their cards", async ({ page }) => {
   const at = (iso: string) => new Date(iso).getTime() / 1000;
@@ -713,6 +713,61 @@ test("a viewer stars a recording, which the Library's starred filter shows, but 
   await page.getByRole("button", { name: "Starred" }).click();
   await expect(page).toHaveURL(/starred=true/);
   await expect(page.getByRole("link", { name: /Viewer favourite/ })).toBeVisible();
+});
+
+test("a viewer stars a running recording on the Now page, and the star stays once it is saved", async ({ page }) => {
+  const started = Math.floor(Date.now() / 1000) - 600;
+  const id = seedRecording({ title: "Keep this one", running: true, started });
+  await meAs(page, { role: "viewer", protected: true });
+  // of what runs here and was recorded today, only this test's; what a seeded one's stream is called only its row says
+  const titles: Record<number, string> = { [id]: "Keep this one" };
+  await page.route("**/api/recordings", async (route) => {
+    const running: { history_id: number }[] = await (await route.fetch()).json();
+    await route.fulfill({ json: running.filter((r) => titles[r.history_id]).map((r) => ({ ...r, title: titles[r.history_id] })) });
+  });
+  await page.route("**/api/history?limit=500*", async (route) => {
+    const recorded: { id: number }[] = await (await route.fetch()).json();
+    await route.fulfill({ json: recorded.filter((h) => titles[h.id]) });
+  });
+  await page.goto("/");
+  const star = page.getByRole("img", { name: "Starred" });
+  const menu = await menuOf(page, "More for VexaPlays");
+  await menu.getByRole("button", { name: "Star", exact: true }).click();
+  await expect(page.locator("article").getByRole("img", { name: "Starred" })).toBeVisible();
+
+  // beside another one it is a plain card
+  const other = seedRecording({ title: "Not this one", running: true, started });
+  titles[other] = "Not this one";
+  await page.goto("/");
+  const card = page.getByRole("listitem").filter({ hasText: "Keep this one" });
+  await expect(card.getByRole("img", { name: "Starred" })).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: "Not this one" }).getByRole("img", { name: "Starred" })).toHaveCount(0);
+  await menuOf(page, "Actions for Keep this one");
+  await menu.getByRole("button", { name: "Unstar" }).click();
+  await expect(card.getByRole("img", { name: "Starred" })).toHaveCount(0);
+
+  // on its page, which the calendar and the Library's filter go by as well
+  await page.goto(`/watch?id=${id}`);
+  await page.getByRole("button", { name: "Star", exact: true }).click();
+  const starred = page.getByRole("button", { name: "Starred", exact: true });
+  await expect(starred).toHaveAttribute("aria-pressed", "true");
+  await page.goto("/calendar");
+  await expect(page.getByTitle("VexaPlays (Twitch): Keep this one").locator("svg.text-warn")).toBeVisible();
+  await expect(page.getByTitle("VexaPlays (Twitch): Not this one").locator("svg.text-warn")).toHaveCount(0);
+  await page.goto("/library?starred=true&q=this+one");
+  await expect(page.getByRole("link", { name: /Keep this one/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Not this one/ })).toHaveCount(0);
+
+  for (const status of ["processing", "done"] as const) {
+    endRecording(id, status);
+    await page.goto("/library?q=Keep+this+one");
+    await expect(star).toBeVisible();
+    await menuOf(page, "Actions for Keep this one");
+    await expect(menu.getByRole("button", { name: "Unstar" })).toBeVisible();
+    await page.goto(`/watch?id=${id}`);
+    await expect(starred).toBeVisible();
+  }
+  for (const seeded of [id, other]) forgetRecording(seeded);
 });
 
 test("an admin removes the stars a viewer gave a recording, so cleanup may let it go", async ({ page }) => {
