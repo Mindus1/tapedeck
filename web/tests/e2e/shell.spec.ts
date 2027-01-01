@@ -4,7 +4,7 @@ import { answerWith, expect, job, meAs, nextFrame, schedule, seedRecording, shar
 
 test("every page and settings section renders without script errors", async ({ page, errors }) => {
   test.slow();
-  for (const path of ["/", "/library", "/library/stats", "/calendar", "/channels", "/activity", `/channel?name=${YOUTUBE}`]) {
+  for (const path of ["/", "/library", "/library/moments", "/library/stats", "/calendar", "/channels", "/activity", `/channel?name=${YOUTUBE}`]) {
     await page.goto(path);
     await expect(page.locator("main h1, main h2").first()).toBeVisible();
   }
