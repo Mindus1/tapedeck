@@ -505,8 +505,21 @@ fn inline_scripts(html: &str) -> Vec<&str> {
 
 /// The UI's pages besides `/`: the static export writes each as `<page>.html`, which the file server alone serves only
 /// under that name.
-const PAGES: [&str; 12] =
-    ["activity", "calendar", "channel", "channels", "library", "library/stats", "link", "login", "settings", "share", "shares", "watch"];
+const PAGES: [&str; 13] = [
+    "activity",
+    "calendar",
+    "channel",
+    "channels",
+    "library",
+    "library/moments",
+    "library/stats",
+    "link",
+    "login",
+    "settings",
+    "share",
+    "shares",
+    "watch",
+];
 
 /// Next's client asks for a page's prefetch data as `<page>/__next.<page>.__PAGE__.txt`; the static
 /// export writes it under that name on Linux but to `<page>/__next.<page>/__PAGE__.txt` on Windows, where a page below

@@ -4,7 +4,7 @@ import { answerWith, expect, job, meAs, nextFrame, schedule, seedRecording, shar
 
 test("every page and settings section renders without script errors", async ({ page, errors }) => {
   test.slow();
-  for (const path of ["/", "/library", "/library/stats", "/calendar", "/channels", "/activity", `/channel?name=${YOUTUBE}`]) {
+  for (const path of ["/", "/library", "/library/moments", "/library/stats", "/calendar", "/channels", "/activity", `/channel?name=${YOUTUBE}`]) {
     await page.goto(path);
     await expect(page.locator("main h1, main h2").first()).toBeVisible();
   }
@@ -255,6 +255,21 @@ test("the sidebar sums up the services and shows each one's state on hover", asy
   await page.reload();
   await nav.getByRole("link", { name: /Dienste? prüfen/ }).hover();
   await expect(tooltip.getByText("Laut Kick ist xqc live, aber Kick nennt keine Adresse des Streams")).toBeVisible();
+});
+
+test("the list of services lies on top of the player it reaches over", async ({ page }) => {
+  // wide enough that the player reaches down to the list
+  await page.setViewportSize({ width: 2560, height: 1080 });
+  await answerWith(page, "**/api/settings", { client_id: "id", client_secret_set: true, twitch_account: "vexaplays" });
+  await page.goto(`/watch?id=${seedRecording({ title: "Beside the list" })}`);
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /Services connected|needs? attention/ }).hover();
+  const list = page.getByRole("tooltip").getByRole("list");
+  await expect(list).toBeVisible();
+  const [card, player] = [(await list.boundingBox())!, (await page.locator("video").boundingBox())!];
+  const end = { x: card.x + card.width - 4, y: card.y + card.height / 2 };
+  expect(end.x).toBeGreaterThan(player.x);
+  expect(end.y).toBeLessThan(player.y + player.height);
+  expect(await list.evaluate((list, { x, y }) => list.contains(document.elementFromPoint(x, y)), end)).toBe(true);
 });
 
 test("a calendar entry shows when its recording started, and the name gives way first", async ({ page }) => {

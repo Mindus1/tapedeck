@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatReplay } from "../_components/chat-replay";
 import { DownloadIcon, LogoMark } from "../_components/icons";
 import { Player } from "../_components/player";
+import { type Sleep } from "../_components/sleep-timer";
 import { theaterGrid, useTheater } from "../_components/theater";
 import { useHeatmap } from "../_components/timeline";
 import { badge, button, Empty, field, imageEdge, Label, LiveBadge, panel, Skeleton, SubmitButton, Thumbnail, useSubmit, useTitle } from "../_components/ui";
@@ -147,6 +148,7 @@ function Shared({ s, playOn, onPick, onError }: { s: Shown; playOn: boolean; onP
   const [theaterOn, onTheater] = useTheater(s.token);
   const [position, setPosition] = useState(0);
   const [paused, setPaused] = useState(true);
+  const [sleep, onSleep] = useState<Sleep>(null);
   const [clip, setClip] = useState<Clip | null>(null);
   // not saved yet: its parts so far, as a stream that grows while it records
   const live = s.status === "recording" || s.status === "processing";
@@ -161,6 +163,7 @@ function Shared({ s, playOn, onPick, onError }: { s: Shown; playOn: boolean; onP
     setOpened(first);
     setPosition(0);
     setClip(null);
+    if (sleep === "chapter") onSleep(null);
   } else if (opened.key !== key) {
     // the same one, saved by now: it goes on at the moment the last player got to, playing if that one was
     const at = position || opened.start;
@@ -255,6 +258,9 @@ function Shared({ s, playOn, onPick, onError }: { s: Shown; playOn: boolean; onP
               onTheater={onTheater}
               onPosition={setPosition}
               onPaused={setPaused}
+              chapters={opened.by.chapters}
+              sleep={sleep}
+              onSleep={onSleep}
               // one that isn't saved yet goes on as the saved one first
               onEnded={live ? undefined : next && (() => onPick(next.id))}
               onError={onError}

@@ -7,15 +7,16 @@ const filter = (query: string) => libraryFilter(new URLSearchParams(query));
 const SERVICES = ["twitch", "youtube", "kick", "other"];
 
 test("a library address restores its search and filters", () => {
-  assert.deepEqual(filter("q=valheim&status=done&starred=true&gone=true&trash=true&watched=started"), {
+  assert.deepEqual(filter("q=valheim&status=done&starred=true&gone=true&trash=true&watched=started&category=Elden+Ring"), {
     q: "valheim",
     status: ["done"],
     starred: true,
     gone: true,
     trash: true,
     watched: "started",
+    category: "Elden Ring",
   });
-  assert.deepEqual(filter(""), { q: "", status: STATUSES, starred: false, gone: false, trash: false, watched: null });
+  assert.deepEqual(filter(""), { q: "", status: STATUSES, starred: false, gone: false, trash: false, watched: null, category: "" });
   assert.deepEqual(filter("status=failed,recording").status, ["recording", "failed"]);
   assert.deepEqual(filter("status=none").status, []);
   assert.deepEqual(knownIn("kick,twitch", SERVICES), ["twitch", "kick"]);
@@ -26,11 +27,11 @@ test("a library address restores its search and filters", () => {
 test("the Library counts what differs from the plain view, the search and the trash apart", () => {
   const active = (query: string, hidden = 0) => libraryFilters(new URLSearchParams(query), hidden);
   for (const query of ["", "trash=true", "q=x"]) assert.equal(active(query), 0, query);
-  for (const query of ["status=done", "starred=true", "gone=true", "watched=no"]) assert.equal(active(query), 1, query);
+  for (const query of ["status=done", "starred=true", "gone=true", "watched=no", "category=Chess"]) assert.equal(active(query), 1, query);
   assert.equal(active("", 2), 1);
   assert.equal(active("starred=true&watched=no", 1), 3);
   // resetting leaves the plain address, or the trash it was in
-  const all = "q=x&status=done&starred=true&gone=true&watched=yes&hidden=kick";
+  const all = "q=x&status=done&starred=true&gone=true&watched=yes&category=Chess&hidden=kick";
   assert.equal(queryWith(new URLSearchParams(all), LIBRARY_RESET), "");
   assert.equal(queryWith(new URLSearchParams(`${all}&trash=true`), LIBRARY_RESET), "?trash=true");
 });
@@ -44,6 +45,7 @@ test("values an address shouldn't have fall back to the default", () => {
     gone: false,
     trash: false,
     watched: null,
+    category: "",
   });
   assert.equal(filter("watched=yes,no").watched, null);
   assert.deepEqual(filter("status=done%00,failed,__proto__").status, ["failed"]);

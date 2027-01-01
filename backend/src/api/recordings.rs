@@ -257,6 +257,9 @@ pub(super) struct HistoryOut {
     position: Option<f64>,
     /// When the asking viewer last stopped past 90 % of its video, while its position is there.
     watched_at: Option<i64>,
+    /// With `category`: where its video gets to that category, in seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    category_at: Option<i64>,
     /// Its channel's own address, while that is kept: another site's, or the page its extension names.
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
@@ -341,6 +344,7 @@ fn history_row(r: &rusqlite::Row, known: &Known) -> rusqlite::Result<HistoryOut>
     Ok(HistoryOut {
         position,
         watched_at,
+        category_at: None,
         archived: known.folders.archived(file.as_deref().map(std::path::Path::new)),
         id,
         login: r.get(1)?,
@@ -408,6 +412,8 @@ pub(super) struct HistoryQuery {
     services: Option<String>,
     /// Only those the asking viewer has (not) watched or started.
     watched: Option<Watched>,
+    /// Only those that were in this category at some point; empty: any.
+    category: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -463,6 +469,14 @@ pub(super) async fn list_history(
     let services = q.services.as_deref().map_or("1".into(), |names| {
         of_services(&names.split(',').filter_map(|name| super::schedules::service(name).ok()).collect::<Vec<_>>())
     });
+    let category = q.category.filter(|name| !name.is_empty());
+    let in_category = match &category {
+        Some(name) => {
+            let ids = by_category(&s, q.trashed).await?.remove(name).unwrap_or_default();
+            format!("id IN ({})", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","))
+        }
+        None => "1".into(),
+    };
     let running = Running::now(&s);
     let mut rows = {
         let db = s.db.lock().unwrap();
@@ -474,7 +488,7 @@ pub(super) async fn list_history(
                      OR (id < ?3 AND NOT EXISTS(SELECT 1 FROM history WHERE id = ?3)))
                    AND (?4 IS NULL OR instr(lower(COALESCE(title, '') || ' ' || COALESCE(display_name, login)), ?4) > 0)
                    AND (?6 = 0 OR EXISTS(SELECT 1 FROM stars WHERE stars.history_id = history.id AND stars.viewer = ?12)) AND (?7 IS NULL OR started_at >= ?7) AND (?8 IS NULL OR started_at < ?8)
-                   AND (deleted_at IS NOT NULL) = ?9 AND (?10 = 0 OR source_gone_at IS NOT NULL) AND {services}
+                   AND (deleted_at IS NOT NULL) = ?9 AND (?10 = 0 OR source_gone_at IS NOT NULL) AND {services} AND {in_category}
                    AND (?11 IS NULL
                      OR (?11 = 'yes' AND EXISTS(SELECT 1 FROM watch_progress w WHERE w.history_id = history.id AND w.viewer = ?12 AND {watched}))
                      OR (?11 = 'started' AND EXISTS(SELECT 1 FROM watch_progress w WHERE w.history_id = history.id AND w.viewer = ?12 AND {started}))
@@ -491,8 +505,39 @@ pub(super) async fn list_history(
         running.fill(&db, &mut rows)?;
         rows
     };
+    if let Some(name) = &category {
+        for h in &mut rows {
+            h.category_at = category_at(&s.db.lock().unwrap(), h, name)?;
+            // each reads all of a recording's polls: others get their turn with the database in between
+            tokio::task::yield_now().await;
+        }
+    }
     fill_unsaved_bytes(&s, &mut rows).await;
     Ok(Json(rows))
+}
+
+/// Where the video of `h` first gets to `category`, in seconds, by its chapters: none for one that only showed while
+/// nothing was captured.
+fn category_at(db: &rusqlite::Connection, h: &HistoryOut, category: &str) -> rusqlite::Result<Option<i64>> {
+    let gaps = gaps_of(db, h.id, h.started_at)?;
+    let chapters = finalize::history_chapters(db, h.id, h.started_at, h.ended_at.unwrap_or_else(crate::now))?;
+    if chapters.is_empty() {
+        return Ok(Some(0)); // it is the only one
+    }
+    let chapters = finalize::into_video(chapters, |offset| capture::video_offset(offset, &gaps));
+    Ok(chapters.iter().find(|c| c.title == category).map(|c| c.start))
+}
+
+#[derive(Deserialize)]
+pub(super) struct CategoriesQuery {
+    /// Those of the trash instead of the others.
+    #[serde(default)]
+    trashed: bool,
+}
+
+/// The categories `/history?category=` finds something for.
+pub(super) async fn list_categories(State(s): State<St>, Query(q): Query<CategoriesQuery>) -> ApiResult<Vec<String>> {
+    Ok(Json(by_category(&s, q.trashed).await?.into_keys().collect()))
 }
 
 #[derive(Serialize)]
@@ -1063,9 +1108,16 @@ pub(super) async fn search_chat(State(s): State<St>, Query(q): Query<SearchQuery
     Ok(Json(hits.into_iter().take(CHAT_HITS).map(|(_, hit)| hit).collect()))
 }
 
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum MomentKind {
+    Clip,
+    Bookmark,
+}
+
 #[derive(Serialize)]
 pub(super) struct Moment {
-    kind: &'static str,
+    kind: MomentKind,
     history_id: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     clip_id: Option<i64>,
@@ -1078,6 +1130,105 @@ pub(super) struct Moment {
     display_name: String,
     title: Option<String>,
     started_at: i64,
+}
+
+/// A moment with what its card shows besides: a clip's end, and what the picture of its recording goes by.
+#[derive(Serialize)]
+pub(super) struct MomentCard {
+    #[serde(flatten)]
+    moment: Moment,
+    end: Option<f64>,
+    /// Its recording's video in seconds, `None` while it records: a clip can lie past the end a trim left.
+    length: Option<f64>,
+    status: String,
+    ended_at: Option<i64>,
+    previews: i64,
+    previews_at: i64,
+    thumbnail_at: i64,
+}
+
+/// All clips and the viewer's bookmarks with `q` in their name or note, or with `anywhere` in their recording's title or
+/// channel too, outside the trash: the newest recording first, each one's in video order. Bookmarks before their
+/// recording's start are left out, as on the watch page.
+fn moments(db: &rusqlite::Connection, viewer: &str, q: &str, anywhere: bool) -> rusqlite::Result<Vec<MomentCard>> {
+    let like = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+    let found: Vec<(MomentCard, Option<i64>)> = db
+        .prepare(concat!(
+            "SELECT history.id, m.id, m.start, m.end, m.text, m.t, login, COALESCE(display_name, login), title, started_at, status,
+                ended_at, previews, previews_at, thumbnail_at, iif(ended_at IS NULL, NULL, ",
+            video_secs!(),
+            ")
+             FROM (SELECT id, history_id, start, end, name AS text, NULL AS t FROM clips
+                   UNION ALL SELECT id, history_id, 0.0, NULL, note, t FROM bookmarks WHERE viewer = ?1) m
+             JOIN history ON history.id = m.history_id
+             WHERE deleted_at IS NULL AND (m.text LIKE ?2 ESCAPE '\\'
+                OR (?3 AND (title LIKE ?2 ESCAPE '\\' OR COALESCE(display_name, login) LIKE ?2 ESCAPE '\\')))
+             ORDER BY started_at DESC, history.id DESC"
+        ))?
+        .query_map(params![viewer, like, anywhere], |r| {
+            let (id, t): (i64, Option<i64>) = (r.get(1)?, r.get(5)?);
+            let moment = Moment {
+                kind: if t.is_none() { MomentKind::Clip } else { MomentKind::Bookmark },
+                history_id: r.get(0)?,
+                clip_id: t.is_none().then_some(id),
+                bookmark_id: t.is_some().then_some(id),
+                at: r.get(2)?,
+                text: r.get(4)?,
+                login: r.get(6)?,
+                display_name: r.get(7)?,
+                title: r.get(8)?,
+                started_at: r.get(9)?,
+            };
+            let card = MomentCard {
+                moment,
+                end: r.get(3)?,
+                length: r.get(15)?,
+                status: r.get(10)?,
+                ended_at: r.get(11)?,
+                previews: r.get(12)?,
+                previews_at: r.get(13)?,
+                thumbnail_at: r.get(14)?,
+            };
+            Ok((card, t))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut cards = Vec::new();
+    let mut gaps = (0, Vec::new()); // of the recording whose moments are being placed
+    for (mut card, t) in found {
+        let m = &mut card.moment;
+        if let Some(t) = t {
+            if gaps.0 != m.history_id {
+                gaps = (m.history_id, gaps_of(db, m.history_id, m.started_at)?);
+            }
+            let Some(at) = bookmark_at(t, m.started_at, &gaps.1) else { continue };
+            m.at = at;
+        }
+        cards.push(card);
+    }
+    let order = |m: &Moment| (std::cmp::Reverse(m.started_at), std::cmp::Reverse(m.history_id));
+    cards.sort_by(|a, b| order(&a.moment).cmp(&order(&b.moment)).then(a.moment.at.total_cmp(&b.moment.at)));
+    Ok(cards)
+}
+
+#[derive(Deserialize)]
+pub(super) struct MomentsQuery {
+    #[serde(default)]
+    q: String,
+    kind: Option<MomentKind>,
+    limit: Option<usize>,
+}
+
+/// Every clip and the asking viewer's bookmarks, named or not, to browse: 100 by default, or `limit`.
+pub(super) async fn list_moments(
+    State(s): State<St>,
+    Query(q): Query<MomentsQuery>,
+    headers: axum::http::HeaderMap,
+) -> ApiResult<Vec<MomentCard>> {
+    let viewer = auth::viewer(&s, &headers); // locks the db: not while holding it below
+    let mut cards = moments(&s.db.lock().unwrap(), &viewer, q.q.trim(), true)?;
+    cards.retain(|c| q.kind.is_none_or(|kind| kind == c.moment.kind));
+    cards.truncate(q.limit.unwrap_or(100));
+    Ok(Json(cards))
 }
 
 /// A moments search shows this many of each kind.
@@ -1094,55 +1245,15 @@ pub(super) async fn search_moments(
     if q.chars().count() < 2 {
         return Ok(Json(Vec::new()));
     }
-    let like = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
     let viewer = auth::viewer(&s, &headers); // locks the db: not while holding it below
-    let db = s.db.lock().unwrap();
-    let moment = |r: &rusqlite::Row, clip: bool| {
-        let id: i64 = r.get(1)?;
-        Ok(Moment {
-            kind: if clip { "clip" } else { "bookmark" },
-            history_id: r.get(0)?,
-            clip_id: clip.then_some(id),
-            bookmark_id: (!clip).then_some(id),
-            at: r.get(2)?,
-            text: r.get(3)?,
-            login: r.get(4)?,
-            display_name: r.get(5)?,
-            title: r.get(6)?,
-            started_at: r.get(7)?,
-        })
-    };
-    let mut moments: Vec<Moment> = db
-        .prepare(
-            "SELECT h.id, c.id, c.start, c.name, h.login, COALESCE(h.display_name, h.login), h.title, h.started_at
-             FROM clips c JOIN history h ON h.id = c.history_id
-             WHERE c.name LIKE ?1 ESCAPE '\\' AND h.deleted_at IS NULL ORDER BY h.started_at DESC, c.start LIMIT ?2",
-        )?
-        .query_map(params![like, MOMENTS as i64], |r| moment(r, true))?
-        .collect::<rusqlite::Result<_>>()?;
-    let found: Vec<(Moment, i64)> = db
-        .prepare(
-            "SELECT h.id, b.id, 0.0, b.note, h.login, COALESCE(h.display_name, h.login), h.title, h.started_at, b.t
-             FROM bookmarks b JOIN history h ON h.id = b.history_id
-             WHERE b.viewer = ?1 AND b.note LIKE ?2 ESCAPE '\\' AND h.deleted_at IS NULL ORDER BY h.started_at DESC, b.t",
-        )?
-        .query_map(params![viewer, like], |r| Ok((moment(r, false)?, r.get(8)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut bookmarks = Vec::new();
-    // the list on the watch page leaves out those before the start, so this does too (before taking 8)
-    for (mut moment, t) in found {
-        let gaps = gaps_of(&db, moment.history_id, moment.started_at)?;
-        if let Some(at) = bookmark_at(t, moment.started_at, &gaps) {
-            moment.at = at;
-            bookmarks.push(moment);
-        }
-        if bookmarks.len() == MOMENTS {
-            break;
-        }
-    }
-    moments.extend(bookmarks);
-    moments.sort_by(|a, b| b.started_at.cmp(&a.started_at).then(b.history_id.cmp(&a.history_id)).then(a.at.total_cmp(&b.at)));
-    Ok(Json(moments))
+    let found = moments(&s.db.lock().unwrap(), &viewer, q, false)?;
+    let (mut clips, mut bookmarks) = (0, 0);
+    let first = found.into_iter().map(|c| c.moment).filter(|m| {
+        let of_kind = if m.kind == MomentKind::Clip { &mut clips } else { &mut bookmarks };
+        *of_kind += 1;
+        *of_kind <= MOMENTS
+    });
+    Ok(Json(first.collect()))
 }
 
 /// Where a bookmark made at `t` (wall-clock milliseconds) is in its recording's video, unless it lies before the start.
@@ -2251,6 +2362,53 @@ mod tests {
         for (query, found) in queries {
             assert_eq!(listed(&s, &format!("/history?{query}")).await, *found, "{query}");
         }
+    }
+
+    #[tokio::test]
+    async fn filters_the_library_by_category() {
+        let s = crate::test_state();
+        // 1: Chess from its first poll on; 2: Chess from a minute on, after 20 s the video leaves out, in which it was on, too;
+        // 3: still recording;
+        // 4: Chess only once it had ended, and a name that looks like SQL; 5: in the trash; 6: failed; 7: no category
+        seed(
+            &s,
+            "INSERT INTO history(id, login, started_at, ended_at, status, deleted_at) VALUES
+                (1, 'vexa', 1000, 2000, 'done', NULL), (2, 'yt:UCa', 3000, 4000, 'done', NULL), (3, 'vexa', 5000, NULL, 'recording', NULL),
+                (4, 'vexa', 6000, 7000, 'done', NULL), (5, 'vexa', 8000, 9000, 'done', 9500), (6, 'vexa', 10000, 11000, 'failed', NULL),
+                (7, 'vexa', 12000, 13000, 'done', NULL);
+             INSERT INTO gaps(history_id, from_at, to_at, cause, filled) VALUES (2, 3010, 3030, 'interrupted', 0);
+             INSERT INTO stream_events(history_id, at, game_name) VALUES
+                (1, 1030, 'Chess'), (1, 1500, 'Art'), (2, 3000, 'Just Chatting'), (2, 3012, 'Chess'), (2, 3028, 'Just Chatting'), (2, 3060, 'Chess'), (2, 3500, 'Chess'), (3, 5000, 'Chess'),
+                (4, 6000, ''' OR '''' = '''), (4, 7000, 'Chess'), (5, 8000, 'Trashed Game'), (6, 10000, 'Failed Game'), (6, 11000, 'Chess'), (7, 12000, NULL), (7, 12060, '')",
+        );
+        let queries: &[(&str, &[i64])] = &[
+            ("category=Chess", &[3, 2, 1]),
+            ("category=Chess&services=youtube", &[2]),
+            ("category=Chess&status=done&limit=1", &[2]),
+            ("category=Art", &[1]),
+            ("category=Failed+Game", &[6]),
+            ("category=Trashed+Game", &[]),
+            ("category=Trashed+Game&trashed=true", &[5]),
+            // a whole name, compared as it is
+            ("category=Che", &[]),
+            ("category=%27%20OR%20%27%27%20%3D%20%27", &[4]),
+            // none picked
+            ("category=", &[7, 6, 4, 3, 2, 1]),
+        ];
+        for (query, found) in queries {
+            assert_eq!(listed(&s, &format!("/history?{query}")).await, *found, "{query}");
+        }
+        // where each one's video gets to it: the first poll's category is there from the start
+        let chess = call(&s, "GET", "/history?category=Chess", None, None).await.json();
+        assert_eq!([0, 1, 2].map(|i| chess[i]["category_at"].as_i64()), [Some(0), Some(40), Some(0)]);
+        assert_eq!(call(&s, "GET", "/history", None, None).await.json()[0].get("category_at"), None);
+
+        let names = async |path| call(&s, "GET", path, None, None).await.json();
+        assert_eq!(names("/categories").await, json!(["' OR '' = '", "Art", "Chess", "Failed Game", "Just Chatting"]));
+        assert_eq!(names("/categories?trashed=true").await, json!(["Trashed Game"]));
+        // the statistics name none that the list wouldn't find: nothing of 4 was Chess
+        seed(&s, "DELETE FROM history WHERE id IN (1, 2)");
+        assert_eq!(names("/stats").await["categories"], json!([["' OR '' = '", 1000]]));
     }
 
     #[tokio::test]
@@ -3439,6 +3597,54 @@ mod tests {
                   "display_name": "vexa", "title": "Boss rush", "started_at": 1000 },
             ])
         );
+    }
+
+    #[tokio::test]
+    async fn lists_every_clip_and_ones_own_bookmarks() {
+        let (s, admin, vic) = protected().await;
+        seed(
+            &s,
+            "INSERT INTO history(id, login, started_at, ended_at, status, title, display_name, previews, previews_at, thumbnail_at, deleted_at) VALUES
+                (1, 'vexa', 1000, 4600, 'done', 'Boss rush', 'VexaPlays', 2, 77, 88, NULL), (2, 'moss', 2000, NULL, 'recording', NULL, NULL, 0, 0, 0, NULL),
+                (3, 'vexa', 3000, 4000, 'done', 'Trashed', NULL, 0, 0, 0, 99);
+             INSERT INTO gaps(history_id, from_at, to_at, cause) VALUES (1, 1100, 1200, 'interrupted');
+             INSERT INTO clips(history_id, start, end, file, name, created_at) VALUES (1, 150, 180, 'a.mp4', '', 0), (3, 1, 2, 'c.mp4', 'gone', 0);
+             INSERT INTO bookmarks(viewer, history_id, t, note, created_at) VALUES ('admin', 1, 1212500, '100% done', 0), ('admin', 1, 999000, 'early', 0),
+                ('admin', 2, 2005000, '', 0), ('viewer', 1, 1020000, 'theirs', 0), ('admin', 3, 3001000, 'gone', 0);",
+        );
+        let list = async |query: &str, cookie: &str| call(&s, "GET", &format!("/moments{query}"), None, Some(cookie)).await.json();
+        // the length is without the gap, and a running recording has none yet
+        // the newest recording first, each one's in video order, named or not; what is in the trash or before the start is left out
+        let all = json!([
+            { "kind": "bookmark", "history_id": 2, "bookmark_id": 3, "at": 5.0, "text": "", "login": "moss", "display_name": "moss", "title": null,
+              "started_at": 2000, "end": null, "length": null, "ended_at": null, "status": "recording", "previews": 0, "previews_at": 0, "thumbnail_at": 0 },
+            { "kind": "bookmark", "history_id": 1, "bookmark_id": 1, "at": 112.5, "text": "100% done", "login": "vexa", "display_name": "VexaPlays",
+              "title": "Boss rush", "started_at": 1000, "end": null, "length": 3500.0, "ended_at": 4600, "status": "done", "previews": 2, "previews_at": 77, "thumbnail_at": 88 },
+            { "kind": "clip", "history_id": 1, "clip_id": 1, "at": 150.0, "text": "", "login": "vexa", "display_name": "VexaPlays",
+              "title": "Boss rush", "started_at": 1000, "end": 180.0, "length": 3500.0, "ended_at": 4600, "status": "done", "previews": 2, "previews_at": 77, "thumbnail_at": 88 },
+        ]);
+        assert_eq!(list("", &admin).await, all);
+        let shown = async |query: &str, cookie: &str| -> Vec<(String, i64)> {
+            let list = list(query, cookie).await;
+            let id = |m: &serde_json::Value| m["clip_id"].as_i64().or(m["bookmark_id"].as_i64()).unwrap();
+            list.as_array().unwrap().iter().map(|m| (m["kind"].as_str().unwrap().to_string(), id(m))).collect()
+        };
+        let (clip, done, unnamed) = (("clip".to_string(), 1), ("bookmark".to_string(), 1), ("bookmark".to_string(), 3));
+        for (query, expected) in [
+            ("?limit=2", vec![&unnamed, &done]),
+            ("?kind=clip", vec![&clip]),
+            ("?kind=bookmark", vec![&unnamed, &done]),
+            ("?kind=bookmark&limit=1", vec![&unnamed]),
+            // in the name or note, and in the recording's title and channel
+            ("?q=%25+DONE", vec![&done]),
+            ("?q=boss", vec![&done, &clip]),
+            ("?q=+mos+", vec![&unnamed]),
+            ("?q=vexaplays&kind=clip", vec![&clip]),
+            ("?q=_", vec![]),
+        ] {
+            assert_eq!(shown(query, &admin).await.iter().collect::<Vec<_>>(), expected, "{query}");
+        }
+        assert_eq!(shown("", &vic).await, [("bookmark".to_string(), 4), ("clip".to_string(), 1)]);
     }
 
     #[tokio::test]
