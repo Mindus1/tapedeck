@@ -564,7 +564,7 @@ test("the chat shows each platform's own badges, and names those without a pictu
 
 test("a chat full of badges doesn't make the page longer, nor do the messages a search finds", async ({ page }) => {
   // YouTube's have an icon, and its name only for screen readers
-  const chat = Array.from({ length: 300 }, (_, i) => ({ at: i / 2, user: `@viewer_${i % 40}`, text: `line ${i}`, src: "yt", badges: "moderator/1" }));
+  const chat = Array.from({ length: 300 }, (_, i) => ({ at: i / 2, user: `@viewer_${i % 40}`, text: `line ${i}`, src: "yt" as const, badges: "moderator/1" }));
   const id = seedRecording({ title: "Badges all over", chat });
   await openPlayer(page, id, { query: "&t=140" });
   const panel = panelOf(page, "Chat replay");
