@@ -557,7 +557,7 @@ mod tests {
         let s = crate::test_state();
         assert_eq!(
             call(&s, "GET", "/extensions", None, None).await.json()["catalogs"],
-            json!(["https://github.com/Mindus1/tapedeck-extensions"])
+            json!(["https://github.com/ferrichrome/tapedeck-extensions"])
         );
         let address = format!("{base}/catalog.json");
         // asked by POST: another website could make a browser send a GET, and with it any request from here
@@ -567,13 +567,13 @@ mod tests {
         let add = async |address: &str| call(&s, "POST", "/extensions/catalogs", Some(json!({ "address": address })), None).await;
         for _ in 0..2 {
             let added = add(&address).await.json();
-            assert_eq!(added["catalogs"], json!(["https://github.com/Mindus1/tapedeck-extensions", address]));
+            assert_eq!(added["catalogs"], json!(["https://github.com/ferrichrome/tapedeck-extensions", address]));
         }
         let gone = add(&format!("{base}/gone.json")).await;
         assert_eq!((gone.status, gone.body.as_str()), (StatusCode::BAD_REQUEST, "The server answered 404 Not Found"));
         assert_eq!(add("http://example.com/catalog.json").await.status, StatusCode::BAD_REQUEST);
         // the preset can go, too
-        let preset = json!({ "address": "https://github.com/Mindus1/tapedeck-extensions" });
+        let preset = json!({ "address": "https://github.com/ferrichrome/tapedeck-extensions" });
         let left = call(&s, "DELETE", "/extensions/catalogs", Some(preset), None).await.json();
         assert_eq!(left["catalogs"], json!([address]));
         assert_eq!(call(&s, "DELETE", "/extensions/nobody", None, None).await.status, StatusCode::NOT_FOUND);

@@ -105,6 +105,8 @@ gh attestation verify oci://ghcr.io/ferrichrome/tapedeck:latest --repo ferrichro
 
 Tapedeck moved from `Mindus1/tapedeck` to `ferrichrome/tapedeck` in January 2027. Images from before are signed for `--repo Mindus1/tapedeck`. Installs from before the move still pull `ghcr.io/mindus1/tapedeck`, so for a few versions `release.yml` puts every new image there too, signed like the other one. It only adds `TAPEDECK_IMAGE=old-address`, from which Tapedeck tells its admins [what to change](installation.md#the-old-image-address).
 
+The extension catalog that is there from the start moved along, from `Mindus1/tapedeck-extensions` to `ferrichrome/tapedeck-extensions`. Tapedeck 0.6.0 and older still ask for it at the old address, which GitHub forwards as long as there is no repository of that name: never create one there again, nor at `Mindus1/tapedeck`.
+
 ## Repository rules
 
 `.github/rulesets/` holds the rules as GitHub enforces them:
