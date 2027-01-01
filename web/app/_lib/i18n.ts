@@ -501,8 +501,8 @@ const de: Record<string, string> = {
   "Cleanup rules saved": "Aufräumregeln gespeichert",
   "Saved. Tonight 1 recording moves to the trash.": "Gespeichert. Heute Nacht kommt 1 Aufnahme in den Papierkorb.",
   "Saved. Tonight {n} recordings move to the trash.": "Gespeichert. Heute Nacht kommen {n} Aufnahmen in den Papierkorb.",
-  "Tapedeck checks these rules each night and moves what they let go to the trash for 7 days. Starred recordings are always kept, and only an admin's watching counts as watched.":
-    "Tapedeck prüft diese Regeln jede Nacht und verschiebt, was sie freigeben, für 7 Tage in den Papierkorb. Markierte Aufnahmen behält es immer, und als gesehen zählt nur, was ein Admin gesehen hat.",
+  "Tapedeck checks these rules each night and moves what they let go to the trash for 7 days. Starred recordings are always kept, and shared ones while their link works. Only an admin's watching counts as watched.":
+    "Tapedeck prüft diese Regeln jede Nacht und verschiebt, was sie freigeben, für 7 Tage in den Papierkorb. Markierte Aufnahmen behält es immer, geteilte, solange ihr Link gültig ist. Als gesehen zählt nur, was ein Admin gesehen hat.",
   "Tonight: 1 recording.": "Heute Nacht: 1 Aufnahme.",
   "Tonight: {n} recordings.": "Heute Nacht: {n} Aufnahmen.",
   Rules: "Regeln",
@@ -573,6 +573,8 @@ const de: Record<string, string> = {
   "Until a date": "Bis zu einem Datum",
   "Without an end": "Unbegrenzt",
   "without an end": "unbegrenzt gültig",
+  "Cleanup keeps what the link opens until you revoke it. It takes up space until then.":
+    "Das Aufräumen behält, was der Link öffnet, bis du ihn widerrufst. So lange belegt es Speicherplatz.",
   "not opened yet": "noch nicht geöffnet",
   "opened once, {date}": "einmal geöffnet, {date}",
   "opened {n} times, last {date}": "{n}-mal geöffnet, zuletzt {date}",

@@ -51,6 +51,17 @@ macro_rules! watched {
     };
 }
 
+/// Whether someone wants a `history` row's recording kept, an SQL condition: anyone starred it, or a share link that still
+/// works has it or a clip of it. Neither the cleanup rules nor the minimum length take it then. A player's link is for
+/// watching, not for keeping.
+macro_rules! kept {
+    () => {
+        "(EXISTS(SELECT 1 FROM stars WHERE history_id = history.id)
+          OR EXISTS(SELECT 1 FROM share_items i JOIN shares s ON s.id = i.share_id
+                    WHERE i.history_id = history.id AND (s.expires_at IS NULL OR s.expires_at > unixepoch())))"
+    };
+}
+
 /// Whether `w` counts its `history` row as started: past the first minute, not watched yet. Continue watching and the
 /// Library's Started filter go by it.
 macro_rules! started {
@@ -452,6 +463,57 @@ const STEPS: &[&str] = &[
      DELETE FROM play_links WHERE shared;
      ALTER TABLE play_links DROP COLUMN shared;
      ALTER TABLE play_links DROP COLUMN clip_id;",
+];
+
+/// What may keep the recording 1, as SQL, and whether it does: for the two places that go by it, cleanup and the minimum length.
+#[cfg(test)]
+pub(crate) const KEEPING: [(&str, &str, bool); 10] = [
+    ("nothing", "", false),
+    ("a star", "INSERT INTO stars(viewer, history_id) VALUES ('sso:vic', 1);", true),
+    (
+        "a link",
+        "INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, unixepoch() + 60, 0, NULL);
+        INSERT INTO share_items VALUES (1, 1, 0, 1, NULL);",
+        true,
+    ),
+    (
+        "a link to a clip of it",
+        "INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, unixepoch() + 60, 0, NULL);
+        INSERT INTO share_items VALUES (1, 1, 0, 1, 7);",
+        true,
+    ),
+    (
+        "a link without an end",
+        "INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, NULL, 0, NULL);
+        INSERT INTO share_items VALUES (1, 1, 0, 1, NULL);",
+        true,
+    ),
+    (
+        "a link that has expired",
+        "INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, unixepoch() - 60, 0, NULL);
+        INSERT INTO share_items VALUES (1, 1, 0, 1, NULL);",
+        false,
+    ),
+    (
+        "a link that was revoked",
+        "INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, NULL, 0, NULL);
+        INSERT INTO share_items VALUES (1, 1, 0, 1, NULL); DELETE FROM share_items WHERE share_id = 1;",
+        false,
+    ),
+    (
+        "two links, one of them expired",
+        "INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, unixepoch() - 60, 0, NULL),
+            (2, 'b', 'b', '', NULL, 0, '', 0, unixepoch() + 60, 0, NULL);
+        INSERT INTO share_items VALUES (1, 1, 0, 1, NULL), (2, 2, 0, 1, NULL);",
+        true,
+    ),
+    (
+        "a link to another recording",
+        "INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, NULL, 0, NULL);
+        INSERT INTO share_items VALUES (1, 1, 0, 2, NULL);",
+        false,
+    ),
+    ("a player's link", "INSERT INTO play_links(token_hash, history_id, expires_at) VALUES ('p', 1, unixepoch() + 60);", false),
 ];
 
 #[cfg(test)]
