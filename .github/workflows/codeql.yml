@@ -1,0 +1,44 @@
+# CodeQL looks for security holes in the code, and the rules for main wait for its result. GitHub's default setup leaves
+# out pull requests from forks (https://docs.github.com/en/code-security/concepts/code-scanning/setup-types), so none of
+# them could be merged. It has to stay off: while it is on, GitHub refuses the results of this workflow.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  # no filter on paths: the rules wait for a result even when only the documentation changes
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"
+
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write # to hand in the results; a pull request from a fork can do that without it
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, python]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
