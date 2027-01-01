@@ -4,7 +4,7 @@ import { useT } from "../_lib/i18n";
 import { kept, toggled } from "../_lib/selection";
 import { useActions } from "./actions";
 import { CheckIcon } from "./icons";
-import { Bar, button, checkbox, ConfirmButton, overlay, ProgressText, reveal, touch } from "./ui";
+import { Bar, button, checkbox, ConfirmButton, ProgressText, reveal, touch } from "./ui";
 
 // What an item's checkbox needs from the list's selection (`useSelection().box`).
 export type Selectable = { checked: boolean; active: boolean; onToggle: (range: boolean) => void };
@@ -48,7 +48,7 @@ export function useSelection<K>(shown: readonly K[]) {
 }
 
 // An item's checkbox: shown on hover or focus, while something is picked, and always where there is no hover. `onPicture`
-// draws it as a chip like those beside it there, with a faint check until it is ticked.
+// draws it as a chip like the marks beside it there, light or dark with the theme, with a faint check until it is ticked.
 export function SelectBox({
   checked,
   label,
@@ -69,9 +69,9 @@ export function SelectBox({
         onMouseDown={(e) => e.shiftKey && e.preventDefault()}
         onChange={(e) => onToggle((e.nativeEvent as MouseEvent).shiftKey)}
         // high contrast drops the fills that tell ticked from not: there it is the system's own
-        className={onPicture ? `peer size-5 appearance-none rounded-md ${overlay} checked:bg-accent forced-colors:appearance-auto` : checkbox}
+        className={onPicture ? "peer size-5 appearance-none rounded-md bg-raised checked:bg-accent forced-colors:appearance-auto" : checkbox}
       />
-      {onPicture && <CheckIcon className="pointer-events-none absolute text-white/60 peer-checked:text-white peer-hover:text-white forced-colors:hidden" />}
+      {onPicture && <CheckIcon className="pointer-events-none absolute text-muted peer-hover:text-fg peer-checked:text-white forced-colors:hidden" />}
     </label>
   );
 }
