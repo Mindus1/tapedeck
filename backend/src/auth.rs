@@ -819,6 +819,8 @@ pub struct Me {
     oidc: Option<String>,
     /// Who logged in through single sign-on or the proxy; a password login has no name.
     name: Option<String>,
+    /// `AppState::old_image`, for admins: they can change where the image comes from.
+    old_image: bool,
 }
 
 pub async fn me(State(s): State<St>, headers: HeaderMap) -> Json<Me> {
@@ -829,7 +831,8 @@ pub async fn me(State(s): State<St>, headers: HeaderMap) -> Json<Me> {
         None => session(&s, &headers).map_or((None, None), |(role, _, name)| (Some(role), name)),
     };
     let oidc = oidc_on(&s.db.lock().unwrap()).map(|c| c.name);
-    Json(Me { role, name, protected, viewer_password_set: password(&s, "viewer_password").is_some(), oidc })
+    let old_image = s.old_image && role == Some(Role::Admin);
+    Json(Me { role, name, protected, viewer_password_set: password(&s, "viewer_password").is_some(), oidc, old_image })
 }
 
 /// Absent: unchanged, empty: removed, else the new password.

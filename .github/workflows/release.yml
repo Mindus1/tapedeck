@@ -70,6 +70,7 @@ jobs:
       attestations: write
     outputs:
       tags: ${{ steps.meta.outputs.tags }}
+      digest: ${{ steps.push.outputs.digest }}
     env:
       IMAGE: ghcr.io/ferrichrome/tapedeck
       TAG: ${{ needs.release-please.outputs.tag }}
@@ -129,27 +130,42 @@ jobs:
           path: ${{ steps.attest.outputs.bundle-path }}
 
   # Whoever installed Tapedeck before it moved to ferrichrome has the old address in their compose.yaml, and updates come
-  # from there. Nothing waits for this job: a release goes out without it, and it can be run again.
+  # from there. They get the same image with a mark on it, from which Tapedeck tells its admins what to change. Nothing
+  # waits for this job: a release goes out without it, and it can be run again. It can go a few versions after 0.6.0.
   old-address:
     name: Publish image at its old address
     needs: image
     if: ${{ !cancelled() && needs.image.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions: {}
+    timeout-minutes: 15
+    permissions:
+      # to sign where the image came from
+      id-token: write
+      attestations: write
     steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: Mindus1
           # that package belongs to the account, so the workflow's own token can't write to it
           password: ${{ secrets.OLD_IMAGE_TOKEN }}
-      - env:
+      - id: push
+        name: Mark and push
+        env:
+          IMAGE: ghcr.io/ferrichrome/tapedeck@${{ needs.image.outputs.digest }}
           TAGS: ${{ needs.image.outputs.tags }}
         run: |
-          for tag in $TAGS; do
-            docker buildx imagetools create --tag "ghcr.io/mindus1/tapedeck:${tag##*:}" "$tag"
-          done
+          mapfile -t tags <<< "${TAGS//ferrichrome/mindus1}"
+          printf 'FROM %s\nENV TAPEDECK_IMAGE=old-address\n' "$IMAGE" |
+            docker buildx build --push --platform linux/amd64,linux/arm64 --provenance=mode=max --sbom=true \
+              --metadata-file pushed.json "${tags[@]/#/--tag=}" -
+          jq -r '"digest=" + ."containerimage.digest"' pushed.json | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/mindus1/tapedeck
+          subject-digest: ${{ steps.push.outputs.digest }}
+          create-storage-record: false
 
   publish:
     name: Publish release

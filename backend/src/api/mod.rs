@@ -738,6 +738,22 @@ pub(crate) mod tests {
         call(s, "POST", "/auth/login", Some(json!({ "password": "correct horse" })), None).await.cookie.unwrap()
     }
 
+    #[tokio::test]
+    async fn only_an_admin_hears_that_the_image_has_moved() {
+        let mut s = crate::test_state();
+        let old_image =
+            async |s: &crate::St, cookie: Option<&str>| call(s, "GET", "/auth/me", None, cookie).await.json()["old_image"].clone();
+        assert_eq!(old_image(&s, None).await, false);
+        std::sync::Arc::get_mut(&mut s).unwrap().old_image = true;
+        // without a password, everybody is an admin
+        assert_eq!(old_image(&s, None).await, true);
+        call(&s, "PUT", "/security/passwords", Some(json!({ "admin": "correct horse", "viewer": "just watching" })), None).await;
+        let viewer = call(&s, "POST", "/auth/login", Some(json!({ "password": "just watching" })), None).await.cookie.unwrap();
+        assert_eq!(old_image(&s, None).await, false);
+        assert_eq!(old_image(&s, Some(&viewer)).await, false);
+        assert_eq!(old_image(&s, Some(&admin_cookie(&s).await)).await, true);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_burst_of_wrong_passwords_gets_five_checks() {
         let s = crate::test_state();

@@ -56,6 +56,15 @@ The compose file publishes port **8080** on all network interfaces. To use anoth
 
 Run `docker compose pull && docker compose up -d` to update (or `git pull && docker compose up -d --build` when you build it yourself). A recording that is running during the restart continues when the container comes back up, and the restart gap is filled in from the VOD once the stream is over (if the channel keeps VODs).
 
+### The old image address
+
+Tapedeck moved to `ferrichrome` on GitHub in January 2027, and its image from `ghcr.io/mindus1/tapedeck` to `ghcr.io/ferrichrome/tapedeck`. The old address gets new versions for a little longer, and **Now** tells admins while their Tapedeck comes from there. To change it:
+
+1. In `compose.yaml`, or wherever you entered the image, replace `ghcr.io/mindus1/tapedeck` with `ghcr.io/ferrichrome/tapedeck`. Keep what follows it, such as `:latest`.
+2. Run `docker compose pull && docker compose up -d` in the same folder.
+
+Settings and recordings stay as they are. Coolify builds from the repository: enter `https://github.com/ferrichrome/tapedeck` as its source. `install.sh` and the Proxmox container take over the new address with their next update.
+
 ## Coolify
 
 Coolify builds the same `Dockerfile`:

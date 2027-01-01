@@ -556,7 +556,14 @@ export type KeptAppearance = { person: string | null; settings: Appearance | nul
 // A device linked with a code on /link (a TV's media player app): who linked it, when, and when it was last used.
 export type Device = { id: number; name: string; role: "admin" | "viewer"; user: string | null; created_at: number | null; last_used: number | null };
 
-export type Me = { role: "admin" | "viewer" | null; protected: boolean; viewer_password_set: boolean; oidc: string | null; name: string | null };
+export type Me = {
+  role: "admin" | "viewer" | null;
+  protected: boolean;
+  viewer_password_set: boolean;
+  oidc: string | null;
+  name: string | null;
+  old_image: boolean; // for an admin: the Docker image still comes from its old address
+};
 
 export type Oidc = {
   issuer: string;

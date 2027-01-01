@@ -8,7 +8,7 @@ Tapedeck records Twitch, YouTube and Kick live streams, other sites through Stre
 
 ## Furēmu
 
-**Before anything else, read the rules that all of Mindus' apps share, as they are now:**
+**Before anything else, read the rules that all of Ferrichrome's apps share, as they are now:**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ferrichrome/furemu/main/RULES.md

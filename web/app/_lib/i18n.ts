@@ -1394,6 +1394,8 @@ const de: Record<string, string> = {
   "Installed outside Tapedeck's Python environment: update it the way it was installed.":
     "Außerhalb von Tapedecks Python-Umgebung installiert: so aktualisieren, wie es installiert wurde.",
   "Streamlink and yt-dlp are updated with the image.": "Streamlink und yt-dlp werden mit dem Image aktualisiert.",
+  "Tapedeck's Docker image has moved, and its old address stops getting updates in a few versions. In compose.yaml, change the image to this, with your own tag if it isn't latest:\n{line}\n\nThen run this in the same folder:\n{command}":
+    "Tapedecks Docker-Image ist umgezogen, und die alte Adresse bekommt in ein paar Versionen keine Updates mehr. Ändere in der compose.yaml das Image so, mit deinem eigenen Tag, falls er nicht latest ist:\n{line}\n\nFühre dann im selben Ordner das hier aus:\n{command}",
   "Config folder": "Konfigurationsordner",
   "The database, downloaded whisper models and the log.": "Die Datenbank, heruntergeladene Whisper-Modelle und das Protokoll.",
 
