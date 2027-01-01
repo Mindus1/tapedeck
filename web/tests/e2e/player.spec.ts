@@ -1,7 +1,7 @@
 // System tests: the player: its controls, theater mode, casting, recordings that run or change.
 import type { Locator, Page } from "@playwright/test";
 import {
-  answerWith, byteRange, expect, meAs, mediaSrc, openPlayer, panelOf, PIXEL, recordDialog, recordingAs, sample, searchFinds, seedRecording, shareToken,
+  answerWith, byteRange, expect, meAs, mediaSrc, openPlayer, panelOf, PIXEL, recordDialog, recordingAs, sample, searchFinds, seedClip, seedRecording, shareToken,
   showTab, test,
 } from "./fixtures";
 
@@ -1208,6 +1208,20 @@ test("with volume above 100% turned off under Appearance the player stops at 100
   await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" }).getByText("Louder", { exact: true })).toBeVisible();
 });
 
+test("the keys reach the player from the moment it shows", async ({ page }) => {
+  const id = seedRecording({ title: "Keys at once" });
+  // pressed in the page itself, before the browser draws the player: a key from here would come too late to tell
+  await page.addInitScript(() => {
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector("[data-player]")) return;
+      observer.disconnect();
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true, cancelable: true }));
+    }).observe(document, { subtree: true, childList: true });
+  });
+  await page.goto(`/watch?id=${id}`);
+  await expect(page.getByRole("button", { name: "Mute" })).toHaveAttribute("aria-pressed", "true");
+});
+
 test("with letter shortcuts turned off under Appearance only the keys that type nothing reach the player", async ({ page }) => {
   const id = seedRecording({ title: "Letters source" });
   await page.goto(`/watch?id=${id}`);
@@ -1252,4 +1266,64 @@ test("the player loads all preview sheets once the video can play, nearest first
   await page.goto(`/watch?id=${id}`);
   // one after another from where it starts (the beginning), each address carrying the sheets' version
   await expect.poll(() => sheets).toEqual(["1?true", "2?true", "3?true"]);
+});
+
+test("a phone's lock screen and a headset know what plays and control it, a clip in its dialog too", async ({ page }) => {
+  // what the page hands the browser for them, which no test can press itself
+  await page.addInitScript(() => {
+    const handlers: Record<string, MediaSessionActionHandler | null> = {};
+    navigator.mediaSession.setActionHandler = (action, handler) => void (handlers[action] = handler);
+    Object.assign(window, { press: (action: MediaSessionAction, more: object) => handlers[action]?.({ action, ...more }) });
+  });
+  const press = (action: string, more = {}) =>
+    page.evaluate(([name, details]) => (window as unknown as { press: (...pressed: unknown[]) => void }).press(name, details), [action, more] as const);
+  const told = () =>
+    page.evaluate(() => {
+      const { title, artist, artwork } = navigator.mediaSession.metadata ?? {};
+      return { title, artist, picture: artwork?.[0] && new URL(artwork[0].src).pathname };
+    });
+  const id = seedRecording({ title: "Heard with the screen off" });
+  seedClip(id, { start: 30, end: 45, name: "Heard apart" });
+  const { video, at } = await openPlayer(page, id);
+  const paused = () => video.evaluate((v: HTMLVideoElement) => v.paused);
+  expect(await told()).toEqual({});
+
+  await page.getByRole("button", { name: "Play", exact: true }).first().click();
+  const recording = { title: "Heard with the screen off", artist: "VexaPlays", picture: `/api/history/${id}/thumbnail` };
+  await expect.poll(told).toEqual(recording);
+  await press("pause");
+  await expect.poll(paused).toBe(true);
+  await press("seekto", { seekTime: 60 });
+  await expect.poll(at).toBe(60);
+  await press("seekforward");
+  await expect.poll(at).toBe(70);
+  // as far as the device says its button goes
+  await press("seekbackward", { seekOffset: 15 });
+  await expect.poll(at).toBe(55);
+
+  const clip = page.getByRole("dialog", { name: "Heard apart" });
+  await page.getByRole("listitem").filter({ hasText: "Heard apart" }).getByRole("button").first().click();
+  await expect.poll(told).toEqual({ title: "Heard apart", artist: "", picture: undefined });
+  await press("pause");
+  await expect.poll(() => clip.locator("video").evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect.poll(told).toEqual({});
+  await press("play");
+  expect(await paused()).toBe(true);
+  await page.getByRole("button", { name: "Play", exact: true }).first().click();
+  await expect.poll(told).toEqual(recording);
+});
+
+test("the player plays where the browser has no lock screen controls to offer", async ({ page, errors }) => {
+  // as in Android's WebView, which apps show links in
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(Navigator.prototype, "mediaSession");
+    Reflect.deleteProperty(window, "MediaMetadata");
+  });
+  const { at } = await openPlayer(page, seedRecording({ title: "Opened inside an app" }));
+  await page.getByRole("button", { name: "Play", exact: true }).first().click();
+  await expect.poll(at).toBeGreaterThan(0);
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Library" }).click();
+  await expect(page.getByText("Opened inside an app")).toBeVisible();
+  expect(errors).toEqual([]);
 });

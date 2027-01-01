@@ -129,7 +129,6 @@ fn router() -> Router<St> {
         .route("/channels/{login}/retention", get(get_retention).put(put_retention))
         .route("/storage/settings", get(get_storage_settings).put(put_storage_settings))
         .route("/storage/relayout", get(relayout_preview).post(relayout_start))
-        .route("/storage/sound", post(fix_sound))
         .route("/channels/{login}/rules", get(get_rules).put(put_rules))
         .route(
             "/channels/{login}/avatar",

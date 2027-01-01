@@ -103,6 +103,8 @@ pub(super) struct RecordingOut {
     stream_started_at: Option<i64>,
     /// Seconds the video lacks so far: gaps that weren't filled.
     missing: i64,
+    /// Whether the asking viewer starred it.
+    starred: bool,
     chapters: Vec<finalize::Chapter>,
     #[serde(flatten)]
     live: LiveState,
@@ -111,7 +113,8 @@ pub(super) struct RecordingOut {
     profile_image_url: Option<String>,
 }
 
-pub(super) async fn list_recordings(State(s): State<St>) -> ApiResult<Vec<RecordingOut>> {
+pub(super) async fn list_recordings(State(s): State<St>, headers: axum::http::HeaderMap) -> ApiResult<Vec<RecordingOut>> {
+    let viewer = auth::viewer(&s, &headers); // locks the db: not while holding it below
     let mut recs: Vec<_> = s
         .recordings
         .lock()
@@ -157,11 +160,19 @@ pub(super) async fn list_recordings(State(s): State<St>) -> ApiResult<Vec<Record
                 )
                 .optional()?
                 .unwrap_or_default();
-            let (stream_started_at, profile_image_url, missing) = db
+            let (stream_started_at, profile_image_url, missing, starred) = db
                 .query_row(
-                    concat!("SELECT ", stream_start!(), ", ", picture!("history.login"), ", ", missing!(), " FROM history WHERE id = ?1"),
-                    [history_id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    concat!(
+                        "SELECT ",
+                        stream_start!(),
+                        ", ",
+                        picture!("history.login"),
+                        ", ",
+                        missing!(),
+                        ", EXISTS(SELECT 1 FROM stars WHERE history_id = history.id AND viewer = ?2) FROM history WHERE id = ?1"
+                    ),
+                    params![history_id, viewer],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?
                 .unwrap_or_default();
@@ -180,6 +191,7 @@ pub(super) async fn list_recordings(State(s): State<St>) -> ApiResult<Vec<Record
                 viewer_count,
                 stream_started_at,
                 missing,
+                starred,
                 progress: progress.get(&history_id).copied(),
                 profile_image_url,
             });
@@ -1400,7 +1412,7 @@ pub(super) async fn star(
         "DELETE FROM stars WHERE viewer = ?1 AND history_id = ?2"
     };
     s.db.lock().unwrap().execute(sql, params![viewer, id])?;
-    s.changed("history");
+    stars_changed(&s, id)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1408,8 +1420,19 @@ pub(super) async fn star(
 /// for good.
 pub(super) async fn unstar_all(State(s): State<St>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
     s.db.lock().unwrap().execute("DELETE FROM stars WHERE history_id = ?1", [id])?;
-    s.changed("history");
+    stars_changed(&s, id)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// A running recording is in `/recordings` as well, with its star.
+fn stars_changed(s: &St, id: i64) -> rusqlite::Result<()> {
+    let running = "SELECT EXISTS(SELECT 1 FROM history WHERE id = ?1 AND status = 'recording')";
+    let running = s.db.lock().unwrap().query_row(running, [id], |r| r.get(0))?;
+    s.changed("history");
+    if running {
+        s.changed("recordings");
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -3268,6 +3291,31 @@ mod tests {
         call(&s, "PUT", "/history/1/star", Some(json!({ "starred": true })), Some(&vic)).await;
         crate::storage::forget(&s, 1).unwrap();
         assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM stars"), 0);
+    }
+
+    #[tokio::test]
+    async fn stars_a_recording_while_it_runs() {
+        let (s, admin, vic) = protected().await;
+        seed(
+            &s,
+            "INSERT INTO history(id, login, started_at, ended_at, status) VALUES (1, 'vexa', 100, NULL, 'recording'), (2, 'lumi', 200, 300, 'processing');",
+        );
+        let mut events = s.events.subscribe();
+        for id in [1, 2] {
+            let starred = call(&s, "PUT", &format!("/history/{id}/star"), Some(json!({ "starred": true })), Some(&vic)).await;
+            assert_eq!(starred.status, StatusCode::NO_CONTENT);
+        }
+        // the list of running recordings learns of it, too
+        assert_eq!((events.try_recv().unwrap(), events.try_recv().unwrap()), ("history", "recordings"));
+        for (cookie, starred) in [(&vic, true), (&admin, false)] {
+            assert_eq!(call(&s, "GET", "/recordings", None, Some(cookie)).await.json()[0]["starred"], starred);
+            assert_eq!(ids(&call(&s, "GET", "/history?starred=true", None, Some(cookie)).await), if starred { vec![2, 1] } else { vec![] });
+        }
+        // an admin takes everyone's off
+        let mut events = s.events.subscribe();
+        call(&s, "DELETE", "/history/1/stars", None, Some(&admin)).await;
+        assert_eq!((events.try_recv().unwrap(), events.try_recv().unwrap()), ("history", "recordings"));
+        assert_eq!(call(&s, "GET", "/recordings", None, Some(&vic)).await.json()[0]["starred"], false);
     }
 
     /// A server behind a proxy that names its user in `remote-user`, with a password set.
