@@ -867,6 +867,12 @@ test("the log shows the server's lines and keeps the level it is set to", async 
   }
 });
 
+test("the system settings link to Tapedeck's website", async ({ page }) => {
+  await page.goto("/settings?section=system");
+  const website = page.getByRole("group", { name: "Tapedeck" }).getByRole("link", { name: "Website" });
+  await expect(website).toHaveAttribute("href", "https://mindus1.github.io/tapedeck/");
+});
+
 // Settings › Backup and system of an install with streamlink 8.6.3, PyPI having 8.7.0; what was asked to be updated
 async function toolUpdates(page: Page, { updatable = true, inImage = false } = {}) {
   const asked: unknown[] = [];

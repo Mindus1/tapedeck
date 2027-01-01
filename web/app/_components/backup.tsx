@@ -5,7 +5,7 @@ import { type T, useT } from "../_lib/i18n";
 import { useLive } from "../_lib/use-live";
 import { useActions } from "./actions";
 import { useSettingsDraft } from "./settings-draft";
-import { ActionButton, atEnd, button, Card, ConfirmButton, field, flash, inset, Row, rows, Select, Skeleton, StatusDot, SubmitButton, useSubmit } from "./ui";
+import { ActionButton, atEnd, button, Card, ConfirmButton, ExternalLink, field, flash, inset, Row, rows, Select, Skeleton, StatusDot, SubmitButton, useSubmit, WEBSITE } from "./ui";
 
 // Export and import of all settings, secrets included, and the channels, what this server runs on, and its log.
 export function SystemSection({ system, reload }: { system: System | null; reload: () => Promise<void> }) {
@@ -63,9 +63,12 @@ function SystemCard({ system, reload }: { system: System; reload: () => Promise<
     >
       <div className={rows}>
         <Row id="tools" group label="Tapedeck">
-          <span className="text-sm text-fg-2">
-            {system.version}
-            {system.commit && ` (${system.commit.slice(0, 7)})`}
+          <span className="flex flex-wrap gap-x-3 text-sm text-fg-2">
+            <span>
+              {system.version}
+              {system.commit && ` (${system.commit.slice(0, 7)})`}
+            </span>
+            <ExternalLink href={WEBSITE}>{t("Website")}</ExternalLink>
           </span>
         </Row>
         {system.tools.map((tool) => {
