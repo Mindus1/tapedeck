@@ -1550,7 +1550,7 @@ pre {
   font-size: 15px;
   line-height: 26px;
 }
-/* the address in it is longer than a phone is wide */
+/* the command is longer than the box is wide */
 .code pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

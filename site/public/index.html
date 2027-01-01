@@ -210,10 +210,7 @@
   <div class="wrap">
     <div class="term">
       <h2 data-t="install" id="install-title">Install</h2>
-      <div class="code"><pre tabindex="0"><code id="cmd">mkdir tapedeck
-cd tapedeck
-curl -fsSLO https://raw.githubusercontent.com/ferrichrome/<wbr>tapedeck/main/compose.yaml
-docker compose up -d</code></pre><button data-t="copy" id="copy">Copy</button></div>
+      <div class="code"><pre tabindex="0"><code id="cmd">docker run -d --name tapedeck --restart unless-stopped -p 8080:8080 -v ./config:/config -v ./recordings:/recordings ghcr.io/ferrichrome/tapedeck</code></pre><button data-t="copy" id="copy">Copy</button></div>
       <p data-t="install.p">Open <code>http://localhost:8080</code> and add a channel. For Twitch you need a free client ID, the setup shows you where to get it. If other people use your network, set a password first.</p>
       <p class="more"><a data-t="ways" href="https://github.com/ferrichrome/tapedeck/blob/main/docs/installation.md">Other ways to install</a><a data-t="release" href="https://github.com/ferrichrome/tapedeck/releases/latest">Latest release</a></p>
     </div>

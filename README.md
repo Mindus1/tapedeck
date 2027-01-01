@@ -60,14 +60,38 @@ Recordings are saved as MP4 with chapters and chat, and play right in the browse
 
 ## Quick start
 
+Save this as `compose.yaml` in a folder of its own:
+
+```yaml
+services:
+  tapedeck:
+    image: ghcr.io/ferrichrome/tapedeck:latest
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+      PUID: ${PUID:-}
+      PGID: ${PGID:-}
+      UMASK: ${UMASK:-022}
+    ports:
+      - 8080:8080
+    volumes:
+      - ./config:/config
+      - ${RECORDINGS_PATH:-./recordings}:/recordings
+```
+
+Then start it there:
+
 ```bash
-mkdir tapedeck
-cd tapedeck
-curl -fsSLO https://raw.githubusercontent.com/ferrichrome/tapedeck/main/compose.yaml
 docker compose up -d
 ```
 
-`compose.yaml` is the only file you need. It pulls the prebuilt image `ghcr.io/ferrichrome/tapedeck:latest` (the latest release, for amd64 and arm64), and `config` and `recordings` are created beside it. In Windows PowerShell, write `curl.exe` instead of `curl`. To build Tapedeck yourself, [clone the repository](docs/installation.md#docker-compose).
+Or without a file, in one command:
+
+```bash
+docker run -d --name tapedeck --restart unless-stopped -p 8080:8080 -v ./config:/config -v ./recordings:/recordings ghcr.io/ferrichrome/tapedeck
+```
+
+The image `ghcr.io/ferrichrome/tapedeck` is the latest release, for amd64 and arm64. `config` and `recordings` are created in the folder you are in. You can also [build it yourself](docs/installation.md#docker).
 
 Open **http://localhost:8080** (or `http://<server-ip>:8080` from another device) and follow **Get started**: enter your Twitch credentials (see below; YouTube needs none), then record a channel.
 
@@ -82,7 +106,7 @@ Set these in a `.env` file next to `compose.yaml` as needed:
 |---|---|---|
 | `RECORDINGS_PATH` | `./recordings` | Host folder for recordings, e.g. `/mnt/nas/streams` |
 | `TZ` | `UTC` | Timezone for dates in file names, e.g. `Europe/Berlin` |
-| `PUID` / `PGID` | unset (root) | Run as this user and group, e.g. `99`/`100` on Unraid ([details](docs/installation.md#docker-compose)) |
+| `PUID` / `PGID` | unset (root) | Run as this user and group, e.g. `99`/`100` on Unraid ([details](docs/installation.md#docker)) |
 | `UMASK` | `022` | Permissions of new files; `002` keeps them writable for the group |
 
 > [!WARNING]
