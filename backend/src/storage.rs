@@ -66,7 +66,7 @@ pub struct Candidate {
     pub watched_at: Option<i64>,
 }
 
-/// The recordings (newest first; one anyone starred is never passed in) that a channel's rules let go. The
+/// The recordings (newest first; one somebody wants kept is never passed in) that a channel's rules let go. The
 /// newest are kept first, and one the age or watched rule lets go doesn't count toward the number or size
 /// limits. Once one is over a limit, every older one is too, even a smaller one that would still fit. The
 /// newest stays when it alone is over the size limit: a limit below one stream's size would otherwise let
@@ -825,8 +825,8 @@ pub fn empty(s: &St, ids: &[i64]) {
     }
 }
 
-/// A channel's recordings that cleanup may let go, newest first: finished, starred by nobody, not in the trash, and not
-/// a video YouTube removed. A Twitch or Kick VOD that ran out doesn't keep its recording: they all do.
+/// A channel's recordings that cleanup may let go, newest first: finished, not `kept!`, not in the trash, and not a
+/// video YouTube removed. A Twitch or Kick VOD that ran out doesn't keep its recording: they all do.
 pub fn candidates(db: &Connection, login: &str) -> rusqlite::Result<Vec<Candidate>> {
     db.prepare(
         // a past stream downloaded from its VOD is as old as its download: it was just asked for. Watched by an admin
@@ -840,7 +840,9 @@ pub fn candidates(db: &Connection, login: &str) -> rusqlite::Result<Vec<Candidat
             ")
          FROM history
          WHERE login = ?1 AND status IN ('done', 'failed') AND file IS NOT NULL AND deleted_at IS NULL
-           AND NOT EXISTS(SELECT 1 FROM stars WHERE history_id = history.id) AND (source_gone_at IS NULL OR login NOT LIKE 'yt:%')
+           AND NOT ",
+            kept!(),
+            " AND (source_gone_at IS NULL OR login NOT LIKE 'yt:%')
          ORDER BY since DESC"
         ),
     )?
@@ -2196,6 +2198,16 @@ mod tests {
         // a Twitch or Kick VOD running out is what happens to all of them: those recordings are cleaned up like any other
         for (login, ids) in [("yt:a", [1]), ("vexa", [3]), ("kick:moss", [5])] {
             assert_eq!(super::candidates(&db, login).unwrap().iter().map(|c| c.id).collect::<Vec<_>>(), ids, "{login}");
+        }
+    }
+
+    #[test]
+    fn cleanup_leaves_what_is_starred_or_in_a_link_that_works() {
+        for (why, sql, kept) in crate::db::KEEPING {
+            let db = crate::db::test_db();
+            db.execute_batch("INSERT INTO history(id, login, started_at, status, file) VALUES (1, 'vexa', 10, 'done', 'a.mp4')").unwrap();
+            db.execute_batch(sql).unwrap();
+            assert_eq!(super::candidates(&db, "vexa").unwrap().is_empty(), kept, "{why}");
         }
     }
 
