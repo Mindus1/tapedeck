@@ -1,4 +1,5 @@
-// Checks the website without a browser: every text has its German, and every file it asks for is there.
+// Checks the website without a browser: every text has its German, every file it asks for is there,
+// and its docker run command is the one in the README and the installation guide.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 
@@ -18,6 +19,12 @@ const files = [...all.matchAll(/(?<![\w/])(assets\/[\w-]+\.\w+)/g), ...page.matc
 );
 for (const file of new Set(files)) if (!existsSync(new URL(file, root))) wrong.push(`${file} is missing`);
 for (const [, id] of page.matchAll(/href="#([\w-]+)"/g)) if (!page.includes(`id="${id}"`)) wrong.push(`Nothing has the id "${id}"`);
+
+// Docker before 23 takes no relative folder after -v.
+const command = page.match(/id="cmd">([^<]+)</)[1];
+if (/ -v "?\./.test(command)) wrong.push("The docker run command has a relative folder");
+for (const name of ["README.md", "docs/installation.md"])
+  if (!readFileSync(new URL(`../${name}`, import.meta.url), "utf8").split(/\r?\n/).includes(command)) wrong.push(`${name} has another docker run command`);
 
 for (const text of wrong) console.error(text);
 if (wrong.length) process.exit(1);

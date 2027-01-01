@@ -88,7 +88,7 @@ docker compose up -d
 Or without a file, in one command:
 
 ```bash
-docker run -d --name tapedeck --restart unless-stopped -p 8080:8080 -v ./config:/config -v ./recordings:/recordings ghcr.io/ferrichrome/tapedeck
+docker run -d --name tapedeck --restart unless-stopped -p 8080:8080 -v "$PWD/config:/config" -v "$PWD/recordings:/recordings" ghcr.io/ferrichrome/tapedeck
 ```
 
 The image `ghcr.io/ferrichrome/tapedeck` is the latest release, for amd64 and arm64. `config` and `recordings` are created in the folder you are in. You can also [build it yourself](docs/installation.md#docker).

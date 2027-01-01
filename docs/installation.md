@@ -39,10 +39,10 @@ Then start it there:
 docker compose up -d
 ```
 
-Or without a file, in one command. Options go into it as `-e TZ=Europe/Berlin`, and another folder for recordings in place of `./recordings`:
+Or without a file, in one command. Options go into it as `-e TZ=Europe/Berlin`, and another folder for recordings in place of `$PWD/recordings`. In the Windows Command Prompt, write `%cd%` instead of `$PWD`:
 
 ```bash
-docker run -d --name tapedeck --restart unless-stopped -p 8080:8080 -v ./config:/config -v ./recordings:/recordings ghcr.io/ferrichrome/tapedeck
+docker run -d --name tapedeck --restart unless-stopped -p 8080:8080 -v "$PWD/config:/config" -v "$PWD/recordings:/recordings" ghcr.io/ferrichrome/tapedeck
 ```
 
 The image `ghcr.io/ferrichrome/tapedeck` is the latest release, for amd64 and arm64. `config` and `recordings` are created in the folder you are in.
