@@ -136,7 +136,7 @@ export const runningEntry = (r: Recording): HistoryEntry => ({
   progress: r.progress,
   stream_started_at: r.stream_started_at,
   user_id: null,
-  starred: false,
+  starred: r.starred,
   deleted_at: null,
   source_gone_at: null,
   profile_image_url: r.profile_image_url,
@@ -410,6 +410,14 @@ export function recordingActions(t: T, trash: boolean, share: Share | undefined)
 export const trash = (id: number, t: T) =>
   api(`/history/${id}?delete_file=true`, "DELETE").then(() => ({ text: t("Moved to the trash"), undo: () => restore(id) }));
 
+export const toggleStar = (h: HistoryEntry) => api(`/history/${h.id}/star`, "PUT", { starred: !h.starred });
+
+// A star is the asker's own, so viewers star too. It touches no files, so a running recording can have one.
+export const starItem = (h: HistoryEntry, act: Act, t: T): MenuItem => ({
+  label: h.starred ? t("Unstar") : t("Star"),
+  onClick: () => act(() => toggleStar(h)),
+});
+
 // A recording's "⋯" menu, the same on its cards and its watch page. The watch page (`watching`) shows some of
 // these as buttons, so its menu leaves them out, adds the summary's, and goes back to the library once the
 // recording is removed, and offers to trim and split it where the player is (`cuts`). Viewers only get what changes nothing
@@ -442,12 +450,8 @@ export function entryMenu(
     ...item(card && (!finished || !!h.file), { label: running ? t("From the start") : t("Watch"), href: watchHref(h.id) }),
     ...item(card && running, { label: t("Open channel"), href: channelHref(h.login) }),
     ...item(card && finished && hasVideo(h), { label: t("Download"), download: downloadUrl(h.id) }),
-    // a star is the asker's own, so viewers star too
-    ...item(card && finished, {
-      label: h.starred ? t("Unstar") : t("Star"),
-      onClick: () => act(() => api(`/history/${h.id}/star`, "PUT", { starred: !h.starred })),
-    }),
-    // and so is where they stand in it. Not on its own page, where the player says where that is
+    ...item(card, starItem(h, act, t)),
+    // where a viewer stands in it is their own, too. Not on its own page, where the player says where that is
     ...item(card && canMarkWatched(h), { label: t("Mark as watched"), onClick: () => act(() => markWatched(h.id, true)) }),
     ...item(card && canMarkUnwatched(h), { label: t("Mark as unwatched"), onClick: () => act(() => markWatched(h.id, false)) }),
     ...item(admin && card && h.progress?.step === "fetching", { label: t("Skip the missed parts"), onClick: () => act(() => skipFetch(h.id, t)) }),
@@ -540,12 +544,12 @@ export function EntryThumbnail({ h, chipsAt = "left-1.5", children }: { h: Histo
     <Thumbnail src={entryThumbnail(h, now)} className="w-full">
       {children}
       <span className={`absolute right-1.5 bottom-1.5 ${badge} ${overlay}`}>{entryLength(h, now, recorded)}</span>
-      {/* chips 6 px into the card's 12 px corners, so their 6 px (rounded-md) corners are concentric with them */}
+      {/* chips 6 px into the card's 12 px corners, so their 6 px (rounded-md) corners are concentric with them;
+          right-7.5: clear of the star (6 px in, 20 px wide) with the chips' 4 px gap */}
       {live || hasStatus(h) ? (
-        <span className={`absolute top-1.5 ${chipsAt}`}>{live ? <LiveBadge /> : <StatusBadge h={h} bar={false} />}</span>
+        <span className={`absolute top-1.5 right-7.5 flex ${chipsAt}`}>{live ? <LiveBadge /> : <StatusBadge h={h} bar={false} />}</span>
       ) : (
         (h.source_gone_at != null || h.transcode || h.archived || h.watched_at != null) && (
-          // right-7.5: clear of the star (6 px in, 20 px wide) with the chips' 4 px gap
           <span className={`absolute top-1.5 right-7.5 flex flex-wrap gap-1 ${chipsAt}`}>
             {h.source_gone_at != null && <OnlyCopyBadge login={h.login} />}
             {h.transcode && <TranscodedBadge transcode={h.transcode} h={h} />}

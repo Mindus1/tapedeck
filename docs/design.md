@@ -135,7 +135,7 @@ A recording looks the same on Now, in the Library and on a channel's page. Its t
 - bottom right: the length
 - along the bottom edge: how far you watched, until it counts as watched
 
-Below it: the title (two lines at most), then channel · date · quality · size, its service's mark in the top right corner, and the "⋯" menu in the bottom right one, below the mark. A page leaves out only what it says already: the channel on its own page, and the service too unless the channel has simulcast twins; the day under a heading that is that day. A running recording's card opens it live; its menu has From the start, Open channel, Skip the missed parts while it fetches them, Stop, and Stop and remove schedule. The Now page shows a single running recording as one wide card, the same thumbnail beside its details and buttons, the service's mark beside its menu.
+Below it: the title (two lines at most), then channel · date · quality · size, its service's mark in the top right corner, and the "⋯" menu in the bottom right one, below the mark. A page leaves out only what it says already: the channel on its own page, and the service too unless the channel has simulcast twins; the day under a heading that is that day. A running recording's card opens it live; its menu has From the start, Open channel, Star, Skip the missed parts while it fetches them, Stop, and Stop and remove schedule. The Now page shows a single running recording as one wide card, the same thumbnail beside its details and buttons, the service's mark beside its menu.
 
 ## A shared video
 
