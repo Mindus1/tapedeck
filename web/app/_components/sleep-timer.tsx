@@ -12,14 +12,14 @@ export type SleepProps = { sleep: Sleep; onSleep: (sleep: Sleep) => void };
 
 const MINUTES = [15, 30, 60];
 
-// `time` is where the video is. `pause` is what the timer does when it is over: false while there is no video yet that it
-// could pause, a player still loading, which would play on once it is there.
+// `chapters` are those that `time`, where the video is, goes by. `pause` is what the timer does when it is over: false
+// while there is no video yet that it could pause, a player still loading, which would play on once it is there.
 export function useSleepTimer({ sleep, onSleep }: SleepProps, chapters: Chapter[], time: number, speed: number, pause: () => boolean) {
   const until = sleep === "chapter" ? null : (sleep?.until ?? null);
   const [left, setLeft] = useState(0);
-  const chapterOf = (secs: number) => chapters.findIndex((c) => secs >= c.start && secs < c.end);
-  // the chapter it played last, by its place: a running one learns only later when it ended
-  const playing = useRef(-1);
+  const chapterOf = (secs: number) => chapters.find((c) => secs >= c.start && secs < c.end);
+  // the chapter it played last; of a running one the page learns only later when it ended
+  const playing = useRef<Chapter | undefined>(undefined);
 
   const stop = () => {
     if (pause()) onSleep(null);
@@ -37,7 +37,7 @@ export function useSleepTimer({ sleep, onSleep }: SleepProps, chapters: Chapter[
     return () => clearInterval(timer);
   }, [until]);
 
-  const chapterEnd = chapters[chapterOf(time)]?.end ?? Infinity;
+  const chapterEnd = chapterOf(time)?.end ?? Infinity;
   return {
     on: sleep,
     byChapter: chapters.length > 1,
@@ -46,11 +46,10 @@ export function useSleepTimer({ sleep, onSleep }: SleepProps, chapters: Chapter[
     left: until != null ? left : sleep === "chapter" && Number.isFinite(chapterEnd) ? (chapterEnd - time) / speed : null,
     // as the video plays on to `secs`, or jumps there
     follow: (secs: number, jumped: boolean) => {
-      const now = chapterOf(secs);
-      // on to a later one or past the last: an earlier one is a gap that was filled in and moved the chapters
-      const over = !jumped && playing.current >= 0 && (now > playing.current || now < 0);
-      playing.current = now;
-      if (sleep === "chapter" && over) stop();
+      // gone from the list once what was filled in before it has moved it: then nothing ended
+      const last = chapters.find((c) => c.start === playing.current?.start && c.title === playing.current.title);
+      playing.current = chapterOf(secs);
+      if (sleep === "chapter" && !jumped && last && secs >= last.end) stop();
     },
     // whether the video's end was the timer's too, its last chapter's
     ended: () => {
@@ -83,14 +82,15 @@ export function SleepSetting({ timer }: { timer: SleepTimer }) {
   );
 }
 
-// While the timer is on: beside the time, and in a narrow player, where that is a chip on the left (TimeLine), one on the
-// right, clear of the play button's shape between them.
+// While the timer is on: beside the time, and in a narrow player a chip on the right, clear of the play button's shape and
+// the time's own chip on the left. That one goes into the row at 640 px (TimeLine), where a long recording's leaves no room
+// for both yet.
 export function SleepLeft({ timer }: { timer: SleepTimer }) {
   const { t } = useT();
   if (!timer.on) return null;
   return (
     <span
-      className="inline-flex shrink-0 items-center gap-1 text-xs text-fg-2 @max-[640px]:absolute @max-[640px]:top-0 @max-[640px]:right-3 @max-[640px]:rounded-md @max-[640px]:bg-black/75 @max-[640px]:px-1.5 @max-[640px]:py-0.5 @min-[640px]:ml-2"
+      className="inline-flex shrink-0 items-center gap-1 text-xs text-fg-2 @max-[720px]:absolute @max-[720px]:top-0 @max-[720px]:right-3 @max-[720px]:rounded-md @max-[720px]:bg-black/75 @max-[720px]:px-1.5 @max-[720px]:py-0.5 @min-[720px]:ml-2"
       title={t("Sleep timer")}
     >
       <MoonIcon className="size-3.5" />

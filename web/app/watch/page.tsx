@@ -350,6 +350,7 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
                   const at = moved(video.current?.currentTime ?? 0);
                   if (now && at >= 1 && !cutUnderway) keepPosition(id, at);
                 }}
+                chapters={(opened.by ?? h).chapters}
                 sleep={sleep}
                 onSleep={onSleep}
                 onLiveFailed={() => setLiveFailed(true)}

@@ -258,6 +258,7 @@ function Shared({ s, playOn, onPick, onError }: { s: Shown; playOn: boolean; onP
               onTheater={onTheater}
               onPosition={setPosition}
               onPaused={setPaused}
+              chapters={opened.by.chapters}
               sleep={sleep}
               onSleep={onSleep}
               // one that isn't saved yet goes on as the saved one first

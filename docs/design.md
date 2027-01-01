@@ -147,7 +147,7 @@ Inside the bar, a chapter boundary is a dark line (`black/70`) and a gap a 3 px 
 
 Above the bar, the chat's activity is a row of `fg/15` columns, with a highlight's in `accent`. A share link that has the highlights without the chat shows only those, all of one height: the link doesn't tell how busy the chat was.
 
-In a player narrower than 640 px (a phone's, or a tablet's beside the sidebar) the buttons take the whole row under the bar, so the time is a chip above it on the left, and the sleep timer's, while it is on, one on the right.
+In a player narrower than 640 px (a phone's, or a tablet's beside the sidebar) the buttons take the whole row under the bar, so the time is a chip above it on the left. The sleep timer, while it is on, is one on the right, up to 720 px.
 
 ## Rules
 

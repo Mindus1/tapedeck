@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { type ReactNode, type RefObject, useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import { api, type Bookmark, type Heatmap, type HistoryDetail, type ShareInfo } from "../_lib/api";
+import { api, type Bookmark, type Chapter, type Heatmap, type HistoryDetail, type ShareInfo } from "../_lib/api";
 import { clock } from "../_lib/format";
 import { rich, type T, useT } from "../_lib/i18n";
 import {
@@ -99,6 +99,7 @@ export function Player({
   onEnded,
   onError,
   onLiveFailed,
+  chapters,
   sleep,
   onSleep,
   className,
@@ -127,6 +128,7 @@ export function Player({
   onEnded?: () => void;
   onError?: () => void; // a saved video's, which the player itself loads again
   onLiveFailed?: () => void;
+  chapters: Chapter[]; // for the sleep timer: those its times go by, which `h` is ahead of while a recording is being saved
   className: string; // how tall it may be, outside of theater mode and fullscreen
 }) {
   const { t, lang } = useT();
@@ -195,9 +197,10 @@ export function Player({
   // a device can't reach this computer's own address (`castable` is set in the browser only, so `location` is there)
   const nearby = castable && reachable(location.hostname);
   const castLabel = nearby ? t("Play on another device") : t("Open Tapedeck by its network address to play on another device");
-  const sleepTimer = useSleepTimer({ sleep, onSleep }, h.chapters, time, prefs.speed, () => {
+  const sleepTimer = useSleepTimer({ sleep, onSleep }, chapters, time, prefs.speed, () => {
     const video = videoRef.current;
-    if (!video || video.readyState === HTMLMediaElement.HAVE_NOTHING) return false;
+    // nor one that has ended while the next one is on its way
+    if (!video || video.readyState === HTMLMediaElement.HAVE_NOTHING || (video.ended && onEnded)) return false;
     if (!video.paused) {
       video.pause();
       bar.setFlash({ side: 0, text: t("Paused by the sleep timer"), ms: 4000 });

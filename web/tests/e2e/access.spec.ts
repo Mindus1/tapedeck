@@ -528,6 +528,32 @@ test("the sleep timer ends with a shared video's last chapter, and the link's ne
   await expect(stranger.locator("[data-controls]").getByTitle("Sleep timer")).toBeHidden();
 });
 
+test("a sleep timer that is over between two of a link's videos pauses the next one", async ({ page, visitor }) => {
+  const [first, second] = ["Asleep in between 1", "Asleep in between 2"].map((title) => seedRecording({ title }));
+  const token = await shareToken(page, first, undefined, { items: [{ history: first }, { history: second }] });
+  const stranger = await visitor.newPage();
+  await stranger.clock.install();
+  await stranger.goto(`/share#${token}`);
+  const video = stranger.locator("video");
+  await expect(stranger.getByRole("slider", { name: "Seek" })).toHaveAttribute("aria-valuemax", "150");
+  await stranger.getByRole("button", { name: "Settings", exact: true }).click();
+  await stranger.getByRole("radiogroup", { name: "Sleep timer" }).getByRole("radio", { name: "15 min" }).click();
+  await stranger.keyboard.press("Escape");
+  // what the next one is takes its time to come
+  const held = Promise.withResolvers<void>();
+  await stranger.route("**/api/play/*/info", async (route) => {
+    await held.promise;
+    await route.fallback();
+  });
+  await video.evaluate((v: HTMLVideoElement) => { v.currentTime = 149; v.play().catch(() => {}); });
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.ended)).toBe(true);
+  await stranger.clock.fastForward("15:00");
+  held.resolve();
+  await expect(stranger.getByRole("heading", { level: 1 })).toHaveText("Asleep in between 2");
+  await expect(stranger.locator("[data-player]").getByText("Paused by the sleep timer")).toBeVisible();
+  expect(await video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+});
+
 test("theater mode and fullscreen stay when a link's next video starts", async ({ page, visitor }) => {
   const [first, second] = ["Next in theater 1", "Next in theater 2"].map((title) => seedRecording({ title }));
   const token = await shareToken(page, first, undefined, { items: [{ history: first }, { history: second }] });
