@@ -1,5 +1,6 @@
 // System tests: the Library, its statistics and trash, a recording's card and menu, several at once.
-import { confirm, dir, expect, job, meAs, menuOf, nextFrame, panelOf, PIXEL, seedRecording, setSetting, test, YOUTUBE } from "./fixtures";
+import type { Locator } from "@playwright/test";
+import { confirm, dir, expect, job, meAs, menuOf, nextFrame, panelOf, PIXEL, seedClip, seedRecording, setSetting, test, YOUTUBE } from "./fixtures";
 
 test("the Library heads older recordings with their month, and dates their cards", async ({ page }) => {
   const at = (iso: string) => new Date(iso).getTime() / 1000;
@@ -58,6 +59,17 @@ test("on a phone the Library's filters fold behind a button that counts them", a
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(filters).toBeHidden();
   await expect(starred).toHaveAttribute("aria-pressed", "true");
+});
+
+test("on a small phone the Library's pages stand in one line with its title", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.addInitScript(() => localStorage.setItem("lang", "de"));
+  await page.goto("/library");
+  const main = page.getByRole("main");
+  const middle = async (part: Locator) => (await part.boundingBox().then((box) => box!.y + box!.height / 2));
+  const title = await middle(main.getByRole("heading", { name: "Mediathek" }));
+  const buttons = [main.getByRole("button", { name: "Papierkorb" }), ...["Clips und Lesezeichen", "Statistik", "Kalender", "Freigaben"].map((name) => main.getByRole("link", { name }))];
+  for (const button of buttons) expect(Math.abs((await middle(button)) - title)).toBeLessThan(2);
 });
 
 test("the Library's list and buttons stay where they are as filters come and go", async ({ page }) => {
@@ -195,6 +207,96 @@ test("the Library's statistics count a saved recording under its channel", async
   const row = channels.getByRole("row").filter({ has: page.getByRole("link", { name: "StatsOnly" }) });
   await expect(row.getByRole("cell")).toHaveText(["SStatsOnly", "1", "10m", "1000 B", "0 of 1"]);
   await expect(row.getByRole("link", { name: "StatsOnly" })).toHaveAttribute("href", "/channel?name=statsonly");
+});
+
+test("clips and bookmarks are browsed on one page, and each opens its recording at the moment", async ({ page }) => {
+  const older = seedRecording({ login: "momentful", name: "Momentful", title: "Moments older", started: 1_780_000_000 });
+  const newer = seedRecording({ login: "momentful", name: "Momentful", title: "Moments newer", started: 1_780_100_000, previews: 1 });
+  const jump = seedClip(older, { start: 60, end: 94, name: "The jump" });
+  const unnamed = seedClip(newer, { start: 120, end: 150 });
+  const cutOff = seedClip(older, { start: -30, end: -10 });
+  // the recording is 600 s long since its end was trimmed
+  const pastEnd = seedClip(newer, { start: 700, end: 730 });
+  for (const [at, note] of [[42, "Soup recipe"], [300, ""]] as const) await page.request.post(`/api/history/${newer}/bookmarks`, { data: { at, note } });
+  await page.goto("/library");
+  // a recording without preview sheets shows its own picture
+  const picture = page.waitForRequest((request) => request.url().includes(`/history/${older}/thumbnail`));
+  await page.getByRole("link", { name: "Clips and bookmarks" }).click();
+  await expect(page).toHaveURL("/library/moments");
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Library" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Library" })).toHaveAttribute("href", "/library");
+
+  // by the recording's channel: the newest recording first, each one's moments in video order
+  const search = page.getByRole("textbox", { name: "Search moments" });
+  const place = (await search.boundingBox())!;
+  await search.fill("momentful");
+  await expect(page).toHaveURL("/library/moments?q=momentful");
+  await picture;
+  const cards = page.getByRole("main").getByRole("listitem");
+  const names = cards.getByRole("paragraph").filter({ hasText: /^(Soup|The jump|Clip|Bookmark)/ });
+  await expect(names).toHaveText(["Soup recipe", "Clip at 2:00", "Bookmark at 5:00", "Clip", "Clip", "The jump"]);
+  const links = cards.getByRole("link");
+  const hrefs = [`/watch?id=${newer}&t=42`, `/watch?id=${newer}&clip=${unnamed}`, `/watch?id=${newer}&t=300`, `/watch?id=${newer}&clip=${pastEnd}`, `/watch?id=${older}&clip=${cutOff}`, `/watch?id=${older}&clip=${jump}`];
+  for (const [i, href] of hrefs.entries()) await expect(links.nth(i)).toHaveAttribute("href", href);
+  // a clip says how long it is, a bookmark where
+  await expect(cards.nth(0)).toContainText("0:42");
+  await expect(cards.nth(5)).toContainText("0:34");
+  await expect(cards.nth(5)).toContainText(/Moments older\s*Momentful/);
+  // one with them shows the frame at the moment
+  await expect(cards.nth(0).locator(`img[src*="/history/${newer}/previews/1"]`)).toHaveCount(1);
+  // but no frame for what the video no longer has
+  await expect(cards.nth(3).locator('img[src*="/previews/"]')).toHaveCount(0);
+
+  // the way back to all of them comes without moving the search away from under the typing
+  await expect(page.getByRole("button", { name: "Reset filters" })).toBeVisible();
+  expect((await search.boundingBox())!.x).toBe(place.x);
+
+  await page.getByRole("radio", { name: "Clips" }).click();
+  await expect(page).toHaveURL("/library/moments?q=momentful&kind=clip");
+  await expect(names).toHaveText(["Clip at 2:00", "Clip", "Clip", "The jump"]);
+  await page.getByRole("radio", { name: "Bookmarks" }).click();
+  await expect(names).toHaveText(["Soup recipe", "Bookmark at 5:00"]);
+  await page.reload();
+  await expect(names).toHaveText(["Soup recipe", "Bookmark at 5:00"]);
+
+  await search.fill("nothing like it");
+  await expect(page.getByText("No clips or bookmarks match.")).toBeVisible();
+  await page.getByRole("button", { name: "Reset filters" }).click();
+  await expect(page).toHaveURL("/library/moments");
+  await expect(search).toHaveValue("");
+  await search.fill("The jump");
+  await expect(names).toHaveText(["The jump"]);
+  await links.first().click();
+  await expect(page.getByRole("dialog", { name: "The jump" })).toBeVisible();
+});
+
+test("the page of clips and bookmarks loads more toward its end, and says what goes there while it is empty", async ({ page }) => {
+  // each in a recording of its own, which has preview sheets; the first one's is being saved and has no picture yet
+  const moment = (i: number) => ({
+    kind: "bookmark", history_id: 9000 + i, bookmark_id: i, at: i, text: `Moment ${i}`, login: "a", display_name: "A", title: "T", started_at: 1_780_000_000,
+    end: null, ended_at: 1_780_000_600, status: i ? "done" : "processing", previews: i ? 1 : 0, previews_at: 0, thumbnail_at: 0,
+  });
+  let n = 70;
+  const pictures: string[] = [];
+  page.on("request", (request) => pictures.push(new URL(request.url()).pathname));
+  await page.route("**/api/moments?*", (route) => {
+    const limit = Number(new URL(route.request().url()).searchParams.get("limit"));
+    return route.fulfill({ json: Array.from({ length: Math.min(n, limit) }, (_, i) => moment(i)) });
+  });
+  // one card a row, so the last is many screens down
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/library/moments");
+  await expect(page.getByText("Moment 59", { exact: true })).toBeAttached();
+  await expect.poll(() => pictures).toContain("/api/history/9001/previews/1");
+  // a sheet is large: one far below waits until its card is near
+  expect(pictures).not.toContain("/api/history/9059/previews/1");
+  expect(pictures).not.toContain("/api/history/9000/thumbnail");
+  await page.getByText("Moment 59", { exact: true }).scrollIntoViewIfNeeded();
+  await expect.poll(() => pictures).toContain("/api/history/9059/previews/1");
+  await expect(page.getByText("Moment 69", { exact: true })).toBeAttached();
+  n = 0;
+  await page.reload();
+  await expect(page.getByText("No clips or bookmarks yet")).toBeVisible();
 });
 
 test("statistics show what the numbers say, follow the time span and the services, and say when there is nothing", async ({ page }) => {

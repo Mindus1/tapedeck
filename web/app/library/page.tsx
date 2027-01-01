@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useActions } from "../_components/actions";
 import { libraryHidden } from "../_components/appearance";
 import { cardGrid, CardsSkeleton, entryMenu, RecordingCard, recordingActions, StatusFilter, WatchedFilter } from "../_components/entry";
 import { SelectionBar, useSelection } from "../_components/selection";
-import { CalendarIcon, ChartIcon, PlusIcon, ShareIcon, StarIcon, TrashIcon } from "../_components/icons";
+import { BookmarkIcon, CalendarIcon, ChartIcon, PlusIcon, ShareIcon, StarIcon, TrashIcon } from "../_components/icons";
 import { useShell } from "../_components/shell";
 import {
   button,
@@ -29,7 +29,7 @@ import { LIBRARY_RESET, libraryFilter, libraryFilters, statusParam } from "../_l
 import { periodLabel, serverText } from "../_lib/format";
 import { type Locale, type T, useT } from "../_lib/i18n";
 import { useLive } from "../_lib/use-live";
-import { useHidden, useQuery } from "../_lib/use-query";
+import { useHidden, useQuery, useTypedSearch } from "../_lib/use-query";
 
 const PAGE = 60;
 // the most the server sends at once
@@ -126,26 +126,7 @@ function Library() {
   const allServices = trash || hidden?.length === 0;
   const ready = trash || hidden != null;
 
-  // the box is ahead of the address while typing; it follows an address that changed from outside (the sidebar's
-  // link to the plain Library)
-  const [typed, setTyped] = useState(search);
-  const written = useRef(search);
-  useEffect(() => {
-    if (search === written.current) return;
-    written.current = search;
-    setTyped(search);
-  }, [search]);
-  const writeSearch = useEffectEvent((text: string) => {
-    if (text === search) return;
-    written.current = text;
-    setQuery({ q: text });
-  });
-  useEffect(() => {
-    // nothing to write, and a write still under way would bring back a search that was just reset
-    if (typed.trim() === written.current) return;
-    const timer = setTimeout(() => writeSearch(typed.trim()), 250);
-    return () => clearTimeout(timer);
-  }, [typed]);
+  const [typed, setTyped] = useTypedSearch(search, setQuery);
 
   const query = new URLSearchParams();
   if (!allServices) query.set("services", services);
@@ -243,7 +224,7 @@ function Library() {
     <>
       <PageTitle
         extra={
-          // the two pages stand beside the title, on a phone as icons, and the filters in a row of their own
+          // the pages stand beside the title, on a phone as icons, and the filters in a row of their own
           <>
             <FilterBar
               active={filters}
@@ -274,25 +255,32 @@ function Library() {
               {!trash && <ServiceFilter services={all} off={hidden ?? []} onChange={setHidden} />}
               <CategoryFilter trash={trash} value={category} onChange={(next) => setQuery({ category: next })} />
             </FilterBar>
-            <button type="button" aria-pressed={trash} className={button.secondary} onClick={() => setQuery({ trash: trash ? null : "true" })}>
-              <TrashIcon />
-              <span className="max-sm:sr-only">{t("Trash")}</span>
-            </button>
-            <Link href="/library/stats" className={button.secondary}>
-              <ChartIcon />
-              <span className="max-sm:sr-only">{t("Statistics")}</span>
-            </Link>
-            {/* where the sidebar, which has them, gives way to the tabs */}
-            <Link href="/calendar" className={`${button.secondary} md:hidden`}>
-              <CalendarIcon />
-              <span className="max-sm:sr-only">{t("Calendar")}</span>
-            </Link>
-            {admin && (
-              <Link href="/shares" className={`${button.secondary} md:hidden`}>
-                <ShareIcon />
-                <span className="max-sm:sr-only">{t("Shares")}</span>
+            {/* on a phone, closer and narrower: five of them fit beside the title */}
+            <div className="flex flex-wrap justify-end gap-3 max-sm:gap-1 max-sm:*:px-2">
+              <button type="button" aria-pressed={trash} className={button.secondary} onClick={() => setQuery({ trash: trash ? null : "true" })}>
+                <TrashIcon />
+                <span className="max-sm:sr-only">{t("Trash")}</span>
+              </button>
+              <Link href="/library/moments" className={button.secondary}>
+                <BookmarkIcon />
+                <span className="max-sm:sr-only">{t("Clips and bookmarks")}</span>
               </Link>
-            )}
+              <Link href="/library/stats" className={button.secondary}>
+                <ChartIcon />
+                <span className="max-sm:sr-only">{t("Statistics")}</span>
+              </Link>
+              {/* where the sidebar, which has them, gives way to the tabs */}
+              <Link href="/calendar" className={`${button.secondary} md:hidden`}>
+                <CalendarIcon />
+                <span className="max-sm:sr-only">{t("Calendar")}</span>
+              </Link>
+              {admin && (
+                <Link href="/shares" className={`${button.secondary} md:hidden`}>
+                  <ShareIcon />
+                  <span className="max-sm:sr-only">{t("Shares")}</span>
+                </Link>
+              )}
+            </div>
           </>
         }
       >
