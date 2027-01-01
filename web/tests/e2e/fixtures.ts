@@ -287,6 +287,13 @@ export function seedRecording(r: {
   return Number(lastInsertRowid);
 }
 
+// A running recording on its way to being saved: its stream is over, then its file is there.
+export function endRecording(id: number, status: "processing" | "done") {
+  const db = database();
+  db.prepare("UPDATE history SET status = ?, ended_at = started_at + 600, bytes = 1000 WHERE id = ?").run(status, id);
+  db.close();
+}
+
 // Deletes a recording, a running one too, as the server does with one that turns out to be too short.
 export function forgetRecording(id: number) {
   const db = database();

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Fragment, type ReactNode, useCallback, useEffect } from "react";
 import { useActions } from "./_components/actions";
 import { ActivityList, ActivitySkeleton } from "./_components/activity-list";
-import { cardGrid, CardsSkeleton, EntryThumbnail, entryMenu, RecordingCard, runningEntry, skipFetch, stopRecording, videoCard } from "./_components/entry";
+import { cardGrid, CardsSkeleton, EntryThumbnail, entryMenu, RecordingCard, runningEntry, skipFetch, starItem, stopRecording, videoCard } from "./_components/entry";
 import { PlayIcon, PlusIcon } from "./_components/icons";
 import { type ChannelGroup, groupSchedules, resumeSchedule, ScheduleChip } from "./_components/schedules";
 import { FailingServices } from "./_components/settings-overview";
@@ -181,6 +181,7 @@ function LiveCard({ r }: { r: Recording }) {
   const { act } = useActions();
   const { admin, share } = useShell();
   const { t, lang } = useT();
+  const entry = runningEntry(r);
   const stop = (remove = false) => act(() => stopRecording(r.login, t, remove));
   // the server leaves out a start it can't trust (a stream running for days, another site's)
   const startDelay = r.stream_started_at != null ? r.started_at - r.stream_started_at : null;
@@ -190,7 +191,7 @@ function LiveCard({ r }: { r: Recording }) {
       <Link href={liveHref(r.history_id)} className="lg:w-1/2">
         {/* before the chips on the picture, which say its state */}
         <span className="sr-only">{t("Watch {name} live", { name: r.display_name })}</span>
-        <EntryThumbnail h={runningEntry(r)} />
+        <EntryThumbnail h={entry} />
       </Link>
       {/* min-w-0: a long title, kept on one line, would otherwise squeeze the preview beside it */}
       <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 lg:p-6">
@@ -212,7 +213,8 @@ function LiveCard({ r }: { r: Recording }) {
             label={t("More for {name}", { name: r.display_name })}
             items={[
               { label: t("Open channel"), href: channelHref(r.login) },
-              ...(share ? [{ label: t("Share…"), onClick: () => share([itemOf(runningEntry(r))]) }] : []),
+              starItem(entry, act, t),
+              ...(share ? [{ label: t("Share…"), onClick: () => share([itemOf(entry)]) }] : []),
               ...(admin ? [{ label: t("Stop and remove schedule"), danger: true, onClick: () => stop(true) }] : []),
             ]}
           />

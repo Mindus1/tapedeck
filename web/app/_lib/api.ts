@@ -229,6 +229,7 @@ export type Recording = LiveState & {
   viewer_count: number | null;
   stream_started_at: number | null; // left out where it can't be trusted
   missing: number; // seconds the video lacks so far
+  starred: boolean; // by the asking viewer
   chapters: Chapter[];
   progress: Progress | null; // fetching what it missed (YouTube)
   profile_image_url: string | null;
