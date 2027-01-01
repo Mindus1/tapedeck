@@ -169,9 +169,6 @@ pub struct AppState {
     pub poll_errors: Mutex<PollErrors>,
     /// `TAPEDECK_IMAGE`: the Docker image, whose tools are updated with it.
     pub in_image: bool,
-    /// The image comes from where it was before Tapedeck moved to ferrichrome: release.yml marks the copies it puts there.
-    /// What hangs on this can go a few versions after 0.6.0, together with those copies.
-    pub old_image: bool,
     /// `PATH`, where `tools` are found; tests have folders of their own.
     pub path: std::ffi::OsString,
     /// The installed tools, empty until something asks; `api::system::refresh` looks again.
@@ -298,7 +295,6 @@ impl AppState {
             kick: Default::default(),
             poll_errors: Default::default(),
             in_image: false,
-            old_image: false,
             path: std::env::var_os("PATH").unwrap_or_default(),
             tools: Default::default(),
             updating: Default::default(),
@@ -700,7 +696,6 @@ pub async fn run() {
         allowed_hosts: auth::allowed_hosts(&std::env::var("ALLOWED_HOSTS").unwrap_or_default()),
         trusted_proxies: auth::trusted_proxies(&std::env::var("TRUSTED_PROXIES").unwrap_or_default()),
         in_image: std::env::var_os("TAPEDECK_IMAGE").is_some(),
-        old_image: std::env::var_os("TAPEDECK_IMAGE").is_some_and(|image| image == "old-address"),
         ..AppState::new(db, chat_db, config_dir)
     });
     if let Some(level) = state.setting("log_level").as_deref().and_then(logs::Level::parse) {

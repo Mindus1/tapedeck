@@ -721,25 +721,6 @@ test("a service that can't check its channels says so on Now and Channels, on a 
   await expect(said).toHaveCount(0);
 });
 
-test("Now says what to change while the Docker image comes from its old address", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const note = page.getByRole("alert").filter({ hasText: "ghcr.io/ferrichrome/tapedeck" });
-  await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Recently recorded" })).toBeVisible();
-  await expect(note).toHaveCount(0);
-
-  await meAs(page, { old_image: true });
-  await page.reload();
-  await expect(note).toContainText("Tapedeck's Docker image has moved");
-  await expect(note).toContainText("image: ghcr.io/ferrichrome/tapedeck:latest");
-  await expect(note).toContainText("docker compose pull && docker compose up -d");
-  await pickLanguage(page, "de");
-  await page.reload();
-  await expect(note).toContainText("Tapedecks Docker-Image ist umgezogen");
-  // the line to copy fits on a phone
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-});
-
 test("Twitch without credentials is no trouble where no channel is on it", async ({ page }) => {
   const without = { client_id: "", client_secret_set: false, twitch_account: null, twitch_error: null, youtube_error: null, kick_error: null };
   await answerWith(page, "**/api/settings", without);
