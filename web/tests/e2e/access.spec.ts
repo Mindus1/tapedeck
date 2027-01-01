@@ -276,7 +276,10 @@ test("a link is changed: its end, password, download and what it shows", async (
   await expect(row).toContainText("valid until");
   await row.getByRole("button", { name: "Edit: Changed later" }).click();
   const dialog = page.getByRole("dialog", { name: "Edit link" });
+  const kept = dialog.getByText("Cleanup keeps what the link opens until you revoke it.");
+  await expect(kept).toHaveCount(0);
   await dialog.getByRole("combobox", { name: "Valid for" }).selectOption("Without an end");
+  await expect(kept).toBeVisible();
   await dialog.getByRole("textbox", { name: "Password" }).fill("hunter2");
   await dialog.getByRole("switch", { name: "Allow download" }).click();
   await dialog.getByRole("checkbox", { name: "Chat replay" }).uncheck();
