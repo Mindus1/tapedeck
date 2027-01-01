@@ -215,6 +215,8 @@ test("clips and bookmarks are browsed on one page, and each opens its recording 
   const jump = seedClip(older, { start: 60, end: 94, name: "The jump" });
   const unnamed = seedClip(newer, { start: 120, end: 150 });
   const cutOff = seedClip(older, { start: -30, end: -10 });
+  // the recording is 600 s long since its end was trimmed
+  const pastEnd = seedClip(newer, { start: 700, end: 730 });
   for (const [at, note] of [[42, "Soup recipe"], [300, ""]] as const) await page.request.post(`/api/history/${newer}/bookmarks`, { data: { at, note } });
   await page.goto("/library");
   // a recording without preview sheets shows its own picture
@@ -232,16 +234,18 @@ test("clips and bookmarks are browsed on one page, and each opens its recording 
   await picture;
   const cards = page.getByRole("main").getByRole("listitem");
   const names = cards.getByRole("paragraph").filter({ hasText: /^(Soup|The jump|Clip|Bookmark)/ });
-  await expect(names).toHaveText(["Soup recipe", "Clip at 2:00", "Bookmark at 5:00", "Clip", "The jump"]);
+  await expect(names).toHaveText(["Soup recipe", "Clip at 2:00", "Bookmark at 5:00", "Clip", "Clip", "The jump"]);
   const links = cards.getByRole("link");
-  const hrefs = [`/watch?id=${newer}&t=42`, `/watch?id=${newer}&clip=${unnamed}`, `/watch?id=${newer}&t=300`, `/watch?id=${older}&clip=${cutOff}`, `/watch?id=${older}&clip=${jump}`];
+  const hrefs = [`/watch?id=${newer}&t=42`, `/watch?id=${newer}&clip=${unnamed}`, `/watch?id=${newer}&t=300`, `/watch?id=${newer}&clip=${pastEnd}`, `/watch?id=${older}&clip=${cutOff}`, `/watch?id=${older}&clip=${jump}`];
   for (const [i, href] of hrefs.entries()) await expect(links.nth(i)).toHaveAttribute("href", href);
   // a clip says how long it is, a bookmark where
   await expect(cards.nth(0)).toContainText("0:42");
-  await expect(cards.nth(4)).toContainText("0:34");
-  await expect(cards.nth(4)).toContainText(/Moments older\s*Momentful/);
+  await expect(cards.nth(5)).toContainText("0:34");
+  await expect(cards.nth(5)).toContainText(/Moments older\s*Momentful/);
   // one with them shows the frame at the moment
   await expect(cards.nth(0).locator(`img[src*="/history/${newer}/previews/1"]`)).toHaveCount(1);
+  // but no frame for what the video no longer has
+  await expect(cards.nth(3).locator('img[src*="/previews/"]')).toHaveCount(0);
 
   // the way back to all of them comes without moving the search away from under the typing
   await expect(page.getByRole("button", { name: "Reset filters" })).toBeVisible();
@@ -249,7 +253,7 @@ test("clips and bookmarks are browsed on one page, and each opens its recording 
 
   await page.getByRole("radio", { name: "Clips" }).click();
   await expect(page).toHaveURL("/library/moments?q=momentful&kind=clip");
-  await expect(names).toHaveText(["Clip at 2:00", "Clip", "The jump"]);
+  await expect(names).toHaveText(["Clip at 2:00", "Clip", "Clip", "The jump"]);
   await page.getByRole("radio", { name: "Bookmarks" }).click();
   await expect(names).toHaveText(["Soup recipe", "Bookmark at 5:00"]);
   await page.reload();

@@ -6,7 +6,7 @@ import { cardGrid, CardsSkeleton, savedThumbnail, videoCard } from "../../_compo
 import { BookmarkIcon, ScissorsIcon } from "../../_components/icons";
 import { badge, Empty, LoadMore, Notice, overlay, PageTitle, ResetFilters, SearchField, Segmented, ServiceIcons, Skeleton, Thumbnail } from "../../_components/ui";
 import { api, type MomentCard } from "../../_lib/api";
-import { clipHref, clock, liveThumbnail, PREVIEW, previewSpot, previewUrl, relativeDate, watchHref } from "../../_lib/format";
+import { clipHref, clipOutside, clock, liveThumbnail, PREVIEW, previewSpot, previewUrl, relativeDate, watchHref } from "../../_lib/format";
 import { useT } from "../../_lib/i18n";
 import { useKept, useLive, useNow } from "../../_lib/use-live";
 import { useQuery, useTypedSearch } from "../../_lib/use-query";
@@ -122,8 +122,8 @@ function Card({ m }: { m: MomentCard }) {
   const { t, lang } = useT();
   const now = useNow(60_000);
   const clip = m.kind === "clip";
-  // a clip whose start was trimmed off its recording has no time there
-  const placed = m.at >= 0;
+  // a clip of what was trimmed off its recording has no time there; the length leaves out the gaps already
+  const placed = !clipOutside({ start: m.at, end: m.end ?? m.at }, { started_at: 0, ended_at: m.length, stream_started_at: null, missing: 0 });
   const frame = previewSpot(m.at);
   const framed = placed && frame.sheet <= m.previews;
   // none while it is being saved, as on a recording's card: its address would go on showing the last live frame

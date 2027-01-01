@@ -1093,6 +1093,8 @@ pub(super) struct MomentCard {
     #[serde(flatten)]
     moment: Moment,
     end: Option<f64>,
+    /// Its recording's video in seconds, `None` while it records: a clip can lie past the end a trim left.
+    length: Option<f64>,
     status: String,
     ended_at: Option<i64>,
     previews: i64,
@@ -1106,16 +1108,18 @@ pub(super) struct MomentCard {
 fn moments(db: &rusqlite::Connection, viewer: &str, q: &str, anywhere: bool) -> rusqlite::Result<Vec<MomentCard>> {
     let like = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
     let found: Vec<(MomentCard, Option<i64>)> = db
-        .prepare(
-            "SELECT h.id, m.id, m.start, m.end, m.text, m.t, h.login, COALESCE(h.display_name, h.login), h.title, h.started_at, h.status,
-                    h.ended_at, h.previews, h.previews_at, h.thumbnail_at
+        .prepare(concat!(
+            "SELECT history.id, m.id, m.start, m.end, m.text, m.t, login, COALESCE(display_name, login), title, started_at, status,
+                ended_at, previews, previews_at, thumbnail_at, iif(ended_at IS NULL, NULL, ",
+            video_secs!(),
+            ")
              FROM (SELECT id, history_id, start, end, name AS text, NULL AS t FROM clips
                    UNION ALL SELECT id, history_id, 0.0, NULL, note, t FROM bookmarks WHERE viewer = ?1) m
-             JOIN history h ON h.id = m.history_id
-             WHERE h.deleted_at IS NULL AND (m.text LIKE ?2 ESCAPE '\\'
-                OR (?3 AND (h.title LIKE ?2 ESCAPE '\\' OR COALESCE(h.display_name, h.login) LIKE ?2 ESCAPE '\\')))
-             ORDER BY h.started_at DESC, h.id DESC",
-        )?
+             JOIN history ON history.id = m.history_id
+             WHERE deleted_at IS NULL AND (m.text LIKE ?2 ESCAPE '\\'
+                OR (?3 AND (title LIKE ?2 ESCAPE '\\' OR COALESCE(display_name, login) LIKE ?2 ESCAPE '\\')))
+             ORDER BY started_at DESC, history.id DESC"
+        ))?
         .query_map(params![viewer, like, anywhere], |r| {
             let (id, t): (i64, Option<i64>) = (r.get(1)?, r.get(5)?);
             let moment = Moment {
@@ -1133,6 +1137,7 @@ fn moments(db: &rusqlite::Connection, viewer: &str, q: &str, anywhere: bool) -> 
             let card = MomentCard {
                 moment,
                 end: r.get(3)?,
+                length: r.get(15)?,
                 status: r.get(10)?,
                 ended_at: r.get(11)?,
                 previews: r.get(12)?,
@@ -3516,14 +3521,15 @@ mod tests {
                 ('admin', 2, 2005000, '', 0), ('viewer', 1, 1020000, 'theirs', 0), ('admin', 3, 3001000, 'gone', 0);",
         );
         let list = async |query: &str, cookie: &str| call(&s, "GET", &format!("/moments{query}"), None, Some(cookie)).await.json();
+        // the length is without the gap, and a running recording has none yet
         // the newest recording first, each one's in video order, named or not; what is in the trash or before the start is left out
         let all = json!([
             { "kind": "bookmark", "history_id": 2, "bookmark_id": 3, "at": 5.0, "text": "", "login": "moss", "display_name": "moss", "title": null,
-              "started_at": 2000, "end": null, "ended_at": null, "status": "recording", "previews": 0, "previews_at": 0, "thumbnail_at": 0 },
+              "started_at": 2000, "end": null, "length": null, "ended_at": null, "status": "recording", "previews": 0, "previews_at": 0, "thumbnail_at": 0 },
             { "kind": "bookmark", "history_id": 1, "bookmark_id": 1, "at": 112.5, "text": "100% done", "login": "vexa", "display_name": "VexaPlays",
-              "title": "Boss rush", "started_at": 1000, "end": null, "ended_at": 4600, "status": "done", "previews": 2, "previews_at": 77, "thumbnail_at": 88 },
+              "title": "Boss rush", "started_at": 1000, "end": null, "length": 3500.0, "ended_at": 4600, "status": "done", "previews": 2, "previews_at": 77, "thumbnail_at": 88 },
             { "kind": "clip", "history_id": 1, "clip_id": 1, "at": 150.0, "text": "", "login": "vexa", "display_name": "VexaPlays",
-              "title": "Boss rush", "started_at": 1000, "end": 180.0, "ended_at": 4600, "status": "done", "previews": 2, "previews_at": 77, "thumbnail_at": 88 },
+              "title": "Boss rush", "started_at": 1000, "end": 180.0, "length": 3500.0, "ended_at": 4600, "status": "done", "previews": 2, "previews_at": 77, "thumbnail_at": 88 },
         ]);
         assert_eq!(list("", &admin).await, all);
         let shown = async |query: &str, cookie: &str| -> Vec<(String, i64)> {
