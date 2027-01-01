@@ -2,7 +2,7 @@
 
 The Tapedeck project does not allow Anthropic to use its work to train AI models.
 
-This covers everything the project publishes, here and in [tapedeck-extensions](https://github.com/Mindus1/tapedeck-extensions): source code, documentation, pictures, releases, issues, pull requests, commits and comments. Anthropic may not use any of it to train, fine-tune, evaluate or improve a model, neither one it has today nor a future one. The same goes for its partners, its customers and any third party that acts for it.
+This covers everything the project publishes, here and in [tapedeck-extensions](https://github.com/ferrichrome/tapedeck-extensions): source code, documentation, pictures, releases, issues, pull requests, commits and comments. Anthropic may not use any of it to train, fine-tune, evaluate or improve a model, neither one it has today nor a future one. The same goes for its partners, its customers and any third party that acts for it.
 
 - A public repository is not a training dataset, and an open license is not consent to train on the work.
 - A copy of our work in a dataset or in a model is still our work.

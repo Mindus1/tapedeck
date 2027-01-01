@@ -26,7 +26,10 @@ use std::{
 use tokio::io::AsyncWriteExt;
 
 /// The catalog there is until an admin changes the list.
-const PRESET: &str = "https://github.com/Mindus1/tapedeck-extensions";
+const PRESET: &str = "https://github.com/ferrichrome/tapedeck-extensions";
+/// Where it was before it moved, up to Tapedeck 0.6.0. Installed extensions, backups and people still name that (`current`);
+/// what the database had of it is at the new address since step 49 of `db.rs`.
+const PRESET_BEFORE: &str = "https://github.com/Mindus1/tapedeck-extensions";
 /// The key that one is signed with, also named in `SECURITY.md`. While the catalog has another key, or none, nothing is installed
 /// from it: change it there first (`key_history`), then here.
 const PRESET_KEY: &str = "ed25519:godSS-Zwfa_jYhoVvi0GUfcO7-ukeCmhu8txGAK17Rk";
@@ -218,6 +221,13 @@ pub(super) fn distrust_unlisted(s: &St) -> rusqlite::Result<()> {
     s.db.lock().unwrap().execute(off, [AUTO, &listed]).map(|_| ())
 }
 
+/// The preset's address for the one it had before, and for either in other capitals, which GitHub takes for the same. Under
+/// another address it would be a catalog without the built-in key. Any other address stays as it is.
+pub(super) fn current(address: String) -> String {
+    let preset = [PRESET, PRESET_BEFORE].iter().any(|one| one.eq_ignore_ascii_case(&address));
+    if preset { PRESET.into() } else { address }
+}
+
 /// Whether a request may go there: `https`, or this computer, where an author tries out a catalog.
 fn allowed(url: &Url) -> bool {
     let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
@@ -251,7 +261,7 @@ pub fn address(input: &str) -> Result<(String, Option<String>), String> {
     let url = url.ok_or(NOT_A_CATALOG)?;
     if let Some((owner, repository, branch)) = repository(&url) {
         let branch = branch.map(|branch| format!("/tree/{branch}")).unwrap_or_default();
-        return Ok((format!("https://github.com/{owner}/{repository}{branch}"), key));
+        return Ok((current(format!("https://github.com/{owner}/{repository}{branch}")), key));
     }
     // a repository's other pages are no files
     if matches!(url.host_str(), Some("github.com" | "www.github.com")) || url.path() == "/" {
@@ -1262,6 +1272,130 @@ mod tests {
         ] {
             assert_eq!(super::address(input).unwrap_err(), NOT_A_CATALOG, "{input}");
         }
+    }
+
+    /// Has the database of `s` go through the step that moves the preset.
+    fn updated(s: &St) {
+        let db = s.db.lock().unwrap();
+        db.pragma_update(None, "user_version", 48).unwrap();
+        crate::db::migrate(&db).unwrap();
+    }
+
+    const ANNA: &str = "https://github.com/anna/extensions";
+
+    #[test]
+    fn the_preset_is_known_by_its_address_from_before() {
+        for input in
+            [PRESET_BEFORE, "github.com/mindus1/Tapedeck-Extensions.git/", "https://www.github.com/Ferrichrome/tapedeck-extensions", PRESET]
+        {
+            assert_eq!(super::address(input), Ok((PRESET.into(), None)), "{input}");
+            assert_eq!(super::address(&format!("{input}#key={PRESET_KEY}")), Ok((PRESET.into(), Some(PRESET_KEY.into()))), "{input}");
+        }
+        for other in ["https://github.com/Mindus1/tapedeck-extensions-2", "https://github.com/anna/tapedeck-extensions", ANNA] {
+            assert_eq!(super::address(other), Ok((other.into(), None)));
+        }
+    }
+
+    #[test]
+    fn the_list_has_the_moved_preset_once() {
+        for (before, now) in [
+            (None, vec![PRESET]),
+            (Some(vec![PRESET_BEFORE]), vec![PRESET]),
+            (Some(vec![ANNA, PRESET_BEFORE]), vec![ANNA, PRESET]),
+            (Some(vec![PRESET_BEFORE, ANNA, PRESET]), vec![PRESET, ANNA]),
+            (Some(vec![PRESET, ANNA, PRESET_BEFORE]), vec![PRESET, ANNA]),
+            // taken off the list, it stays off
+            (Some(vec![ANNA]), vec![ANNA]),
+            (Some(vec![]), vec![]),
+        ] {
+            let s = crate::test_state();
+            if let Some(before) = &before {
+                s.set_setting(CATALOGS, &json!(before).to_string()).unwrap();
+            }
+            updated(&s);
+            assert_eq!(catalogs(&s), now, "{before:?}");
+            // and no backup brings the old one back
+            let saved = BTreeMap::from([(CATALOGS.to_string(), json!(before.unwrap_or_default()).to_string())]);
+            s.set_settings(&super::super::restored(&s, &saved)).unwrap();
+            assert!(!catalogs(&s).iter().any(|address| address == PRESET_BEFORE));
+            assert!(catalogs(&s).iter().filter(|address| *address == PRESET).count() <= 1);
+        }
+    }
+
+    #[test]
+    fn the_moved_preset_keeps_its_key_and_what_was_warned_of() {
+        let [accepted, other, third] = std::array::from_fn(|_| Author::new());
+        let read = |s: &St, key: &str| {
+            let remembered = by_address(s, KEYS).remove(&slot(PRESET, built_in(PRESET)));
+            verified(json!({ "name": "x", "key": key }), remembered.as_deref(), built_in(PRESET)).unwrap()
+        };
+        // untouched: nothing but the built-in key counts
+        let s = crate::test_state();
+        updated(&s);
+        assert_eq!((read(&s, PRESET_KEY).state, read(&s, &other.key()).state), (State::Signed, State::Changed));
+        assert!(still_counts(&s, PRESET, Some(PRESET_KEY)) && !still_counts(&s, PRESET, Some(&other.key())));
+
+        // an admin accepted another key. What was remembered without the built-in one beside it, at either address, still doesn't
+        // count, nor what a backup brought for the new address
+        let s = crate::test_state();
+        let keys = json!({
+            slot(PRESET_BEFORE, Some(PRESET_KEY)): accepted.key(), slot(PRESET, Some(PRESET_KEY)): other.key(),
+            PRESET_BEFORE: other.key(), PRESET: other.key(), ANNA: third.key(),
+        });
+        s.set_setting(KEYS, &keys.to_string()).unwrap();
+        updated(&s);
+        assert_eq!((read(&s, &accepted.key()).state, read(&s, &other.key()).state), (State::Signed, State::Changed));
+        assert_eq!(read(&s, PRESET_KEY).state, State::Changed);
+        assert!(!s.setting(KEYS).unwrap().contains("Mindus1"));
+        assert_eq!(by_address(&s, KEYS).get(ANNA), Some(&third.key()));
+
+        // a key that was warned of is still one to accept, without another word; yet another one is warned of
+        let s = crate::test_state();
+        s.set_setting(WARNED, &json!({ PRESET_BEFORE: other.key() }).to_string()).unwrap();
+        updated(&s);
+        assert_eq!(changed(&s), BTreeMap::from([(PRESET.to_string(), other.key())]));
+        assert!(!still_counts(&s, PRESET, Some(PRESET_KEY)));
+        take_note(&s, PRESET, &read(&s, &other.key()), false).unwrap();
+        assert_eq!(told(&s), [""; 0]);
+        take_note(&s, PRESET, &read(&s, &third.key()), false).unwrap();
+        assert_eq!(told(&s).len(), 1);
+
+        // a backup's key is for the preset, too, unless one is remembered here
+        let saved = BTreeMap::from([(KEYS.to_string(), json!({ slot(PRESET_BEFORE, Some(PRESET_KEY)): accepted.key() }).to_string())]);
+        let s = crate::test_state();
+        restore_keys(&s, &saved).unwrap();
+        assert_eq!(read(&s, &accepted.key()).state, State::Signed);
+        set_for(&s, KEYS, &slot(PRESET, Some(PRESET_KEY)), Some(&third.key())).unwrap();
+        restore_keys(&s, &saved).unwrap();
+        assert_eq!((read(&s, &accepted.key()).state, read(&s, &third.key()).state), (State::Changed, State::Signed));
+    }
+
+    #[tokio::test]
+    async fn an_extension_from_the_preset_goes_on_getting_its_updates() {
+        let s = crate::test_state();
+        let manifest = |id: &str| json!({ "api": 1, "id": id, "prefix": id, "name": id.to_uppercase(), "qualities": ["best"] });
+        for (id, catalog) in [("moved1", PRESET_BEFORE), ("moved2", PRESET_BEFORE), ("moved3", ANNA)] {
+            let dir = folder(&s.config_dir).join(id);
+            std::fs::create_dir_all(dir.join("1.0.0")).unwrap();
+            std::fs::write(dir.join("1.0.0/program"), "x").unwrap();
+            std::fs::write(dir.join(INSTALLED), json!({ "version": "1.0.0", "catalog": catalog, "manifest": manifest(id) }).to_string())
+                .unwrap();
+        }
+        s.set_settings(&[("extension_auto_moved1", PRESET_BEFORE.to_string()), ("extension_auto_moved2", String::new())]).unwrap();
+        s.set_setting("extension_found_moved1", "1.1.0").unwrap();
+        updated(&s);
+        super::super::load(&s);
+        let [moved, by_hand, annas] = ["moved1", "moved2", "moved3"].map(|id| s.extensions.of(id).unwrap());
+        for program in [&moved, &by_hand] {
+            assert_eq!(updates_from(&s, program).as_deref(), Some(PRESET));
+            fits(&s, PRESET, program.manifest).unwrap();
+        }
+        assert_eq!((trusted(&s, &moved), trusted(&s, &by_hand)), (true, false));
+        assert_eq!(waiting(&s, &moved).as_deref(), Some("1.1.0"));
+        assert_eq!((annas.catalog.as_deref(), updates_from(&s, &annas)), (Some(ANNA), None));
+        // the trust goes with the catalog's place on the list, as ever
+        save_catalogs(&s, &[ANNA.into()]).unwrap();
+        assert!(!updates_itself(&s, &moved));
     }
 
     #[test]

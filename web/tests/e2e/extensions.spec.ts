@@ -382,6 +382,8 @@ test("an address that is no catalog isn't added", async ({ page }) => {
   for (const [text, why] of [
     ["ftp://cat.example/catalog.json", "Enter the address of a GitHub repository"],
     ["http://127.0.0.1:9/catalog.json", "Can't load it"],
+    ["https://github.com/ferrichrome/tapedeck-extensions/", "This catalog is on the list already."],
+    // where it was before it moved
     ["https://github.com/Mindus1/tapedeck-extensions/", "This catalog is on the list already."],
   ]) {
     await address.fill(text);
