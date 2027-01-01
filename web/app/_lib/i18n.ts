@@ -141,6 +141,10 @@ const de: Record<string, string> = {
   Starred: "Markiert",
   Watched: "Gesehen",
   "Watched or not": "Gesehen oder nicht",
+  Category: "Kategorie",
+  "All categories": "Alle Kategorien",
+  "{category} from the start": "{category} von Anfang an",
+  "{category} from {time}": "{category} ab {time}",
   "Not watched": "Nicht gesehen",
   "Started watching": "Angefangen",
   "Watched {date}": "Gesehen: {date}",
@@ -449,6 +453,16 @@ const de: Record<string, string> = {
 
   // channel page
   "Not scheduled": "Nicht geplant",
+  "Clips and bookmarks": "Clips und Lesezeichen",
+  "Search moments": "Momente durchsuchen",
+  "Kind of moment": "Art des Moments",
+  Bookmark: "Lesezeichen",
+  "Clip at {time}": "Clip bei {time}",
+  "Bookmark at {time}": "Lesezeichen bei {time}",
+  "No clips or bookmarks match.": "Keine passenden Clips oder Lesezeichen.",
+  "No clips or bookmarks yet": "Noch keine Clips oder Lesezeichen",
+  "Press B while watching a recording to bookmark the moment. Clips cut from recordings are listed here too.":
+    "Drücke beim Ansehen einer Aufnahme B, um ein Lesezeichen zu setzen. Clips aus Aufnahmen stehen auch hier.",
   Statistics: "Statistik",
   "Time span": "Zeitraum",
   "30 days": "30 Tage",

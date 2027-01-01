@@ -117,6 +117,11 @@ export const ChartIcon = (p: P) => (
     <path d="M4 20h16M7 16v-5M12 16V5M17 16V9" />
   </Icon>
 );
+export const BookmarkIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4.5L6 20V5a1 1 0 0 1 1-1z" />
+  </Icon>
+);
 export const ScissorsIcon = (p: P) => (
   <Icon {...p}>
     <circle cx="6" cy="6.5" r="2.5" />

@@ -1,5 +1,5 @@
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { knownIn, queryWith } from "./filters";
 
 const CHANGED = "querychange";
@@ -27,6 +27,30 @@ export function useQuery() {
   useEffect(() => void window.dispatchEvent(new Event(CHANGED)), [navigated]);
   const search = useSyncExternalStore(onChange, () => window.location.search, () => "");
   return [useMemo(() => new URLSearchParams(search), [search]), setQuery] as const;
+}
+
+// What a search box holds while `search` is what the address says: the box is ahead of the address while typing, and
+// follows an address that changed from outside (the sidebar's link to the plain page).
+export function useTypedSearch(search: string, setQuery: (changes: { q: string }) => void) {
+  const [typed, setTyped] = useState(search);
+  const written = useRef(search);
+  useEffect(() => {
+    if (search === written.current) return;
+    written.current = search;
+    setTyped(search);
+  }, [search]);
+  const writeSearch = useEffectEvent((text: string) => {
+    if (text === search) return;
+    written.current = text;
+    setQuery({ q: text });
+  });
+  useEffect(() => {
+    // nothing to write, and a write still under way would bring back a search that was just reset
+    if (typed.trim() === written.current) return;
+    const timer = setTimeout(() => writeSearch(typed.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [typed]);
+  return [typed, setTyped] as const;
 }
 
 type Store = { read: () => string; write: (text: string) => void; subscribe: (onChange: () => void) => () => void };
