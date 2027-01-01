@@ -628,21 +628,21 @@ export function RecordingCard({
     setSliding(false);
   };
   // the chips in the thumbnail's corner make way for the checkbox whenever it shows
-  const chipsAt = !select ? "left-1.5" : select.active ? "left-8.5" : "left-1.5 group-hover:left-8.5 group-focus-within:left-8.5 [@media(hover:none)]:left-8.5";
+  const chipsAt = !select ? "left-1.5" : select.active ? "left-7.5" : "left-1.5 group-hover:left-7.5 group-focus-within:left-7.5 [@media(hover:none)]:left-7.5";
   return (
     <li
       onPointerLeave={stopSlides}
       className={`${videoCard} ${select?.checked ? "border-accent" : "border-border hover:border-border-strong"}`}
     >
       {select && (
-        // 6 px into the card's 12 px corner, like the chips. The span places it: the box itself is `relative` (touch),
-        // which would win over `absolute` on the same element
-        <span className="absolute top-1.5 left-1.5 z-10">
+        // 6 px into the card's 12 px corner, like the chips, with 2 px around it that take clicks too. The span places it: the
+        // box itself is `relative` (touch), which would win over `absolute` on the same element
+        <span className="absolute top-1 left-1 z-10">
           <SelectBox
             {...select}
             label={t("Select {name}", { name: h.title || t("Untitled stream") })}
-            // the chip is dark in both themes: a light checkbox reads on it
-            className={`size-6 rounded-md scheme-light ${overlay}`}
+            onPicture
+            className="size-6"
           />
         </span>
       )}

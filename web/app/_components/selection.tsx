@@ -3,6 +3,7 @@ import { serverText } from "../_lib/format";
 import { useT } from "../_lib/i18n";
 import { kept, toggled } from "../_lib/selection";
 import { useActions } from "./actions";
+import { CheckIcon } from "./icons";
 import { Bar, button, checkbox, ConfirmButton, ProgressText, reveal, touch } from "./ui";
 
 // What an item's checkbox needs from the list's selection (`useSelection().box`).
@@ -46,8 +47,17 @@ export function useSelection<K>(shown: readonly K[]) {
   };
 }
 
-// An item's checkbox: shown on hover or focus, while something is picked, and always where there is no hover.
-export function SelectBox({ checked, label, active, onToggle, className = "" }: Selectable & { label: string; className?: string }) {
+// An item's checkbox: shown on hover or focus, while something is picked, and always where there is no hover. `onPicture`
+// draws it as a chip like the marks beside it there, light or dark with the theme, with a faint check until it is ticked. Its border
+// is for a card without a picture, whose ground has the chip's color.
+export function SelectBox({
+  checked,
+  label,
+  active,
+  onToggle,
+  onPicture,
+  className = "",
+}: Selectable & { label: string; onPicture?: boolean; className?: string }) {
   return (
     // a label, so a tap beside the box (and on a touch screen, around it) still ticks it
     <label className={`flex shrink-0 items-center justify-center transition-opacity ${touch} ${active || checked ? "" : reveal} ${className}`}>
@@ -59,8 +69,10 @@ export function SelectBox({ checked, label, active, onToggle, className = "" }: 
         checked={checked}
         onMouseDown={(e) => e.shiftKey && e.preventDefault()}
         onChange={(e) => onToggle((e.nativeEvent as MouseEvent).shiftKey)}
-        className={checkbox}
+        // high contrast drops the fills that tell ticked from not: there it is the system's own
+        className={onPicture ? "peer size-5 appearance-none rounded-md border border-border-strong bg-raised checked:border-accent checked:bg-accent forced-colors:appearance-auto" : checkbox}
       />
+      {onPicture && <CheckIcon className="pointer-events-none absolute text-muted peer-hover:text-fg peer-checked:text-white peer-checked:peer-hover:text-white forced-colors:hidden" />}
     </label>
   );
 }

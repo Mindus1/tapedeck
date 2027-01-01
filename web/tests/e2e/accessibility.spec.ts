@@ -467,11 +467,19 @@ test("a card's checkbox is large enough to hit, and its chips make room", async 
   seedRecording({ title: "Roomy", onlyCopy: true });
   await page.goto("/library?q=Roomy");
   const box = page.getByRole("checkbox", { name: "Select Roomy" });
+  const fill = () => box.evaluate((e) => getComputedStyle(e).backgroundColor);
+  const empty = await fill();
   await box.check();
+  expect(await fill()).not.toBe(empty);
+  // also with the mouse still on it
+  expect(await box.locator("..").locator("svg").evaluate((e) => getComputedStyle(e).color)).toBe("rgb(255, 255, 255)");
   const area = (await box.locator("..").boundingBox())!;
   expect([area.width, area.height]).toEqual([24, 24]);
+  // it looks as large as the chips, and has the same space to them as they have between each other
+  const shape = (await box.boundingBox())!;
+  expect([shape.width, shape.height]).toEqual([20, 20]);
   const chip = (await page.getByRole("link", { name: /Roomy/ }).getByText("No longer available online").boundingBox())!;
-  expect(chip.x).toBeGreaterThanOrEqual(area.x + area.width + 4);
+  expect(chip.x).toBeGreaterThanOrEqual(shape.x + shape.width + 4);
 });
 
 test("links in a sentence are underlined, those on their own aren't", async ({ page }) => {
