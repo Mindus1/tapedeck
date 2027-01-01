@@ -385,6 +385,7 @@ async fn cut_video(s: &St, job: &Job, asked: Arg) -> Result<Arg, JobError> {
     // The tables need these files from here on. Before the commit: one that fails may have got to the disk all the same.
     std::mem::forget(unfinished);
     tx.commit()?;
+    s.categories.lock().unwrap().remove(&id);
     Ok(arg)
 }
 
@@ -554,7 +555,6 @@ async fn finish(s: &St, job: &Job, arg: &Arg) -> Result<(), BoxErr> {
     if let Some((second, file)) = &second {
         rename_clips(s, *second, &video, file)?;
     }
-    s.categories.lock().unwrap().remove(&id);
     for (id, file) in sides {
         let segments = transcribe::segments(&s.db.lock().unwrap(), id)?;
         let vtt = file.with_extension("vtt");
@@ -1201,7 +1201,6 @@ mod tests {
     #[tokio::test]
     async fn a_trim_leaves_files_that_match_the_tables() {
         let (s, dir, job) = committed("cut-start-files", Cut::Start(930.0));
-        s.categories.lock().unwrap().insert(1, vec![("Elden Ring".into(), 1)]);
         run(&s, &job).await.unwrap();
         let chat = format!("a.chat.jsonl: {}\n{}\n", CHAT[2], CHAT[3]);
         let vtt = format!(
@@ -1210,7 +1209,6 @@ mod tests {
         );
         assert_eq!(files(&dir), [chat.as_str(), "a.mp4: kept", &vtt, "a_clip_100-130.mp4: clip 1", "a_clip_1000-1030.mp4: clip 3"]);
         assert_eq!(texts(&s), ["trimmed: Trimmed vexa: removed the first 0:15:30"]);
-        assert!(s.categories.lock().unwrap().is_empty());
         let queued = "SELECT kind || history_id FROM jobs WHERE state = 'queued' ORDER BY kind";
         assert_eq!(rows(&s.db.lock().unwrap(), queued), ["previews1", "subtitles1"]); // the new file has no track yet
 
@@ -1596,7 +1594,9 @@ mod tests {
         let (s, dir, job) = recorded("cut-start", "60", "trim_start", 21.3);
         let video = dir.join("a.mp4");
         gap_with_chat(&s, &dir, 1020);
+        s.categories.lock().unwrap().insert(1, vec![("Elden Ring".into(), 1)]);
         run(&s, &job).await.unwrap();
+        assert!(s.categories.lock().unwrap().is_empty());
         assert_eq!(said(&video), ["after"]);
         assert!((seconds(&video) - 40.0).abs() < 0.2, "{}", seconds(&video));
         let (started_at, bytes) = (one::<i64>(&s, "SELECT started_at FROM history"), one::<i64>(&s, "SELECT bytes FROM history"));
