@@ -291,6 +291,21 @@ test("the Library lists the recordings of one category, picked there or in the s
   await page.goto("/library?category=Nowhere");
   await expect(page.getByText("No recordings match.")).toBeVisible();
   await expect(picker).toHaveValue("Nowhere");
+  // a Library without categories has no such filter, also while it asks for them
+  let answer = () => {};
+  const asked = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/categories", async (route) => {
+    await asked;
+    await route.fulfill({ json: [] });
+  });
+  await page.goto("/library");
+  await expect(cards).toHaveCount(3);
+  await expect(picker).toBeHidden();
+  const answered = page.waitForResponse("**/api/categories");
+  answer();
+  await answered;
+  await nextFrame(page);
+  await expect(picker).toBeHidden();
 });
 
 test("the trash is emptied only while all of it shows, every service with it, and has its own actions for what is picked", async ({ page }) => {

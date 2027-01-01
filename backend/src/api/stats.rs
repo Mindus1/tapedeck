@@ -243,10 +243,11 @@ pub(super) async fn by_category(s: &St, trashed: bool) -> Result<BTreeMap<String
                 .prepare("SELECT id FROM history WHERE status = 'done' AND (deleted_at IS NOT NULL) = ?1")?
                 .query_map([trashed], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
-            // what these show can still change, so nothing of it is kept
+            // What these show can still change, so nothing of it is kept. CROSS JOIN: the few recordings first, then each
+            // one's polls. Left to choose, SQLite reads every poll there is.
             let unsaved = db
                 .prepare(
-                    "SELECT DISTINCT e.game_name, e.history_id FROM history JOIN stream_events e ON e.history_id = history.id
+                    "SELECT DISTINCT e.game_name, e.history_id FROM history CROSS JOIN stream_events e ON e.history_id = history.id
                      WHERE status != 'done' AND (deleted_at IS NOT NULL) = ?1 AND COALESCE(e.game_name, '') != ''
                        AND (ended_at IS NULL OR e.at < ended_at)",
                 )?
@@ -280,10 +281,19 @@ fn read_categories(s: &St, ids: &[i64]) -> rusqlite::Result<()> {
         ids.iter().copied().filter(|id| !known.contains_key(id)).collect()
     };
     for some in unread.chunks(200) {
+        // let go and taken again at once, the database would stay with this thread while others wait for it
+        std::thread::sleep(std::time::Duration::from_millis(1));
         let list = some.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-        let read: Vec<(i64, String, i64)> = {
-            let db = s.db.lock().unwrap();
-            db.prepare(&format!(
+        // Kept before the database is let go: a cut or a delete that comes in between would have cleared what is then put
+        // back. Both clear it once they have changed the tables.
+        let db = s.db.lock().unwrap();
+        // one deleted meanwhile gets no entry, which the next recording with its id would find
+        let there: Vec<i64> = db
+            .prepare(&format!("SELECT id FROM history WHERE id IN ({list}) AND status = 'done'"))?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let read: Vec<(i64, String, i64)> = db
+            .prepare(&format!(
                 "SELECT history_id, game, SUM(secs) FROM (
                     SELECT e.history_id, game_name AS game,
                            MAX(0, MIN(LEAD(e.at, 1, history.ended_at) OVER (PARTITION BY e.history_id ORDER BY e.at), history.ended_at) - e.at) AS secs
@@ -292,11 +302,10 @@ fn read_categories(s: &St, ids: &[i64]) -> rusqlite::Result<()> {
                  ) WHERE COALESCE(game, '') != '' GROUP BY history_id, game HAVING SUM(secs) > 0"
             ))?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?
-        };
+            .collect::<rusqlite::Result<_>>()?;
         let mut known = s.categories.lock().unwrap();
         // also those without a category, so they aren't asked for again
-        some.iter().for_each(|id| drop(known.insert(*id, Vec::new())));
+        there.iter().for_each(|id| drop(known.insert(*id, Vec::new())));
         for (id, game, secs) in read {
             known.entry(id).or_default().push((game, secs));
         }
@@ -466,6 +475,9 @@ mod tests {
             ),
         );
         crate::storage::forget(&s, 1).unwrap();
+        // nor does a look that began before it was deleted leave one
+        read_categories(&s, &[1]).unwrap();
+        assert!(!s.categories.lock().unwrap().contains_key(&1));
         seed(
             &s,
             &format!(

@@ -503,13 +503,15 @@ pub(super) async fn list_history(
             )?
             .collect::<rusqlite::Result<_>>()?;
         running.fill(&db, &mut rows)?;
-        if let Some(name) = &category {
-            for h in &mut rows {
-                h.category_at = category_at(&db, h, name)?;
-            }
-        }
         rows
     };
+    if let Some(name) = &category {
+        for h in &mut rows {
+            h.category_at = category_at(&s.db.lock().unwrap(), h, name)?;
+            // each reads all of a recording's polls: others get their turn with the database in between
+            tokio::task::yield_now().await;
+        }
+    }
     fill_unsaved_bytes(&s, &mut rows).await;
     Ok(Json(rows))
 }

@@ -75,10 +75,10 @@ const DaySkeleton = () => (
 );
 
 // One of the categories the Library's recordings (or the trash's) were in. A Library without any, as with services that
-// have none, has no such filter.
+// have none, has no such filter: it is the last one and waits until they are known, so nothing beside it moves.
 function CategoryFilter({ trash, value, onChange }: { trash: boolean; value: string; onChange: (category: string) => void }) {
   const { t, lang } = useT();
-  const [names, setNames] = useState<string[] | null>(null); // null until they are known
+  const [names, setNames] = useState<string[]>([]);
   const load = useCallback(
     async (current: () => boolean) => {
       const names = await api<string[]>(`/categories${trash ? "?trashed=true" : ""}`);
@@ -87,10 +87,9 @@ function CategoryFilter({ trash, value, onChange }: { trash: boolean; value: str
     [trash, lang],
   );
   useLive(load, ["history"]);
-  if (names?.length === 0 && !value) return null;
+  if (names.length === 0 && !value) return null;
   // the address may name one that no recording here has (any more): the field still says what the list was asked for
-  const known = names ?? [];
-  const pickable = value && !known.includes(value) ? [value, ...known] : known;
+  const pickable = value && !names.includes(value) ? [value, ...names] : names;
   return <Filter label={t("Category")} value={value} options={[["", t("All categories")], ...pickable.map((name): [string, string] => [name, name])]} onChange={onChange} />;
 }
 
@@ -272,8 +271,8 @@ function Library() {
               </button>
               <StatusFilter shown={status} onChange={(shown) => setQuery({ status: statusParam(shown) })} />
               <WatchedFilter value={watching} onChange={(next) => setQuery({ watched: next })} />
-              <CategoryFilter trash={trash} value={category} onChange={(next) => setQuery({ category: next })} />
               {!trash && <ServiceFilter services={all} off={hidden ?? []} onChange={setHidden} />}
+              <CategoryFilter trash={trash} value={category} onChange={(next) => setQuery({ category: next })} />
             </FilterBar>
             <button type="button" aria-pressed={trash} className={button.secondary} onClick={() => setQuery({ trash: trash ? null : "true" })}>
               <TrashIcon />
