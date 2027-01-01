@@ -55,6 +55,7 @@ import {
   Volume,
 } from "./player-bar";
 import { useShell } from "./shell";
+import { SleepLeft, type SleepProps, SleepSetting, type SleepTimer, useSleepTimer } from "./sleep-timer";
 import { chapterAt, SeekBar, usePreviewSheets } from "./timeline";
 import { checkbox, copyText, Dialog, DialogClose, Kbd, link, menuItem } from "./ui";
 
@@ -98,8 +99,10 @@ export function Player({
   onEnded,
   onError,
   onLiveFailed,
+  sleep,
+  onSleep,
   className,
-}: {
+}: SleepProps & {
   h: HistoryDetail | ShareInfo;
   from: string; // the recording's or the share link's path in the API
   version?: string; // of a saved file: a trim or split replaces it under the same address, which the browser may have kept
@@ -192,6 +195,15 @@ export function Player({
   // a device can't reach this computer's own address (`castable` is set in the browser only, so `location` is there)
   const nearby = castable && reachable(location.hostname);
   const castLabel = nearby ? t("Play on another device") : t("Open Tapedeck by its network address to play on another device");
+  const sleepTimer = useSleepTimer({ sleep, onSleep }, h.chapters, time, prefs.speed, () => {
+    const video = videoRef.current;
+    if (!video || video.readyState === HTMLMediaElement.HAVE_NOTHING) return false;
+    if (!video.paused) {
+      video.pause();
+      bar.setFlash({ side: 0, text: t("Paused by the sleep timer"), ms: 4000 });
+    }
+    return true;
+  });
   const closeMenu = () => document.getElementById(menuId)?.hidePopover();
 
   // the element's own time: the rendered one lags behind a seek that just happened
@@ -475,7 +487,7 @@ export function Player({
           bar.onPause();
           onPaused?.(true);
         }}
-        onEnded={onEnded}
+        onEnded={() => sleepTimer.ended() || onEnded?.()}
         onTimeUpdate={(e) => {
           const video = e.currentTarget;
           // without a source it is at 0, which says nothing of where it was: hls.js took its own away
@@ -487,6 +499,7 @@ export function Player({
           setTime(video.currentTime);
           onPosition(video.currentTime);
           update(video);
+          sleepTimer.follow(video.currentTime, video.seeking);
           if (live && prefs.speed === 1) video.playbackRate = atEdge ? liveRate(behind(video), liveTarget.current, video.playbackRate) : 1;
           const settled = liveTargetSettled(liveTarget.current, e.timeStamp - settledAt.current);
           if (atEdge && settled !== liveTarget.current) {
@@ -521,7 +534,10 @@ export function Player({
           bar.setWaiting(false);
           playingSince.current = e.timeStamp;
         }}
-        onSeeking={(e) => (last.current = e.currentTarget.currentTime)}
+        onSeeking={(e) => {
+          last.current = e.currentTarget.currentTime;
+          sleepTimer.follow(last.current, true);
+        }}
         onSeeked={() => bar.setWaiting(false)}
         onCanPlay={() => {
           bar.setWaiting(false);
@@ -615,6 +631,7 @@ export function Player({
             )}
             {chapter && <span className="truncate text-xs text-fg @max-[640px]:hidden">· {chapter.title}</span>}
           </TimeLine>
+          <SleepLeft timer={sleepTimer} />
           <span className="flex-1" />
           {live && (
             <button
@@ -641,6 +658,7 @@ export function Player({
           >
             <SettingsMenu
               bar={bar}
+              sleepTimer={sleepTimer}
               transcript={transcript}
               live={live}
               onStart={() => seekTo(range.from)}
@@ -910,6 +928,7 @@ function keyName(key: string, t: T) {
 
 function SettingsMenu({
   bar,
+  sleepTimer,
   transcript,
   live,
   onStart,
@@ -919,6 +938,7 @@ function SettingsMenu({
   close,
 }: {
   bar: Bar;
+  sleepTimer: SleepTimer;
   transcript: "ready" | "making" | null;
   live: boolean;
   onStart: () => void;
@@ -932,6 +952,7 @@ function SettingsMenu({
   return (
     <>
       <SpeedSetting bar={bar} />
+      <SleepSetting timer={sleepTimer} />
       {transcript === "ready" && <SubtitleSettings bar={bar} />}
       {transcript === "making" && <p className="border-t border-border px-3 py-2 text-sm text-muted">{t("Transcript not ready yet")}</p>}
       {(live || download || mpv) && (

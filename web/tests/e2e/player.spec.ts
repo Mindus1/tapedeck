@@ -5,6 +5,13 @@ import {
   showTab, test,
 } from "./fixtures";
 
+// what the settings menu has for falling asleep, opened
+async function sleepTimer(page: Page) {
+  const timer = page.getByRole("radiogroup", { name: "Sleep timer" });
+  if (!(await timer.isVisible())) await page.locator("[data-player]").getByRole("button", { name: "Settings", exact: true }).click();
+  return timer;
+}
+
 test("a gap on the seek bar says its kind and whole length, and one filled in leaves the played part in view", async ({ page }) => {
   const id = seedRecording({ title: "Seek gap source" });
   // the first minute of the test video's 150 s was filled in from the VOD; at 2:00 a long cut that wasn't
@@ -90,7 +97,7 @@ test("the player's buttons fit on a phone, the jump buttons making way on a smal
   }
 });
 
-test("the player's time stays clear of its buttons on a phone and a tablet, the cast button and subtitles included", async ({ page }) => {
+test("the player's time stays clear of its buttons on a phone and a tablet, the cast button, subtitles and the sleep timer included", async ({ page }) => {
   await castDevice(page);
   const id = seedRecording({ title: "Crowded bar" });
   const chapters = [{ start: 0, title: "Just Chatting" }, { start: 3600, title: "Elden Ring" }];
@@ -104,7 +111,10 @@ test("the player's time stays clear of its buttons on a phone and a tablet, the 
     const controls = page.locator("[data-controls]");
     await expect(controls.getByRole("button", { name: /another device/ })).toBeVisible();
     await expect(controls.getByText("0:00 / 12:34:56")).toBeVisible();
-    const boxes = await controls.locator("button:visible, p > span").evaluateAll((all) => all.map((el) => el.getBoundingClientRect().toJSON() as DOMRect).filter((b) => b.width > 0));
+    await (await sleepTimer(page)).getByRole("radio", { name: "60 min" }).click();
+    await page.keyboard.press("Escape");
+    // the play button's shape in the middle too, which the time of a long recording comes close to
+    const boxes = await page.locator('[data-controls] button:visible, [data-controls] p > span, [data-controls] [title="Sleep timer"], [data-player] > span[aria-hidden]').evaluateAll((all) => all.map((el) => el.getBoundingClientRect().toJSON() as DOMRect).filter((b) => b.width > 0));
     expect(boxes.length).toBeGreaterThan(7); // the jump buttons make way at 375, Theater mode shows
     for (const [i, a] of boxes.entries()) {
       expect(a.right).toBeLessThanOrEqual(width - 16);
@@ -542,6 +552,118 @@ test("a recording whose file isn't there says so, and offers nothing that needs 
   const player = page.locator("[data-player]");
   await expect(player.getByText("The video file isn't there. The drive it's on may not be connected.")).toBeVisible();
   await expect(player.getByRole("link", { name: "Download" })).toHaveCount(0);
+});
+
+test("the sleep timer pauses after its minutes, also in the player that takes over, and keeps the exact position", async ({ page }) => {
+  const id = seedRecording({ title: "Fallen asleep to" });
+  const kept: number[] = [];
+  await page.route(`**/api/history/${id}/progress`, (route) => (kept.push(route.request().postDataJSON().position), route.fulfill({ status: 204 })));
+  let moved = {};
+  await recordingAs(page, id, () => moved);
+  await page.clock.install();
+  const { video, at, seek } = await openPlayer(page, id);
+  const paused = () => video.evaluate((v: HTMLVideoElement) => v.paused);
+  const left = page.locator("[data-controls]").getByTitle("Sleep timer");
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  const timer = await sleepTimer(page);
+  await expect(timer.getByRole("radio", { name: "Off" })).toBeChecked();
+  // without chapters there is none to stop after
+  await expect(timer.getByRole("radio")).toHaveText(["Off", "15 min", "30 min", "60 min"]);
+  await expect(left).toBeHidden();
+  await timer.getByRole("radio", { name: "15 min" }).click();
+  await expect(left).toHaveText(/1[45]:\d\d$/);
+
+  await video.evaluate((v) => (v.dataset.old = "1"));
+  moved = { file: "/archive/asleep.mp4" };
+  await page.request.put(`/api/history/${id}/star`, { data: { starred: true } });
+  await expect(page.locator("video[data-old]")).toHaveCount(0);
+  await expect.poll(paused).toBe(false);
+  await page.clock.fastForward("14:00");
+  await expect(left).toHaveText(/\D0:\d\d$/);
+  expect(await paused()).toBe(false);
+
+  // between two of the positions kept every 10 s
+  await seek(52);
+  await expect.poll(at).toBeGreaterThan(52.5);
+  await page.clock.fastForward("01:00");
+  await expect.poll(paused).toBe(true);
+  await expect(page.locator("[data-player]").getByText("Paused by the sleep timer")).toBeVisible();
+  await expect(left).toBeHidden();
+  const stopped = await at();
+  await expect.poll(() => kept.at(-1)).toBeCloseTo(stopped, 1);
+  // once: played again, it goes on
+  await expect((await sleepTimer(page)).getByRole("radio", { name: "Off" })).toBeChecked();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("k");
+  await page.clock.fastForward("16:00");
+  await expect.poll(at).toBeGreaterThan(stopped + 0.5);
+  expect(await paused()).toBe(false);
+});
+
+test("the sleep timer pauses at the end of the chapter that is playing then, not on a jump into another one", async ({ page }) => {
+  const id = seedRecording({ title: "Asleep by chapter" });
+  const chapters = [{ start: 0, end: 60, title: "Just Chatting" }, { start: 60, end: 120, title: "Elden Ring" }, { start: 120, end: 150, title: "Outro" }];
+  await recordingAs(page, id, { chapters });
+  const { video, at, seek } = await openPlayer(page, id);
+  const paused = () => video.evaluate((v: HTMLVideoElement) => v.paused);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await (await sleepTimer(page)).getByRole("radio", { name: "End of chapter" }).click();
+  await expect(page.locator("[data-controls]").getByTitle("Sleep timer")).toHaveText(/(1:00|0:5\d)$/);
+  await page.keyboard.press("Escape");
+  await seek(100);
+  await expect.poll(at).toBeGreaterThan(100.5);
+  expect(await paused()).toBe(false);
+  await seek(119);
+  await expect.poll(paused).toBe(true);
+  expect(await at()).toBeGreaterThanOrEqual(120);
+  expect(await at()).toBeLessThan(121);
+  await expect(page.locator("[data-controls]").getByTitle("Sleep timer")).toBeHidden();
+});
+
+test("the sleep timer waits for a player that is still loading, and pauses it once it plays", async ({ page }) => {
+  const id = seedRecording({ title: "Asleep while loading" });
+  let moved = {};
+  await recordingAs(page, id, () => moved);
+  await page.clock.install();
+  const { video, at, seek } = await openPlayer(page, id);
+  await seek(50);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await (await sleepTimer(page)).getByRole("radio", { name: "15 min" }).click();
+  await page.keyboard.press("Escape");
+  await expect.poll(at).toBeGreaterThan(50.5);
+  const held = Promise.withResolvers<void>();
+  await page.route(`**/api/history/${id}/media*`, async (route) => {
+    await held.promise;
+    await route.fallback();
+  });
+  await video.evaluate((v) => (v.dataset.old = "1"));
+  moved = { file: "/archive/loading.mp4" };
+  await page.request.put(`/api/history/${id}/star`, { data: { starred: true } });
+  await expect(page.locator("video[data-old]")).toHaveCount(0);
+  await page.clock.fastForward("15:00");
+  held.resolve();
+  await expect(page.locator("[data-player]").getByText("Paused by the sleep timer")).toBeVisible();
+  expect(await video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+});
+
+test("chapters that move while a recording plays don't count as the sleep timer's end of chapter", async ({ page }) => {
+  const id = seedRecording({ title: "Asleep while chapters move" });
+  const split = (at: number) => ({ chapters: [{ start: 0, end: at, title: "Just Chatting" }, { start: at, end: 150, title: "Elden Ring" }] });
+  let now = split(60);
+  await recordingAs(page, id, () => now);
+  const { video, at, seek } = await openPlayer(page, id);
+  await seek(70);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await (await sleepTimer(page)).getByRole("radio", { name: "End of chapter" }).click();
+  await page.keyboard.press("Escape");
+  await expect.poll(at).toBeGreaterThan(70.5);
+  // a gap before it is filled in
+  now = split(100);
+  await page.request.put(`/api/history/${id}/star`, { data: { starred: true } });
+  await expect(page.locator("[data-controls]").getByText("· Just Chatting")).toBeVisible();
+  const moved = await at();
+  await expect.poll(at).toBeGreaterThan(moved + 1);
+  expect(await video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(false);
 });
 
 test("a recording whose file moves plays on where it was, in fullscreen too", async ({ page }) => {
