@@ -3,7 +3,8 @@ import { serverText } from "../_lib/format";
 import { useT } from "../_lib/i18n";
 import { kept, toggled } from "../_lib/selection";
 import { useActions } from "./actions";
-import { Bar, button, checkbox, ConfirmButton, ProgressText, reveal, touch } from "./ui";
+import { CheckIcon } from "./icons";
+import { Bar, button, checkbox, ConfirmButton, overlay, ProgressText, reveal, touch } from "./ui";
 
 // What an item's checkbox needs from the list's selection (`useSelection().box`).
 export type Selectable = { checked: boolean; active: boolean; onToggle: (range: boolean) => void };
@@ -46,8 +47,16 @@ export function useSelection<K>(shown: readonly K[]) {
   };
 }
 
-// An item's checkbox: shown on hover or focus, while something is picked, and always where there is no hover.
-export function SelectBox({ checked, label, active, onToggle, className = "" }: Selectable & { label: string; className?: string }) {
+// An item's checkbox: shown on hover or focus, while something is picked, and always where there is no hover. `onPicture`
+// draws it as a chip like those beside it there, with a faint check until it is ticked.
+export function SelectBox({
+  checked,
+  label,
+  active,
+  onToggle,
+  onPicture,
+  className = "",
+}: Selectable & { label: string; onPicture?: boolean; className?: string }) {
   return (
     // a label, so a tap beside the box (and on a touch screen, around it) still ticks it
     <label className={`flex shrink-0 items-center justify-center transition-opacity ${touch} ${active || checked ? "" : reveal} ${className}`}>
@@ -59,8 +68,10 @@ export function SelectBox({ checked, label, active, onToggle, className = "" }: 
         checked={checked}
         onMouseDown={(e) => e.shiftKey && e.preventDefault()}
         onChange={(e) => onToggle((e.nativeEvent as MouseEvent).shiftKey)}
-        className={checkbox}
+        // high contrast drops the fills that tell ticked from not: there it is the system's own
+        className={onPicture ? `peer size-5 appearance-none rounded-md ${overlay} checked:bg-accent forced-colors:appearance-auto` : checkbox}
       />
+      {onPicture && <CheckIcon className="pointer-events-none absolute text-white/60 peer-checked:text-white peer-hover:text-white forced-colors:hidden" />}
     </label>
   );
 }
