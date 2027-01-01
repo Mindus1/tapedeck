@@ -232,7 +232,7 @@ function Library() {
               {!trash && <ServiceFilter services={all} off={hidden ?? []} onChange={setHidden} />}
             </FilterBar>
             {/* on a phone, closer and narrower: five of them fit beside the title */}
-            <div className="flex flex-wrap justify-end gap-3 max-sm:gap-1 max-sm:*:px-2.5">
+            <div className="flex flex-wrap justify-end gap-3 max-sm:gap-1 max-sm:*:px-2">
               <button type="button" aria-pressed={trash} className={button.secondary} onClick={() => setQuery({ trash: trash ? null : "true" })}>
                 <TrashIcon />
                 <span className="max-sm:sr-only">{t("Trash")}</span>
