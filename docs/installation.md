@@ -15,12 +15,21 @@ Docker is recommended. The image includes the exact Streamlink, yt-dlp and ffmpe
 ## Docker Compose
 
 ```bash
-git clone https://github.com/ferrichrome/tapedeck.git
+mkdir tapedeck
 cd tapedeck
+curl -fsSLO https://raw.githubusercontent.com/ferrichrome/tapedeck/main/compose.yaml
 docker compose up -d
 ```
 
-This pulls the prebuilt image `ghcr.io/ferrichrome/tapedeck:latest` (the latest release, for amd64 and arm64). To build from source instead, run `docker compose up -d --build`; that's the way on an x86 CPU without AVX2 (from before about 2013) if you want local transcripts, since the prebuilt whisper.cpp needs it.
+`compose.yaml` is the only file you need. It pulls the prebuilt image `ghcr.io/ferrichrome/tapedeck:latest` (the latest release, for amd64 and arm64), and `config` and `recordings` are created beside it. In Windows PowerShell, write `curl.exe` instead of `curl`.
+
+**Build it yourself:** only this needs the whole repository. It's the way on an x86 CPU without AVX2 (from before about 2013) if you want local transcripts, since the prebuilt whisper.cpp needs it.
+
+```bash
+git clone https://github.com/ferrichrome/tapedeck.git
+cd tapedeck
+docker compose up -d --build
+```
 
 Open **http://localhost:8080** (or `http://<server-ip>:8080` from another device) and follow **Get started**: enter your Twitch credentials, then record a channel.
 

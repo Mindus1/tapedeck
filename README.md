@@ -61,12 +61,13 @@ Recordings are saved as MP4 with chapters and chat, and play right in the browse
 ## Quick start
 
 ```bash
-git clone https://github.com/ferrichrome/tapedeck.git
+mkdir tapedeck
 cd tapedeck
+curl -fsSLO https://raw.githubusercontent.com/ferrichrome/tapedeck/main/compose.yaml
 docker compose up -d
 ```
 
-This pulls the prebuilt image `ghcr.io/ferrichrome/tapedeck:latest` (the latest release, for amd64 and arm64). To build it yourself, run `docker compose up -d --build`.
+`compose.yaml` is the only file you need. It pulls the prebuilt image `ghcr.io/ferrichrome/tapedeck:latest` (the latest release, for amd64 and arm64), and `config` and `recordings` are created beside it. In Windows PowerShell, write `curl.exe` instead of `curl`. To build Tapedeck yourself, [clone the repository](docs/installation.md#docker-compose).
 
 Open **http://localhost:8080** (or `http://<server-ip>:8080` from another device) and follow **Get started**: enter your Twitch credentials (see below; YouTube needs none), then record a channel.
 

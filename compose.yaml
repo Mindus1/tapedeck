@@ -1,7 +1,7 @@
 services:
   tapedeck:
     image: ghcr.io/ferrichrome/tapedeck:latest  # the latest release, for amd64 and arm64
-    build: .                              # `docker compose up -d --build` builds it from source instead
+    build: .                              # only in a clone: `docker compose up -d --build` builds it from source
     restart: unless-stopped
     environment:
       TZ: ${TZ:-UTC}                      # timezone for recording filenames
