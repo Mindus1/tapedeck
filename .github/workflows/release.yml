@@ -68,8 +68,10 @@ jobs:
       # to sign where the image came from
       id-token: write
       attestations: write
+    outputs:
+      tags: ${{ steps.meta.outputs.tags }}
     env:
-      IMAGE: ghcr.io/mindus1/tapedeck
+      IMAGE: ghcr.io/ferrichrome/tapedeck
       TAG: ${{ needs.release-please.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,6 +127,29 @@ jobs:
         with:
           name: provenance
           path: ${{ steps.attest.outputs.bundle-path }}
+
+  # Whoever installed Tapedeck before it moved to ferrichrome has the old address in their compose.yaml, and updates come
+  # from there. Nothing waits for this job: a release goes out without it, and it can be run again.
+  old-address:
+    name: Publish image at its old address
+    needs: image
+    if: ${{ !cancelled() && needs.image.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: Mindus1
+          # that package belongs to the account, so the workflow's own token can't write to it
+          password: ${{ secrets.OLD_IMAGE_TOKEN }}
+      - env:
+          TAGS: ${{ needs.image.outputs.tags }}
+        run: |
+          for tag in $TAGS; do
+            docker buildx imagetools create --tag "ghcr.io/mindus1/tapedeck:${tag##*:}" "$tag"
+          done
 
   publish:
     name: Publish release

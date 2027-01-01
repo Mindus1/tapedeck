@@ -15,12 +15,12 @@ Docker is recommended. The image includes the exact Streamlink, yt-dlp and ffmpe
 ## Docker Compose
 
 ```bash
-git clone https://github.com/Mindus1/tapedeck.git
+git clone https://github.com/ferrichrome/tapedeck.git
 cd tapedeck
 docker compose up -d
 ```
 
-This pulls the prebuilt image `ghcr.io/mindus1/tapedeck:latest` (the latest release, for amd64 and arm64). To build from source instead, run `docker compose up -d --build`; that's the way on an x86 CPU without AVX2 (from before about 2013) if you want local transcripts, since the prebuilt whisper.cpp needs it.
+This pulls the prebuilt image `ghcr.io/ferrichrome/tapedeck:latest` (the latest release, for amd64 and arm64). To build from source instead, run `docker compose up -d --build`; that's the way on an x86 CPU without AVX2 (from before about 2013) if you want local transcripts, since the prebuilt whisper.cpp needs it.
 
 Open **http://localhost:8080** (or `http://<server-ip>:8080` from another device) and follow **Get started**: enter your Twitch credentials, then record a channel.
 
@@ -87,7 +87,7 @@ Coolify builds the same `Dockerfile`:
 A progress bar follows the setup, then the installer runs in the terminal. In the Proxmox host's shell, as root:
 
 ```bash
-wget https://raw.githubusercontent.com/Mindus1/tapedeck/main/proxmox/create-lxc.sh
+wget https://raw.githubusercontent.com/ferrichrome/tapedeck/main/proxmox/create-lxc.sh
 bash create-lxc.sh
 ```
 
@@ -110,7 +110,7 @@ Environment variables replace the defaults: `CTID`, `CT_HOSTNAME`, `BRIDGE`, `IP
 **Linux (systemd):** needs git, Rust 1.89+ installed with [rustup](https://rustup.rs) (distribution packages are usually too old), Node.js with pnpm 10 or newer, Python 3.11 or newer with `venv` (`python3-venv` on Debian/Ubuntu), ffmpeg, curl and sudo. `install.sh` installs Streamlink and yt-dlp into `venv/` itself, in the versions the Docker image has.
 
 ```bash
-git clone https://github.com/Mindus1/tapedeck.git ~/tapedeck
+git clone https://github.com/ferrichrome/tapedeck.git ~/tapedeck
 cd ~/tapedeck
 ./install.sh
 ```
@@ -141,7 +141,7 @@ Other changes go into `/etc/systemd/system/tapedeck.service`; apply them with `s
 Install Rust 1.89+ with [rustup](https://rustup.rs) (`winget install Rustlang.Rustup`), Node.js with pnpm 10 or newer, Streamlink with the [Windows installer](https://streamlink.github.io/install.html#windows), yt-dlp for past YouTube streams and other sites (`winget install yt-dlp`) and ffmpeg (for example `winget install ffmpeg`). Then build and run from PowerShell:
 
 ```powershell
-git clone https://github.com/Mindus1/tapedeck.git C:\tapedeck
+git clone https://github.com/ferrichrome/tapedeck.git C:\tapedeck
 cd C:\tapedeck; git checkout v0.2.0   # the latest release, see the releases page
 cd web; pnpm install; pnpm build
 cd ..\backend; cargo build --release

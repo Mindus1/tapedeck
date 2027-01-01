@@ -194,7 +194,7 @@ test("the name on a share page leads to Tapedeck's website, in a tab of its own"
   const stranger = await visitor.newPage();
   await stranger.goto(`/share#${await shareToken(page, id)}`);
   const name = stranger.getByRole("link", { name: "Tapedeck" });
-  await expect(name).toHaveAttribute("href", "https://mindus1.github.io/tapedeck/");
+  await expect(name).toHaveAttribute("href", "https://ferrichrome.github.io/tapedeck/");
   // the video goes on
   await expect(name).toHaveAttribute("target", "_blank");
 });

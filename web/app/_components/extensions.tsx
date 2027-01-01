@@ -10,7 +10,7 @@ import { useShell } from "./shell";
 import { useSettingsDraft } from "./settings-draft";
 import { ActionButton, badge, button, Card, ConfirmButton, CopyButton, ExternalLink, field, inset, link, Notice, Row, rows, Skeleton, SubmitButton, Toggle, useSubmit } from "./ui";
 
-const GUIDE = "https://github.com/Mindus1/tapedeck/blob/main/docs/extensions.md";
+const GUIDE = "https://github.com/ferrichrome/tapedeck/blob/main/docs/extensions.md";
 
 // What a catalog has, on the list or not
 const look = (address: string) => api<Shelf>("/extensions/available", "POST", { address });

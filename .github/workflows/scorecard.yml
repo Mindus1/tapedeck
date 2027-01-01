@@ -1,5 +1,5 @@
 # OpenSSF Scorecard rates how safely the repository is run. The result is behind the badge in the README:
-# https://scorecard.dev/viewer/?uri=github.com/Mindus1/tapedeck
+# https://scorecard.dev/viewer/?uri=github.com/ferrichrome/tapedeck
 name: Scorecard
 
 on:

@@ -7,6 +7,11 @@ latest_release() { git tag --list 'v*' --sort=-v:refname | grep -xE 'v[0-9]+\.[0
 # branch follows it, and any other goes to the latest release, as does a new clone, which starts on main.
 switch_version() {
   before=$(git rev-parse --short HEAD)
+  # an install from before Tapedeck moved still has its old address
+  case $(git remote get-url origin) in
+    https://github.com/Mindus1/tapedeck | https://github.com/Mindus1/tapedeck.git)
+      git remote set-url origin https://github.com/ferrichrome/tapedeck.git ;;
+  esac
   run "Fetching updates" git fetch --prune --tags origin
   version=${2:-} branch=$(git branch --show-current)
   case $1/$branch in */ | Installing/main) version=${version:-$(latest_release)} ;; esac

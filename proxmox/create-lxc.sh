@@ -66,7 +66,7 @@ RECORDINGS=${RECORDINGS:-}
 if [ -e /dev/dri/renderD128 ]; then GPU=${GPU:-yes}; else GPU=${GPU:-no}; fi
 TIMEZONE=${TIMEZONE:-host}
 TEMPLATE_STORAGE=${TEMPLATE_STORAGE:-local}
-REPO=${REPO:-https://github.com/Mindus1/tapedeck.git}
+REPO=${REPO:-https://github.com/ferrichrome/tapedeck.git}
 
 # Checks set why when the prompt doesn't already explain what is wrong.
 is_number() { [[ $1 =~ ^[1-9][0-9]*$ ]]; }

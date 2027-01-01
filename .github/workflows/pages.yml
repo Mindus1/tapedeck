@@ -1,4 +1,4 @@
-# Puts the website (site/public) on GitHub Pages: https://mindus1.github.io/tapedeck/
+# Puts the website (site/public) on GitHub Pages: https://ferrichrome.github.io/tapedeck/
 # The files go there as they are, nothing is built. Pages has to be on, with "GitHub Actions" as its source.
 name: Website
 

@@ -2,7 +2,7 @@
 
 Bug reports, ideas, documentation and code are all welcome.
 
-- **Something doesn't work, or you have an idea:** [open an issue](https://github.com/Mindus1/tapedeck/issues/new/choose). The forms ask for what's needed to help.
+- **Something doesn't work, or you have an idea:** [open an issue](https://github.com/ferrichrome/tapedeck/issues/new/choose). The forms ask for what's needed to help.
 - **A security problem:** report it privately, see [SECURITY.md](SECURITY.md).
 - **Another service:** [write an extension](docs/extensions.md). It needs no change to Tapedeck, and you publish it yourself.
 - **A larger change to Tapedeck:** open an issue first, so the direction is clear before you put work into it.
@@ -13,7 +13,7 @@ Everyone here follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 [Development](docs/development.md) has what to install, how to run Tapedeck from source and how to test it. [How it works](docs/architecture.md) explains the recording pipeline, and [Design system](docs/design.md) the UI.
 
-Tapedeck follows [Furēmu](https://github.com/Mindus1/furemu), the design system and handbook it shares with its siblings, as it is on GitHub now. [Its rules in short](https://github.com/Mindus1/furemu/blob/main/RULES.md) are worth reading first, for people and for agents. A check in every pull request compares the two and says how to take over what has changed.
+Tapedeck follows [Furēmu](https://github.com/ferrichrome/furemu), the design system and handbook it shares with its siblings, as it is on GitHub now. [Its rules in short](https://github.com/ferrichrome/furemu/blob/main/RULES.md) are worth reading first, for people and for agents. A check in every pull request compares the two and says how to take over what has changed.
 
 ## Pull requests
 

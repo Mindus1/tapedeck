@@ -559,4 +559,4 @@ Whatever your program sends is checked like any other input from outside, and it
 
 A search by name, lists of past streams, filling gaps from them, and importing followed channels are for the built-in services only. A service without them works fine: Tapedeck leaves out what it can't do.
 
-If your service needs one of them, or something here is unclear, [open an issue](https://github.com/Mindus1/tapedeck/issues/new/choose).
+If your service needs one of them, or something here is unclear, [open an issue](https://github.com/ferrichrome/tapedeck/issues/new/choose).

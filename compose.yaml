@@ -1,6 +1,6 @@
 services:
   tapedeck:
-    image: ghcr.io/mindus1/tapedeck:latest  # the latest release, for amd64 and arm64
+    image: ghcr.io/ferrichrome/tapedeck:latest  # the latest release, for amd64 and arm64
     build: .                              # `docker compose up -d --build` builds it from source instead
     restart: unless-stopped
     environment:

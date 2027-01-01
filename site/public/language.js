@@ -63,7 +63,7 @@
     other: "Andere Seiten",
     o1: "Einen Link, den Streamlink oder yt-dlp öffnen kann",
     o2: "Nimmt ab diesem Moment auf",
-    ext: 'Weitere Dienste kannst du mit <a href="https://github.com/Mindus1/tapedeck/blob/main/docs/extensions.md">Erweiterungen</a> ergänzen.',
+    ext: 'Weitere Dienste kannst du mit <a href="https://github.com/ferrichrome/tapedeck/blob/main/docs/extensions.md">Erweiterungen</a> ergänzen.',
     phone: "Ein Handy mit zwei Mitteilungen von Tapedeck: harborlight ist live, und die Aufnahme ist gespeichert",
     date: "Mittwoch, 13. Januar",
     n1: "<strong>Gespeichert</strong>Nachts über die Bucht, 4 Std. 21 Min., 6,6 GB",
