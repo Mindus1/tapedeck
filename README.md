@@ -7,16 +7,16 @@
 Add a channel, choose a quality, and Tapedeck captures the next stream or every future one.
 Recordings are saved as MP4 with chapters and chat, and play right in the browser.
 
-**[Website](https://mindus1.github.io/tapedeck/)**
+**[Website](https://ferrichrome.github.io/tapedeck/)**
 
 ![Rust](https://img.shields.io/badge/backend-Rust%20%2B%20axum-b7410e?logo=rust&logoColor=white)
 ![Next.js](https://img.shields.io/badge/frontend-Next.js%2016-000000?logo=nextdotjs&logoColor=white)
 ![SQLite](https://img.shields.io/badge/storage-SQLite-003b57?logo=sqlite&logoColor=white)
 ![Streamlink](https://img.shields.io/badge/powered%20by-Streamlink-6441a5?logo=twitch&logoColor=white)
 ![Docker](https://img.shields.io/badge/deploy-Docker-2496ed?logo=docker&logoColor=white)
-[![CI](https://img.shields.io/github/actions/workflow/status/Mindus1/tapedeck/release.yml?branch=main&label=CI)](https://github.com/Mindus1/tapedeck/actions/workflows/release.yml)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Mindus1/tapedeck/badge)](https://scorecard.dev/viewer/?uri=github.com/Mindus1/tapedeck)
-[![Latest release](https://img.shields.io/github/v/release/Mindus1/tapedeck?label=release)](https://github.com/Mindus1/tapedeck/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/ferrichrome/tapedeck/release.yml?branch=main&label=CI)](https://github.com/ferrichrome/tapedeck/actions/workflows/release.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ferrichrome/tapedeck/badge)](https://scorecard.dev/viewer/?uri=github.com/ferrichrome/tapedeck)
+[![Latest release](https://img.shields.io/github/v/release/ferrichrome/tapedeck?label=release)](https://github.com/ferrichrome/tapedeck/releases/latest)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/library-dark.webp">
@@ -61,12 +61,12 @@ Recordings are saved as MP4 with chapters and chat, and play right in the browse
 ## Quick start
 
 ```bash
-git clone https://github.com/Mindus1/tapedeck.git
+git clone https://github.com/ferrichrome/tapedeck.git
 cd tapedeck
 docker compose up -d
 ```
 
-This pulls the prebuilt image `ghcr.io/mindus1/tapedeck:latest` (the latest release, for amd64 and arm64). To build it yourself, run `docker compose up -d --build`.
+This pulls the prebuilt image `ghcr.io/ferrichrome/tapedeck:latest` (the latest release, for amd64 and arm64). To build it yourself, run `docker compose up -d --build`.
 
 Open **http://localhost:8080** (or `http://<server-ip>:8080` from another device) and follow **Get started**: enter your Twitch credentials (see below; YouTube needs none), then record a channel.
 
@@ -123,7 +123,7 @@ Without a secret (a *Public* client), connect your Twitch account under **Settin
 
 ## Contributing
 
-Found a bug or have an idea? [Open an issue](https://github.com/Mindus1/tapedeck/issues/new/choose); the forms ask for what's needed to help. Report security problems privately as described in [SECURITY.md](SECURITY.md). To add a service, [write an extension](docs/extensions.md): it needs no change to Tapedeck. To work on Tapedeck itself, start with [CONTRIBUTING.md](CONTRIBUTING.md).
+Found a bug or have an idea? [Open an issue](https://github.com/ferrichrome/tapedeck/issues/new/choose); the forms ask for what's needed to help. Report security problems privately as described in [SECURITY.md](SECURITY.md). To add a service, [write an extension](docs/extensions.md): it needs no change to Tapedeck. To work on Tapedeck itself, start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

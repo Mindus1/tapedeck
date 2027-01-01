@@ -4,7 +4,7 @@ labels: ["installation", "needs triage"]
 body:
   - type: markdown
     attributes:
-      value: The [installation guide](https://github.com/Mindus1/tapedeck/blob/main/docs/installation.md) and [troubleshooting](https://github.com/Mindus1/tapedeck/blob/main/docs/troubleshooting.md) cover the common cases.
+      value: The [installation guide](https://github.com/ferrichrome/tapedeck/blob/main/docs/installation.md) and [troubleshooting](https://github.com/ferrichrome/tapedeck/blob/main/docs/troubleshooting.md) cover the common cases.
   - type: dropdown
     id: method
     attributes:

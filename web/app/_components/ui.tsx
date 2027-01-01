@@ -721,7 +721,7 @@ export function ChannelLink({ login, name }: { login: string; name: string }) {
   );
 }
 
-export const WEBSITE = "https://mindus1.github.io/tapedeck/";
+export const WEBSITE = "https://ferrichrome.github.io/tapedeck/";
 
 export function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
   return (

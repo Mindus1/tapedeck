@@ -25,7 +25,7 @@ To try a production-like setup without Docker, run `pnpm build` in `web/`, then 
 
 ## Website
 
-`site/public/` is the website at https://mindus1.github.io/tapedeck/: plain HTML, CSS and JavaScript without a build step. A merge that changes it puts it online. To look at it, run `python3 -m http.server -d site/public`.
+`site/public/` is the website at https://ferrichrome.github.io/tapedeck/: plain HTML, CSS and JavaScript without a build step. A merge that changes it puts it online. To look at it, run `python3 -m http.server -d site/public`.
 
 - The English text is in `index.html`, the German in `language.js`, under the key that the element has in `data-t` (its content) or `data-ta` (its `aria-label`). What the scripts write has both languages side by side in `script.js`. `node site/check.mjs` finds missing German and missing files.
 - `scene.js` draws the bay with WebGL. `node site/stills.mjs` makes the pictures in `assets/` from it, and is run again after a change to the scene. It takes Chromium from `web/`, as the browser tests do.
@@ -71,7 +71,7 @@ Everything runs on GitHub's own runners. The workflows are in `.github/workflows
 | `release.yml` | `main` | Runs `ci.yml` again, keeps the release pull request up to date, publishes the image and the release |
 | `fuzz.yml` | once a week | Feeds the parsers of everything that comes from outside with random changes of real answers, 15 minutes each |
 | `pinned-versions.yml` | once a week | Opens a pull request for a new version of what Dependabot can't see |
-| `scorecard.yml` | `main`, once a week | Rates the repository with [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/Mindus1/tapedeck) |
+| `scorecard.yml` | `main`, once a week | Rates the repository with [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/ferrichrome/tapedeck) |
 
 The jobs run side by side, and a change to documentation or the website alone skips those that build or test the code. **CI passed** sums them up. Builds are cached on `main`, and pull requests start from there. When a browser test fails, the run keeps Playwright's report with traces as an artifact.
 
@@ -100,8 +100,10 @@ The people who use Tapedeck get an update with the next release.
 The image carries an SBOM and signed provenance, so anyone can check that this repository's workflow built it (the release has the provenance as a file, too):
 
 ```bash
-gh attestation verify oci://ghcr.io/mindus1/tapedeck:latest --repo Mindus1/tapedeck
+gh attestation verify oci://ghcr.io/ferrichrome/tapedeck:latest --repo ferrichrome/tapedeck
 ```
+
+Tapedeck moved from `Mindus1/tapedeck` to `ferrichrome/tapedeck` in January 2027. Images from before are signed for `--repo Mindus1/tapedeck`. Installs from before the move still pull `ghcr.io/mindus1/tapedeck`, so `release.yml` copies every new image there.
 
 ## Repository rules
 
@@ -110,11 +112,12 @@ gh attestation verify oci://ghcr.io/mindus1/tapedeck:latest --repo Mindus1/taped
 - **`main.json`**: `main` changes only through pull requests that pass **CI passed**, **Pull request title** and **No AI credits**, bring no new serious CodeQL finding and have no open review threads. They are squashed, so the history stays a line of one commit per change, each signed by GitHub. A pull request has to be up to date with `main` first. No approval is required, so a single maintainer can merge their own. The rules hold for admins too: if CI itself is broken, an admin has to switch the ruleset off.
 - **`release-tags.json`**: `v*` tags can't be moved or deleted.
 
-After changing a file, import it under **Settings → Rules → Rulesets**, or with `gh api repos/Mindus1/tapedeck/rulesets/<id> --method PUT --input .github/rulesets/main.json`.
+After changing a file, import it under **Settings → Rules → Rulesets**, or with `gh api repos/ferrichrome/tapedeck/rulesets/<id> --method PUT --input .github/rulesets/main.json`.
 
 The workflows and the rules rely on these settings of the repository:
 
 - **General:** squash merging only, with the pull request's title as the commit's title and no description; branches are deleted once merged; releases are immutable.
 - **Actions → General:** workflows get a read-only token, may create pull requests, and only actions pinned to a commit run.
 - **Advanced Security:** private vulnerability reporting, Dependabot alerts and security updates, secret scanning with push protection. CodeQL's default setup stays off, or GitHub refuses the results of `codeql.yml`.
+- **Secrets:** `OLD_IMAGE_TOKEN`, a classic token of the account Mindus1 with `write:packages`, for the copy of the image at its old address.
 - **Labels:** the ones the issue forms name (`gh label list`).

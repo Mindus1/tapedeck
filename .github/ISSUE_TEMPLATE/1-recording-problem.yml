@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks for reporting! Most recording problems come down to what Twitch, YouTube, streamlink or ffmpeg said, so the error text and the logs below matter most.
-        Check [Troubleshooting](https://github.com/Mindus1/tapedeck/blob/main/docs/troubleshooting.md) first; the answer may be there.
+        Check [Troubleshooting](https://github.com/ferrichrome/tapedeck/blob/main/docs/troubleshooting.md) first; the answer may be there.
   - type: dropdown
     id: platform
     attributes:

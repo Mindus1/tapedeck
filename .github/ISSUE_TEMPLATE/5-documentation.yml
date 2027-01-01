@@ -7,7 +7,7 @@ body:
     attributes:
       label: Page
       description: A link to the page and section, if it exists.
-      placeholder: https://github.com/Mindus1/tapedeck/blob/main/docs/installation.md#proxmox-ve
+      placeholder: https://github.com/ferrichrome/tapedeck/blob/main/docs/installation.md#proxmox-ve
   - type: textarea
     id: what
     attributes:
