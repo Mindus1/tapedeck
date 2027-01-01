@@ -16,7 +16,6 @@ export const KIND: Record<Job["kind"], string> = {
   verify: "Check",
   redownload: "Download",
   subtitles: "Subtitles",
-  fix_sound: "Sound repair",
   chat: "Chat replay",
   archive: "Archive",
   relayout: "Move",
