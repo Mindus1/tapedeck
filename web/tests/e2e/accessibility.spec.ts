@@ -471,6 +471,8 @@ test("a card's checkbox is large enough to hit, and its chips make room", async 
   const empty = await fill();
   await box.check();
   expect(await fill()).not.toBe(empty);
+  // also with the mouse still on it
+  expect(await box.locator("..").locator("svg").evaluate((e) => getComputedStyle(e).color)).toBe("rgb(255, 255, 255)");
   const area = (await box.locator("..").boundingBox())!;
   expect([area.width, area.height]).toEqual([24, 24]);
   // it looks as large as the chips, and has the same space to them as they have between each other
