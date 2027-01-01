@@ -357,6 +357,9 @@ export function ChatReplay({
     if (following.current) list.current?.scrollTo({ top: list.current.scrollHeight });
   }, [last, searched, fill]);
   const height = fill ? "min-h-0 flex-1" : "h-96";
+  // `relative`: the badges' texts for screen readers are absolute, and placed in the page they would make it as long as all
+  // the messages
+  const scrolling = `relative ${height} overflow-y-auto`;
 
   return (
     <section className={`flex flex-col ${fill ? "h-full border-l border-border bg-surface" : panel}`}>
@@ -432,7 +435,7 @@ export function ChatReplay({
         </div>
       )}
       {searched ? (
-        <ol key={found?.term} className={`${height} space-y-0.5 overflow-y-auto px-2 py-2 text-sm leading-snug transition-opacity ${fill ? "short:text-xs short:[&_img]:h-5" : ""} ${found?.term === searched ? "" : "opacity-50 delay-200"}`}>
+        <ol key={found?.term} className={`${scrolling} space-y-0.5 px-2 py-2 text-sm leading-snug transition-opacity ${fill ? "short:text-xs short:[&_img]:h-5" : ""} ${found?.term === searched ? "" : "opacity-50 delay-200"}`}>
           {!found && (
             <li className="px-2 py-1">
               <ChatSkeleton />
@@ -461,7 +464,7 @@ export function ChatReplay({
           // Safari gives a list that scrolls no focus of its own
           tabIndex={0}
           aria-label={live ? t("Chat") : t("Chat replay")}
-          className={`${height} animate-fade space-y-1.5 overflow-y-auto px-4 py-3 text-sm leading-snug ${fill ? "short:space-y-1 short:px-3 short:py-2 short:text-xs short:[&_img]:h-5" : ""}`}
+          className={`${scrolling} animate-fade space-y-1.5 px-4 py-3 text-sm leading-snug ${fill ? "short:space-y-1 short:px-3 short:py-2 short:text-xs short:[&_img]:h-5" : ""}`}
           aria-live="off"
           onScroll={(e) => (following.current = atEnd(e.currentTarget))}
         >
