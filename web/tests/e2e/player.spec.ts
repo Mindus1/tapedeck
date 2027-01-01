@@ -1208,6 +1208,20 @@ test("with volume above 100% turned off under Appearance the player stops at 100
   await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" }).getByText("Louder", { exact: true })).toBeVisible();
 });
 
+test("the keys reach the player from the moment it shows", async ({ page }) => {
+  const id = seedRecording({ title: "Keys at once" });
+  // pressed in the page itself, before the browser draws the player: a key from here would come too late to tell
+  await page.addInitScript(() => {
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector("[data-player]")) return;
+      observer.disconnect();
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true, cancelable: true }));
+    }).observe(document, { subtree: true, childList: true });
+  });
+  await page.goto(`/watch?id=${id}`);
+  await expect(page.getByRole("button", { name: "Mute" })).toHaveAttribute("aria-pressed", "true");
+});
+
 test("with letter shortcuts turned off under Appearance only the keys that type nothing reach the player", async ({ page }) => {
   const id = seedRecording({ title: "Letters source" });
   await page.goto(`/watch?id=${id}`);

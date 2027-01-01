@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, type RefObject, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { clock } from "../_lib/format";
 import { useT } from "../_lib/i18n";
 import { fieldKeeps, maxVolume, nextSpeed, pictureBehind, type Shortcut, shortcutFor, type SpeedStep, typesText, volumeLevel, wheelSteps } from "../_lib/player";
@@ -407,7 +407,8 @@ export function usePlayerKeys(root: RefObject<HTMLDivElement | null>, bar: Bar, 
     e.preventDefault();
     bar.wake();
   });
-  useEffect(() => {
+  // before the player is drawn: after it, a key pressed at once would be lost
+  useLayoutEffect(() => {
     const handle = (e: KeyboardEvent) => onKey(e);
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
