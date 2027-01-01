@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { api, type CleanupEntry } from "../_lib/api";
 import { cleanupReason, dayLabel, size, watchHref } from "../_lib/format";
 import { useT } from "../_lib/i18n";
@@ -25,28 +25,30 @@ export function CleanupDialog({ login, service, onClose }: CleanupScope & { onCl
   // starred here: they stay in the list, so that the star can be taken back
   const [kept, setKept] = useState<CleanupEntry[]>([]);
   const [shown, setShown] = useState(STEP);
-  const load = useCallback(async () => setTonight(await api<CleanupEntry[]>("/cleanup")), []);
+  // a slower answer that was asked for before the one on screen doesn't take its place
+  const asks = useRef({ last: 0, shown: 0 });
+  const load = useCallback(async () => {
+    const ask = ++asks.current.last;
+    const list = await api<CleanupEntry[]>("/cleanup");
+    if (ask < asks.current.shown) return;
+    asks.current.shown = ask;
+    setTonight(list);
+  }, []);
   const error = useLive(load, ["history", "schedules"]);
 
-  const isKept = (h: CleanupEntry) => kept.some((k) => k.id === h.id);
-  const letGo = (h: CleanupEntry) => setKept((list) => list.filter((k) => k.id !== h.id));
-  const star = (h: CleanupEntry) =>
+  // the server's list counts: one that is on it goes, also when its star was taken back elsewhere
+  const staying = kept.filter((k) => !tonight?.some((h) => h.id === k.id));
+  const star = (h: CleanupEntry, starred: boolean) =>
     act(async () => {
-      const starred = !isKept(h);
-      // kept before the list comes without it, and let go once the list has it again: the row never leaves in between
-      if (starred) setKept((list) => [...list, h]);
-      try {
-        await api(`/history/${h.id}/star`, "PUT", { starred });
-        if (!starred) await load();
-      } catch (e) {
-        if (starred) letGo(h);
-        throw e;
-      }
-      if (!starred) letGo(h);
+      await api(`/history/${h.id}/star`, "PUT", { starred });
+      if (starred) setKept((list) => [...list.filter((k) => k.id !== h.id), h]);
+      // the star is saved by now: a reload that fails says so above the list
+      await load().catch(() => {});
+      if (!starred) setKept((list) => list.filter((k) => k.id !== h.id));
     });
 
-  const going = (tonight ?? []).filter((h) => !isKept(h) && (!login || h.login === login) && (!service || platformOf(h.login) === service));
-  const list = [...going, ...kept].sort((a, b) => a.started_at - b.started_at || a.id - b.id);
+  const going = (tonight ?? []).filter((h) => (!login || h.login === login) && (!service || platformOf(h.login) === service));
+  const list = [...going, ...staying].sort((a, b) => a.started_at - b.started_at || a.id - b.id);
   const bytes = size(going.reduce((sum, h) => sum + (h.bytes ?? 0), 0), lang);
   const title = t("Cleanup tonight");
   return (
@@ -79,7 +81,7 @@ export function CleanupDialog({ login, service, onClose }: CleanupScope & { onCl
           <ul className="space-y-0.5">
             {list.slice(0, shown).map((h) => {
               const name = h.title || t("Untitled stream");
-              const keep = isKept(h);
+              const keep = staying.includes(h);
               return (
                 <li key={h.id} className="flex items-center gap-3 px-2 py-2">
                   <Thumbnail src={entryThumbnail(h, now)} className={`w-20 rounded-md sm:w-24 ${imageEdge}`} />
@@ -98,7 +100,7 @@ export function CleanupDialog({ login, service, onClose }: CleanupScope & { onCl
                     </div>
                     <span className={`${badge} shrink-0 ${keep ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn"}`}>{keep ? t("Stays") : cleanupReason(h, t, lang)}</span>
                   </div>
-                  <ActionButton className={`${button.small} sm:min-w-25`} aria-pressed={keep} aria-label={`${keep ? t("Starred") : t("Star")}: ${name}`} onClick={() => star(h)}>
+                  <ActionButton className={`${button.small} sm:min-w-25`} aria-pressed={keep} aria-label={`${keep ? t("Starred") : t("Star")}: ${name}`} onClick={() => star(h, !keep)}>
                     <StarIcon filled={keep} className="size-3.5" />
                     <span className="max-sm:sr-only">{keep ? t("Starred") : t("Star")}</span>
                   </ActionButton>

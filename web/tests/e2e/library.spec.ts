@@ -282,7 +282,7 @@ test("the trash is emptied only while all of it shows, every service with it, an
 });
 
 test("the trash shows what cleanup brings tonight and why, and a star keeps a recording from it", async ({ page }) => {
-  seedRecording({ login: "tidyvexa", name: "TidyVexa", title: "Old evening", started: 1_790_000_000, video: true });
+  const old = seedRecording({ login: "tidyvexa", name: "TidyVexa", title: "Old evening", started: 1_790_000_000, video: true });
   seedRecording({ login: "tidyvexa", name: "TidyVexa", title: "Latest evening", started: 1_790_100_000, video: true });
   const rules = (data: object) => page.request.put("/api/channels/tidyvexa/retention", { data });
   await rules({ keep_last: 1 });
@@ -304,6 +304,12 @@ test("the trash shows what cleanup brings tonight and why, and a star keeps a re
   await expect(star).toHaveAttribute("aria-pressed", "false");
   await expect(row).toContainText("Not the newest");
   expect(await tonight()).toContain("Old evening");
+
+  // its star taken back elsewhere: the list says that it goes again
+  await star.click();
+  await expect(row).toContainText("Stays");
+  await page.request.put(`/api/history/${old}/star`, { data: { starred: false } });
+  await expect(row).toContainText("Not the newest");
   await rules({});
 });
 

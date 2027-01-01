@@ -530,6 +530,11 @@ test("tonight's count on a channel's page opens the list of its recordings that 
   const dialog = page.getByRole("dialog", { name: "Cleanup tonight" });
   await expect(dialog.getByRole("listitem")).toHaveCount(1);
   await expect(dialog.getByRole("link", { name: "Goes tonight" })).toBeVisible();
+  // once nothing goes any more, the button is still there for the focus to come back to
+  await dialog.getByRole("button", { name: "Star: Goes tonight" }).click();
+  await expect(dialog.getByText("Nothing moves to the trash tonight.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Tonight: 0 recordings." })).toBeFocused();
   for (const login of ["tidymoss", "tidyother"]) await rules(login, {});
 });
 

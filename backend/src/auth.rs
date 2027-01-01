@@ -50,7 +50,7 @@ const OPEN_CODES_EACH: i64 = 3;
 /// A code's letters, read off a TV: no 0 and O, no 1, I and L.
 const CODE_LETTERS: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
-const ADMIN_READS: [&str; 12] = [
+const ADMIN_READS: [&str; 13] = [
     "/extensions",
     "/folders",
     "/logs",
@@ -64,6 +64,8 @@ const ADMIN_READS: [&str; 12] = [
     "/security/",
     "/system",
     "/shares",
+    // what the admins watched lets recordings go
+    "/cleanup",
 ];
 
 /// What a login doesn't guard: logging in, and a play link, whose token its handler checks (players like mpv have no
@@ -1872,7 +1874,7 @@ mod tests {
         may(delete, &["/push/subscription"]);
         may(post, &["/push/state", "/push/test"]);
         // who may watch what without an account is the admin's to say
-        may_not(get, &["/shares"]);
+        may_not(get, &["/shares", "/cleanup"]);
         may_not(post, &["/shares"]);
         may_not(delete, &["/shares/1"]);
 

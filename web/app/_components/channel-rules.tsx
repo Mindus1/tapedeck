@@ -66,7 +66,8 @@ export function ServiceDefaults({ platform }: { platform: Platform }) {
       ),
     [platform],
   );
-  const error = useLive(load, ["schedules", "settings"]);
+  // history: tonight's count goes by the recordings and their stars
+  const error = useLive(load, ["schedules", "settings", "history"]);
   const [open, setOpen] = useState<string[]>([]);
   const { t } = useT();
   // the settings search scrolls to either before they are in
@@ -759,7 +760,8 @@ export function CleanupForm({ path, scope, initial }: { path: string; scope: Cle
   // a channel's limit of 0 is "off": none, whatever its service sets
   const isOff = (key: keyof Policy) => defaults != null && form[key] === "0";
   const expired = initial.expired_now;
-  const [showing, setShowing] = useState(false);
+  // null until the list was opened; from then on its button stays, as the focus comes back to it
+  const [showing, setShowing] = useState<boolean | null>(null);
   const save = () =>
     act(async () => {
       const policy = Object.fromEntries(LIMITS.map(([key]) => [key, form[key].trim() === "" ? null : Number(form[key])]));
@@ -807,7 +809,7 @@ export function CleanupForm({ path, scope, initial }: { path: string; scope: Cle
           {dirty && !saving && <UnsavedNote onDiscard={() => setForm(saved)} />}
           <p className="text-xs text-muted">
             {t("Tapedeck checks these rules each night and moves what they let go to the trash for 7 days. Starred recordings are always kept, and only an admin's watching counts as watched.")}
-            {expired > 0 && (
+            {(expired > 0 || showing != null) && (
               <>
                 {" "}
                 <button type="button" aria-haspopup="dialog" className={link} onClick={() => setShowing(true)}>
