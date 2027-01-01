@@ -562,6 +562,27 @@ test("the chat shows each platform's own badges, and names those without a pictu
   await expect(line("five")).toContainText("Member");
 });
 
+test("a chat full of badges doesn't make the page longer, nor do the messages a search finds", async ({ page }) => {
+  // YouTube's have an icon, and its name only for screen readers
+  const chat = Array.from({ length: 300 }, (_, i) => ({ at: i / 2, user: `@viewer_${i % 40}`, text: `line ${i}`, src: "yt" as const, badges: "moderator/1" }));
+  const id = seedRecording({ title: "Badges all over", chat });
+  await openPlayer(page, id, { query: "&t=140" });
+  const panel = panelOf(page, "Chat replay");
+  const lines = panel.getByRole("listitem");
+  // past the page's end, the sidebar would leave the window
+  const sidebarStays = async () => {
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    await nextFrame(page);
+    expect((await page.getByRole("navigation", { name: "Main" }).boundingBox())!.y).toBe(0);
+  };
+  await expect(lines).toHaveCount(150);
+  await sidebarStays();
+  await panel.getByRole("button", { name: "Search the chat" }).click();
+  await panel.getByPlaceholder("Search what was written").fill("line");
+  await expect(lines.first()).toContainText("line 0");
+  await sidebarStays();
+});
+
 test("two messages of one person in the same second stay two as the chat goes on", async ({ page }) => {
   const chat = Array.from({ length: 300 }, (_, i) => ({ at: i / 2, user: `viewer_${i % 40}`, text: `line ${i}` }));
   const twice = ["first of two", "second of two"].map((text) => ({ at: 60, user: "oslo", text }));
