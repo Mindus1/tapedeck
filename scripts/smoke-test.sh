@@ -27,8 +27,8 @@ docker exec "$container" whisper-cli --help >/dev/null 2>&1 || code=$?
 [ "$code" -lt 128 ] || fail "whisper-cli crashed with exit code $code"
 
 # This ffmpeg keeps a chapter of hours with the options Tapedeck writes MP4s with (finalize::MP4_OUT). Without
-# -movie_timescale, ffmpeg 9 times the chapter track in 1/720000 once the sound is encoded again, as the sound repair
-# does, and a chapter over about 99 minutes comes out wrong.
+# -movie_timescale, ffmpeg 9 times the chapter track in 1/720000 once the sound is encoded again, and a chapter over
+# about 99 minutes comes out wrong.
 chapters=$(docker exec "$container" sh -c 'cd /tmp \
   && printf ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=7000000\ntitle=Long\n" > ch.ffmeta \
   && ffmpeg -v error -f lavfi -i testsrc2=s=64x64:r=30:d=1 -f lavfi -i sine=r=48000:d=1 -c:v libx264 -c:a aac -f mpegts ch.ts \

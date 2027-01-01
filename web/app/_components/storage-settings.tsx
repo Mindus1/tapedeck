@@ -1,10 +1,9 @@
-import { api, type StorageSettings } from "../_lib/api";
+import type { StorageSettings } from "../_lib/api";
 import { size } from "../_lib/format";
 import { useT } from "../_lib/i18n";
-import { useActions } from "./actions";
 import { FolderField } from "./folder-picker";
 import { useSettingsDraft } from "./settings-draft";
-import { ActionButton, button, Card, field, Row, rows, Select, Toggle } from "./ui";
+import { Card, field, Row, rows, Select, Toggle } from "./ui";
 
 // English source strings; show them with t()
 export const CODECS: [StorageSettings["transcode_codec"], string][] = [
@@ -212,37 +211,8 @@ export function LibrarySection({ storage }: { storage: StorageSettings }) {
           >
             <Toggle checked={f.chat_search} onChange={(chat_search) => patch("storage", { chat_search })} />
           </Row>
-          <SoundRepair gaps={storage.sound_gaps} />
         </div>
       </Card>
     </>
-  );
-}
-
-// Recordings saved before a part's segments kept their timestamps: their sound runs ahead of the picture. Gone once
-// none is left.
-function SoundRepair({ gaps }: { gaps: StorageSettings["sound_gaps"] }) {
-  const { act } = useActions();
-  const { t, lang } = useT();
-  if (gaps.recordings === 0) return null;
-  const left = gaps.recordings - gaps.queued;
-  return (
-    <Row
-      id="fix_sound"
-      group
-      label={t("Repair the sound of older recordings")}
-      hint={
-        left > 0
-          ? t(
-              "Recordings saved before version 0.1.9rc8 have a short gap every 6 seconds, so the sound runs ahead of the picture as they play, and after 0.1.9rc8's repair the chat does. This closes the gaps, one recording at a time, so picture, sound, chat and chapters fit again. The picture is copied as it is, the sound too where it can be. Affected: {n} ({size}).",
-              { n: gaps.recordings, size: size(gaps.bytes, lang) },
-            )
-          : t("Queued or being repaired: {n}. Activity › Jobs shows how far the sound repair is.", { n: gaps.queued })
-      }
-    >
-      <ActionButton className={button.secondary} disabled={left === 0} onClick={() => act(() => api("/storage/sound", "POST"))}>
-        {t("Repair the sound")}
-      </ActionButton>
-    </Row>
   );
 }

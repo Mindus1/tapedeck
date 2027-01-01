@@ -1177,13 +1177,6 @@ const de: Record<string, string> = {
     "Schärfere Vorschaubilder und Spul-Vorschauen, für einen Fernseher. Sie brauchen etwa dreimal so viel Platz. Beim Umschalten werden die Vorschauen aller Aufnahmen neu erzeugt.",
   "Previews folder (optional)": "Ordner für Vorschaubilder (optional)",
   "Search across all chats": "In allen Chats suchen",
-  "Repair the sound of older recordings": "Ton älterer Aufnahmen reparieren",
-  "Recordings saved before version 0.1.9rc8 have a short gap every 6 seconds, so the sound runs ahead of the picture as they play, and after 0.1.9rc8's repair the chat does. This closes the gaps, one recording at a time, so picture, sound, chat and chapters fit again. The picture is copied as it is, the sound too where it can be. Affected: {n} ({size}).":
-    "Vor Version 0.1.9rc8 gespeicherte Aufnahmen haben alle 6 Sekunden eine kurze Lücke, sodass der Ton beim Abspielen dem Bild vorausläuft, und nach der Reparatur aus 0.1.9rc8 der Chat. Das schließt die Lücken, eine Aufnahme nach der anderen, sodass Bild, Ton, Chat und Kapitel wieder zusammenpassen. Das Bild wird unverändert kopiert, der Ton ebenfalls, wo es geht. Betroffen: {n} ({size}).",
-  "Queued or being repaired: {n}. Activity › Jobs shows how far the sound repair is.":
-    "Eingereiht oder in Arbeit: {n}. Aktivität › Aufgaben zeigt, wie weit die Tonreparatur ist.",
-  "Repair the sound": "Ton reparieren",
-  "Sound repair": "Tonreparatur",
   "Ctrl K doesn't search the chats, and no index of them is kept. A recording's own chat search works either way.":
     "Strg K durchsucht die Chats nicht, und es wird kein Index von ihnen geführt. Die Chatsuche einer einzelnen Aufnahme geht so oder so.",
   "Ctrl K also finds what was written in chat, from an index of the saved chats in the config folder.":
@@ -1668,13 +1661,6 @@ const de: Record<string, string> = {
   "Joining the VOD download failed: {reason}": "Das Zusammenfügen des VOD-Downloads ist fehlgeschlagen: {reason}",
   "The download's length can't be read; the original stays": "Die Länge des Downloads lässt sich nicht lesen; das Original bleibt",
   "The download is {got} s long instead of {secs} s; the original stays": "Der Download ist {got} s lang statt {secs} s; das Original bleibt",
-  "Repairing the sound failed: {reason}": "Die Tonreparatur ist fehlgeschlagen: {reason}",
-  "The repaired sound isn't as long as the picture; the original stays": "Der reparierte Ton ist nicht so lang wie das Bild; das Original bleibt",
-  "The repaired file has {got} frames instead of {frames}; the original stays":
-    "Die reparierte Datei hat {got} Bilder statt {frames}; das Original bleibt",
-  "The repaired file is {got} s long instead of {secs} s; the original stays":
-    "Die reparierte Datei ist {got} s lang statt {secs} s; das Original bleibt",
-  "The repaired file's length can't be read": "Die Länge der reparierten Datei lässt sich nicht lesen",
   "Not a saved MP4 recording (anymore)": "Keine gespeicherte MP4-Aufnahme (mehr)",
   "A running job can't be cancelled": "Eine laufende Aufgabe lässt sich nicht abbrechen",
   "Recording not found": "Aufnahme nicht gefunden",
