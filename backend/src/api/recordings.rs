@@ -1519,6 +1519,42 @@ pub(super) async fn continue_watching(State(s): State<St>, headers: axum::http::
     Ok(Json(rows))
 }
 
+/// A recording that tonight's cleanup lets go.
+#[derive(Serialize)]
+pub(super) struct LetGo {
+    #[serde(flatten)]
+    entry: HistoryOut,
+    /// `why` and `limit`: the rule that lets it go, by its name in `/channels/{login}/retention`, and its number.
+    #[serde(flatten)]
+    reason: storage::Reason,
+    /// Its file isn't there, so it stays unless its disk is back by then.
+    away: bool,
+}
+
+/// What tonight's cleanup lets go, over all channels, the oldest first.
+pub(super) async fn cleanup_preview(State(s): State<St>, headers: axum::http::HeaderMap) -> ApiResult<Vec<LetGo>> {
+    let known = Known::now(&s, &headers)?;
+    let mut out = Vec::new();
+    {
+        let db = s.db.lock().unwrap();
+        let mut one = db.prepare(&format!("SELECT {HISTORY_COLUMNS} FROM history WHERE id = ?1"))?;
+        for login in storage::recorded_channels(&db)? {
+            for (id, reason) in storage::tonight(&db, &login)? {
+                out.push(LetGo { entry: one.query_row([id], |r| history_row(r, &known))?, reason, away: false });
+            }
+        }
+    }
+    out.sort_by_key(|r| (r.entry.started_at, r.entry.id));
+    // the files may be on a slow disk: off the runtime's threads
+    let looking = tokio::task::spawn_blocking(move || {
+        for r in &mut out {
+            r.away = !storage::there(&s, r.entry.id);
+        }
+        out
+    });
+    Ok(Json(looking.await?))
+}
+
 /// How the asking viewer arranged the Now page: its sections by the names the UI gives them, in order, and the hidden
 /// ones. The UI puts what is missing or unknown in order itself (`_lib/now-layout.ts`); empty until they arrange it.
 #[derive(Serialize, Deserialize, Default)]

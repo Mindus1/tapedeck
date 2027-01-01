@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useActions } from "../_components/actions";
 import { libraryHidden } from "../_components/appearance";
+import { CleanupDialog } from "../_components/cleanup-dialog";
 import { cardGrid, CardsSkeleton, entryMenu, RecordingCard, recordingActions, StatusFilter, WatchedFilter } from "../_components/entry";
 import { SelectionBar, useSelection } from "../_components/selection";
 import { BookmarkIcon, CalendarIcon, ChartIcon, PlusIcon, ShareIcon, StarIcon, TrashIcon } from "../_components/icons";
@@ -202,6 +203,7 @@ function Library() {
   const narrowed = search !== "" || filters > 0;
   const filtered = trash || narrowed;
 
+  const [cleaning, setCleaning] = useState(false);
   const loaded = listed != null;
   // of the list on screen, which stays while another category's loads
   const listedCategory = new URLSearchParams(listed ?? "").get("category") ?? undefined;
@@ -295,12 +297,17 @@ function Library() {
               {t("Deleting {done} of {total}", { done: emptying.done, total: emptying.total })}
             </ProgressText>
           ) : (
-            admin &&
-            entries.length > 0 &&
-            // it empties all of the trash, not only what a search or filter left on screen
-            !narrowed && (
-              // what the answer says, so the end is noticed even when it comes before the next reload
-              <ConfirmButton label={t("Empty trash")} onConfirm={() => act(async () => setEmptying(await api<Emptying>("/trash", "DELETE")))} />
+            admin && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" className={button.small} onClick={() => setCleaning(true)}>
+                  {t("Cleanup tonight…")}
+                </button>
+                {/* it empties all of the trash, not only what a search or filter left on screen */}
+                {entries.length > 0 && !narrowed && (
+                  // what the answer says, so the end is noticed even when it comes before the next reload
+                  <ConfirmButton label={t("Empty trash")} onConfirm={() => act(async () => setEmptying(await api<Emptying>("/trash", "DELETE")))} />
+                )}
+              </div>
             )
           )}
         </div>
@@ -345,6 +352,7 @@ function Library() {
       )}
 
       {more && <LoadMore onMore={loadMore} />}
+      {cleaning && <CleanupDialog onClose={() => setCleaning(false)} />}
       <SelectionBar
         items={entries.filter((h) => selection.selected.has(h.id))}
         total={entries.length}

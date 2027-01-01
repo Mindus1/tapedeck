@@ -1,9 +1,11 @@
 // Component tests of the pure helpers, run by Node itself: `pnpm test`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Gap, Plan } from "../../app/_lib/api.ts";
+import type { CleanupEntry, Gap, Plan } from "../../app/_lib/api.ts";
+import type { Locale } from "../../app/_lib/i18n.ts";
 import {
   chatKeys,
+  cleanupReason,
   clipOutside,
   clock,
   dayLabel,
@@ -35,6 +37,14 @@ import {
 
 // English, with the placeholders filled in, as the UI shows it
 const t = (text: string, vars: Record<string, string | number> = {}) => text.replace(/\{(\w+)\}/g, (_, k) => String(vars[k]));
+
+test("the rule that lets a recording go tonight is said with its number, one of it too", () => {
+  const says = (why: CleanupEntry["why"], limit: number, lang: Locale = "en-GB") => cleanupReason({ why, limit }, t, lang);
+  assert.deepEqual([says("keep_days", 30), says("keep_days", 1)], ["Older than 30 days", "Older than 1 day"]);
+  assert.deepEqual([says("watched_days", 14), says("watched_days", 1)], ["Watched over 14 days ago", "Watched over 1 day ago"]);
+  assert.deepEqual([says("keep_last", 10), says("keep_last", 1)], ["Not among the newest 10", "Not the newest"]);
+  assert.deepEqual([says("max_gb", 1500.5), says("max_gb", 1500.5, "de")], ["Over the limit of 1,500.5 GB", "Over the limit of 1.500,5 GB"]);
+});
 
 test("today and yesterday are lowercase inside a sentence, other days keep their capital", () => {
   const noon = new Date().setHours(12, 0, 0, 0) / 1000; // a day back from noon is yesterday even across a DST change

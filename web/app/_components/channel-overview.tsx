@@ -248,7 +248,7 @@ function Channel({ login }: { login: string }) {
         <Card title={t("Cleanup")}>
           {/* remount when saved values come back, so the form shows them; not for tonight's count, which changes with
               every recording saved or removed and would take what is being typed */}
-          <CleanupForm key={JSON.stringify({ ...retention, expired_now: 0 })} path={`/channels/${encodeURIComponent(login)}/retention`} initial={retention} />
+          <CleanupForm key={JSON.stringify({ ...retention, expired_now: 0 })} path={`/channels/${encodeURIComponent(login)}/retention`} scope={{ login }} initial={retention} />
         </Card>
       )}
     </>

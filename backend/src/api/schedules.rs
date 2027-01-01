@@ -857,7 +857,7 @@ pub(super) async fn get_retention(State(s): State<St>, Path(login): Path<String>
     let db = s.db.lock().unwrap();
     let own = storage::own_policy(&db, &login)?;
     let defaults = storage::service_policy(&db, Platform::of(&login));
-    let expired_now = storage::expired(&own.or(&defaults), &storage::candidates(&db, &login)?, crate::now()).len();
+    let expired_now = storage::tonight(&db, &login)?.len();
     Ok(Json(RetentionOut { policy: WithDefaults { own, defaults }, expired_now }))
 }
 
@@ -884,13 +884,9 @@ pub(super) struct ServiceRetentionOut {
 pub(super) async fn get_service_retention(State(s): State<St>, Path(name): Path<String>) -> ApiResult<ServiceRetentionOut> {
     let platform = service(&name)?;
     let db = s.db.lock().unwrap();
-    let logins: Vec<String> = db
-        .prepare("SELECT DISTINCT login FROM history WHERE deleted_at IS NULL")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
     let mut expired_now = 0;
-    for login in logins.iter().filter(|login| Platform::of(login) == platform) {
-        expired_now += storage::expired(&storage::policy(&db, login)?, &storage::candidates(&db, login)?, crate::now()).len();
+    for login in storage::recorded_channels(&db)?.iter().filter(|login| Platform::of(login) == platform) {
+        expired_now += storage::tonight(&db, login)?.len();
     }
     Ok(Json(ServiceRetentionOut { policy: storage::service_policy(&db, platform), expired_now }))
 }
@@ -2036,6 +2032,39 @@ mod tests {
         assert_eq!(call(&s, "GET", "/channels/vexa/retention", None, None).await.json()["keep_last"], 1);
         put(json!({})).await;
         assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM retention"), 0);
+    }
+
+    #[tokio::test]
+    async fn lists_what_cleanup_lets_go_tonight_and_why() {
+        let s = crate::test_state();
+        let dir = test_dir("cleanup-preview");
+        // thirty days old at midnight, but not yet
+        let tonight = crate::storage::start_of_day(1) - 30 * 86400 - 1;
+        for (id, login, started_at) in
+            [(1, "vexa", 10), (2, "vexa", 20), (3, "vexa", 30), (4, "kick:moss", tonight), (5, "kick:moss", tonight + 3600)]
+        {
+            let file = dir.join(format!("{id}.mp4"));
+            std::fs::write(&file, "video").unwrap();
+            saved(&s, id, login, started_at, &file);
+        }
+        // one whose file is gone stays where it is, as its disk may only be away: it goes once that is back
+        saved(&s, 6, "vexa", 5, &dir.join("away.mp4"));
+        seed(
+            &s,
+            "INSERT INTO retention(login, keep_last) VALUES ('vexa', 1); INSERT INTO retention(login, keep_days) VALUES ('kick:moss', 30)",
+        );
+        let list = async || call(&s, "GET", "/cleanup", None, None).await;
+        let found = list().await;
+        assert_eq!(ids(&found), [6, 1, 2, 4]); // the oldest first
+        let why = |at: usize| (found.json()[at]["why"].clone(), found.json()[at]["limit"].clone(), found.json()[at]["away"].clone());
+        assert_eq!(why(0), (json!("keep_last"), json!(1), json!(true)));
+        assert_eq!((why(1).2, why(3)), (json!(false), (json!("keep_days"), json!(30), json!(false))));
+        // the counts beside the rules go by the tables alone, so that a disk that hangs doesn't hold up the page
+        let count = async |path: &str| call(&s, "GET", path, None, None).await.json()["expired_now"].clone();
+        assert_eq!((count("/channels/vexa/retention").await, count("/services/kick/retention").await), (json!(3), json!(1)));
+
+        call(&s, "PUT", "/history/2/star", Some(json!({ "starred": true })), None).await;
+        assert_eq!(ids(&list().await), [6, 1, 4]);
     }
 
     #[tokio::test]
