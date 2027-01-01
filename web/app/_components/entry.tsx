@@ -104,10 +104,10 @@ export const filesBusy = (h: HistoryEntry) => moving(h) || trimming(h);
 export const hasStatus = (h: HistoryEntry) => h.status !== "done" || filesBusy(h);
 
 // Changes with what a saved recording's file shows: a trim or split changes when it starts or ends.
-export const fileVersion = (h: HistoryEntry) => `${h.started_at}-${h.ended_at}`;
+export const fileVersion = (h: Pick<HistoryEntry, "started_at" | "ended_at">) => `${h.started_at}-${h.ended_at}`;
 
 // A saved recording's thumbnail, under an address that changes with its file and when it is made again in another size.
-const savedThumbnail = (h: HistoryEntry) => `/api/history/${h.id}/thumbnail?v=${fileVersion(h)}-${h.thumbnail_at}`;
+export const savedThumbnail = (h: Pick<HistoryEntry, "id" | "started_at" | "ended_at" | "thumbnail_at">) => `/api/history/${h.id}/thumbnail?v=${fileVersion(h)}-${h.thumbnail_at}`;
 
 // The live preview while recording, a frame of the file once finished, nothing while remuxing.
 export function entryThumbnail(h: HistoryEntry, now: number) {
