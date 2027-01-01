@@ -58,6 +58,7 @@ Everything runs on GitHub's own runners. The workflows are in `.github/workflows
 |---|---|---|
 | `ci.yml` | pull requests, and `main` through `release.yml` | Lints the Rust code, the web UI, the scripts, the Dockerfile and the workflows. Runs the backend's tests (at least 85 % of the lines covered) and the browser tests. Refuses new dependencies with known vulnerabilities. Builds the image for amd64 and arm64, starts each one (`scripts/smoke-test.sh`) and scans it for critical vulnerabilities that have a fix |
 | `pull-request.yml` | pull requests | Checks the title against [Conventional Commits](../CONTRIBUTING.md#pull-requests), and that no [AI tool is credited](../CONTRIBUTING.md#ai-tools) |
+| `codeql.yml` | pull requests, `main`, once a week | Looks for security holes in the web UI, the scripts and the workflows with [CodeQL](https://codeql.github.com), also in pull requests from forks |
 | `release.yml` | `main` | Runs `ci.yml` again, keeps the release pull request up to date, publishes the image and the release |
 | `fuzz.yml` | once a week | Feeds the parsers of everything that comes from outside with random changes of real answers, 15 minutes each |
 | `pinned-versions.yml` | once a week | Opens a pull request for a new version of what Dependabot can't see |
@@ -65,7 +66,7 @@ Everything runs on GitHub's own runners. The workflows are in `.github/workflows
 
 The jobs run side by side, and a change to documentation alone skips those that build or test the code. **CI passed** sums them up. Builds are cached on `main`, and pull requests start from there. When a browser test fails, the run keeps Playwright's report with traces as an artifact.
 
-Actions are pinned to commits, jobs get only the permissions they need, and [zizmor](https://docs.zizmor.sh) checks the workflows for mistakes. CodeQL is turned on in the repository's settings.
+Actions are pinned to commits, jobs get only the permissions they need, and [zizmor](https://docs.zizmor.sh) checks the workflows for mistakes.
 
 ## Dependency updates
 
@@ -106,5 +107,5 @@ The workflows and the rules rely on these settings of the repository:
 
 - **General:** squash merging only, with the pull request's title as the commit's title and no description; branches are deleted once merged; releases are immutable.
 - **Actions → General:** workflows get a read-only token, may create pull requests, and only actions pinned to a commit run.
-- **Advanced Security:** private vulnerability reporting, Dependabot alerts and security updates, CodeQL's default setup, secret scanning with push protection.
+- **Advanced Security:** private vulnerability reporting, Dependabot alerts and security updates, secret scanning with push protection. CodeQL's default setup stays off, or GitHub refuses the results of `codeql.yml`.
 - **Labels:** the ones the issue forms name (`gh label list`).
