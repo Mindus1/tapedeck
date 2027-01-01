@@ -257,6 +257,9 @@ pub(super) struct HistoryOut {
     position: Option<f64>,
     /// When the asking viewer last stopped past 90 % of its video, while its position is there.
     watched_at: Option<i64>,
+    /// With `category`: where its video gets to that category, in seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    category_at: Option<i64>,
     /// Its channel's own address, while that is kept: another site's, or the page its extension names.
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
@@ -341,6 +344,7 @@ fn history_row(r: &rusqlite::Row, known: &Known) -> rusqlite::Result<HistoryOut>
     Ok(HistoryOut {
         position,
         watched_at,
+        category_at: None,
         archived: known.folders.archived(file.as_deref().map(std::path::Path::new)),
         id,
         login: r.get(1)?,
@@ -408,6 +412,8 @@ pub(super) struct HistoryQuery {
     services: Option<String>,
     /// Only those the asking viewer has (not) watched or started.
     watched: Option<Watched>,
+    /// Only those that were in this category at some point; empty: any.
+    category: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -463,6 +469,14 @@ pub(super) async fn list_history(
     let services = q.services.as_deref().map_or("1".into(), |names| {
         of_services(&names.split(',').filter_map(|name| super::schedules::service(name).ok()).collect::<Vec<_>>())
     });
+    let category = q.category.filter(|name| !name.is_empty());
+    let in_category = match &category {
+        Some(name) => {
+            let ids = by_category(&s, q.trashed).await?.remove(name).unwrap_or_default();
+            format!("id IN ({})", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","))
+        }
+        None => "1".into(),
+    };
     let running = Running::now(&s);
     let mut rows = {
         let db = s.db.lock().unwrap();
@@ -474,7 +488,7 @@ pub(super) async fn list_history(
                      OR (id < ?3 AND NOT EXISTS(SELECT 1 FROM history WHERE id = ?3)))
                    AND (?4 IS NULL OR instr(lower(COALESCE(title, '') || ' ' || COALESCE(display_name, login)), ?4) > 0)
                    AND (?6 = 0 OR EXISTS(SELECT 1 FROM stars WHERE stars.history_id = history.id AND stars.viewer = ?12)) AND (?7 IS NULL OR started_at >= ?7) AND (?8 IS NULL OR started_at < ?8)
-                   AND (deleted_at IS NOT NULL) = ?9 AND (?10 = 0 OR source_gone_at IS NOT NULL) AND {services}
+                   AND (deleted_at IS NOT NULL) = ?9 AND (?10 = 0 OR source_gone_at IS NOT NULL) AND {services} AND {in_category}
                    AND (?11 IS NULL
                      OR (?11 = 'yes' AND EXISTS(SELECT 1 FROM watch_progress w WHERE w.history_id = history.id AND w.viewer = ?12 AND {watched}))
                      OR (?11 = 'started' AND EXISTS(SELECT 1 FROM watch_progress w WHERE w.history_id = history.id AND w.viewer = ?12 AND {started}))
@@ -489,10 +503,39 @@ pub(super) async fn list_history(
             )?
             .collect::<rusqlite::Result<_>>()?;
         running.fill(&db, &mut rows)?;
+        if let Some(name) = &category {
+            for h in &mut rows {
+                h.category_at = category_at(&db, h, name)?;
+            }
+        }
         rows
     };
     fill_unsaved_bytes(&s, &mut rows).await;
     Ok(Json(rows))
+}
+
+/// Where the video of `h` first gets to `category`, in seconds, by its chapters: none for one that only showed while
+/// nothing was captured.
+fn category_at(db: &rusqlite::Connection, h: &HistoryOut, category: &str) -> rusqlite::Result<Option<i64>> {
+    let gaps = gaps_of(db, h.id, h.started_at)?;
+    let chapters = finalize::history_chapters(db, h.id, h.started_at, h.ended_at.unwrap_or_else(crate::now))?;
+    if chapters.is_empty() {
+        return Ok(Some(0)); // it is the only one
+    }
+    let chapters = finalize::into_video(chapters, |offset| capture::video_offset(offset, &gaps));
+    Ok(chapters.iter().find(|c| c.title == category).map(|c| c.start))
+}
+
+#[derive(Deserialize)]
+pub(super) struct CategoriesQuery {
+    /// Those of the trash instead of the others.
+    #[serde(default)]
+    trashed: bool,
+}
+
+/// The categories `/history?category=` finds something for.
+pub(super) async fn list_categories(State(s): State<St>, Query(q): Query<CategoriesQuery>) -> ApiResult<Vec<String>> {
+    Ok(Json(by_category(&s, q.trashed).await?.into_keys().collect()))
 }
 
 #[derive(Serialize)]
@@ -2251,6 +2294,53 @@ mod tests {
         for (query, found) in queries {
             assert_eq!(listed(&s, &format!("/history?{query}")).await, *found, "{query}");
         }
+    }
+
+    #[tokio::test]
+    async fn filters_the_library_by_category() {
+        let s = crate::test_state();
+        // 1: Chess from its first poll on; 2: Chess from a minute on, after 20 s the video leaves out, in which it was on, too;
+        // 3: still recording;
+        // 4: Chess only once it had ended, and a name that looks like SQL; 5: in the trash; 6: failed; 7: no category
+        seed(
+            &s,
+            "INSERT INTO history(id, login, started_at, ended_at, status, deleted_at) VALUES
+                (1, 'vexa', 1000, 2000, 'done', NULL), (2, 'yt:UCa', 3000, 4000, 'done', NULL), (3, 'vexa', 5000, NULL, 'recording', NULL),
+                (4, 'vexa', 6000, 7000, 'done', NULL), (5, 'vexa', 8000, 9000, 'done', 9500), (6, 'vexa', 10000, 11000, 'failed', NULL),
+                (7, 'vexa', 12000, 13000, 'done', NULL);
+             INSERT INTO gaps(history_id, from_at, to_at, cause, filled) VALUES (2, 3010, 3030, 'interrupted', 0);
+             INSERT INTO stream_events(history_id, at, game_name) VALUES
+                (1, 1030, 'Chess'), (1, 1500, 'Art'), (2, 3000, 'Just Chatting'), (2, 3012, 'Chess'), (2, 3028, 'Just Chatting'), (2, 3060, 'Chess'), (2, 3500, 'Chess'), (3, 5000, 'Chess'),
+                (4, 6000, ''' OR '''' = '''), (4, 7000, 'Chess'), (5, 8000, 'Trashed Game'), (6, 10000, 'Failed Game'), (6, 11000, 'Chess'), (7, 12000, NULL), (7, 12060, '')",
+        );
+        let queries: &[(&str, &[i64])] = &[
+            ("category=Chess", &[3, 2, 1]),
+            ("category=Chess&services=youtube", &[2]),
+            ("category=Chess&status=done&limit=1", &[2]),
+            ("category=Art", &[1]),
+            ("category=Failed+Game", &[6]),
+            ("category=Trashed+Game", &[]),
+            ("category=Trashed+Game&trashed=true", &[5]),
+            // a whole name, compared as it is
+            ("category=Che", &[]),
+            ("category=%27%20OR%20%27%27%20%3D%20%27", &[4]),
+            // none picked
+            ("category=", &[7, 6, 4, 3, 2, 1]),
+        ];
+        for (query, found) in queries {
+            assert_eq!(listed(&s, &format!("/history?{query}")).await, *found, "{query}");
+        }
+        // where each one's video gets to it: the first poll's category is there from the start
+        let chess = call(&s, "GET", "/history?category=Chess", None, None).await.json();
+        assert_eq!([0, 1, 2].map(|i| chess[i]["category_at"].as_i64()), [Some(0), Some(40), Some(0)]);
+        assert_eq!(call(&s, "GET", "/history", None, None).await.json()[0].get("category_at"), None);
+
+        let names = async |path| call(&s, "GET", path, None, None).await.json();
+        assert_eq!(names("/categories").await, json!(["' OR '' = '", "Art", "Chess", "Failed Game", "Just Chatting"]));
+        assert_eq!(names("/categories?trashed=true").await, json!(["Trashed Game"]));
+        // the statistics name none that the list wouldn't find: nothing of 4 was Chess
+        seed(&s, "DELETE FROM history WHERE id IN (1, 2)");
+        assert_eq!(names("/stats").await["categories"], json!([["' OR '' = '", 1000]]));
     }
 
     #[tokio::test]

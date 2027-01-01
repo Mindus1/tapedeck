@@ -232,11 +232,49 @@ fn summarize(s: &St, q: &StatsQuery, viewer: &str) -> rusqlite::Result<Stats> {
     })
 }
 
-/// The ten categories these recordings spent the most time in. A category lasts from the poll that saw it to the next
-/// one, or to the recording's end. A saved recording's times don't change, so each one's are read once and kept
-/// (`AppState::categories`), a few hundred recordings at a time: reading every poll of a large Library in one go would
+/// Each category's recordings, in the trash or out of it.
+pub(super) async fn by_category(s: &St, trashed: bool) -> Result<BTreeMap<String, Vec<i64>>, ApiError> {
+    let s = s.clone();
+    // off the async threads, as for `stats`
+    let read = tokio::task::spawn_blocking(move || -> rusqlite::Result<_> {
+        let (saved, unsaved): (Vec<i64>, Vec<(String, i64)>) = {
+            let db = s.db.lock().unwrap();
+            let saved = db
+                .prepare("SELECT id FROM history WHERE status = 'done' AND (deleted_at IS NOT NULL) = ?1")?
+                .query_map([trashed], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            // what these show can still change, so nothing of it is kept
+            let unsaved = db
+                .prepare(
+                    "SELECT DISTINCT e.game_name, e.history_id FROM history JOIN stream_events e ON e.history_id = history.id
+                     WHERE status != 'done' AND (deleted_at IS NOT NULL) = ?1 AND COALESCE(e.game_name, '') != ''
+                       AND (ended_at IS NULL OR e.at < ended_at)",
+                )?
+                .query_map([trashed], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            (saved, unsaved)
+        };
+        read_categories(&s, &saved)?;
+        let mut all: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+        for (game, id) in unsaved {
+            all.entry(game).or_default().push(id);
+        }
+        let known = s.categories.lock().unwrap();
+        for id in saved {
+            for (game, _) in known.get(&id).into_iter().flatten() {
+                all.entry(game.clone()).or_default().push(id);
+            }
+        }
+        Ok(all)
+    });
+    Ok(read.await??)
+}
+
+/// Reads the time these saved recordings spent in each category into `AppState::categories`. A category lasts from the
+/// poll that saw it to the next one, or to the recording's end. A saved recording's times don't change, so each one's
+/// are read once and kept, a few hundred recordings at a time: reading every poll of a large Library in one go would
 /// hold the database for a second or more.
-fn categories(s: &St, ids: &[i64]) -> rusqlite::Result<Vec<(String, i64)>> {
+fn read_categories(s: &St, ids: &[i64]) -> rusqlite::Result<()> {
     let unread: Vec<i64> = {
         let known = s.categories.lock().unwrap();
         ids.iter().copied().filter(|id| !known.contains_key(id)).collect()
@@ -251,7 +289,7 @@ fn categories(s: &St, ids: &[i64]) -> rusqlite::Result<Vec<(String, i64)>> {
                            MAX(0, MIN(LEAD(e.at, 1, history.ended_at) OVER (PARTITION BY e.history_id ORDER BY e.at), history.ended_at) - e.at) AS secs
                     FROM stream_events e JOIN history ON history.id = e.history_id
                     WHERE e.history_id IN ({list}) AND history.ended_at IS NOT NULL
-                 ) WHERE COALESCE(game, '') != '' GROUP BY history_id, game"
+                 ) WHERE COALESCE(game, '') != '' GROUP BY history_id, game HAVING SUM(secs) > 0"
             ))?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?
@@ -263,6 +301,12 @@ fn categories(s: &St, ids: &[i64]) -> rusqlite::Result<Vec<(String, i64)>> {
             known.entry(id).or_default().push((game, secs));
         }
     }
+    Ok(())
+}
+
+/// The ten categories these recordings spent the most time in.
+fn categories(s: &St, ids: &[i64]) -> rusqlite::Result<Vec<(String, i64)>> {
+    read_categories(s, ids)?;
     let known = s.categories.lock().unwrap();
     let mut sums: BTreeMap<&str, i64> = BTreeMap::new();
     for (game, secs) in ids.iter().filter_map(|id| known.get(id)).flatten() {

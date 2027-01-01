@@ -104,6 +104,7 @@ fn router() -> Router<St> {
         .route("/channels/{login}/{kind}", delete(delete_schedule))
         .route("/recordings", get(list_recordings))
         .route("/history", get(list_history))
+        .route("/categories", get(list_categories))
         .route("/history/{id}", get(history_detail).delete(delete_history))
         .route("/history/{id}/media", get(history_media))
         .route("/history/{id}/live.m3u8", get(live_playlist))

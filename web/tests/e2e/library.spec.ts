@@ -260,6 +260,39 @@ test("statistics show what the numbers say, follow the time span and the service
   await expect(page.getByRole("radio", { name: "All", exact: true })).toBeChecked();
 });
 
+test("the Library lists the recordings of one category, picked there or in the statistics, and says where it begins", async ({ page }) => {
+  seedRecording({ title: "Category: all of it", categories: [[20, "Tiny Harbor"]] });
+  seedRecording({ login: "kick:mossbeard", name: "mossbeard", title: "Category: a part", categories: [[0, "Just Chatting"], [125, "Tiny Harbor"]] });
+  seedRecording({ title: "Category: another", categories: [[0, "Just Chatting"]] });
+  seedRecording({ title: "Category: in the trash", trashed: true, categories: [[0, "Thrown Away"]] });
+  const cards = page.getByRole("main").locator("a", { hasText: "Category:" });
+  const picker = page.getByRole("combobox", { name: "Category" });
+  await page.goto("/library/stats");
+  await page.getByRole("link", { name: "Tiny Harbor" }).click();
+  await expect(page).toHaveURL(/\/library\?category=Tiny\+Harbor$/);
+  await expect(picker).toHaveValue("Tiny Harbor");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.filter({ hasText: "all of it" })).toContainText("Tiny Harbor from the start");
+  await expect(cards.filter({ hasText: "a part" })).toContainText("Tiny Harbor from 2:05");
+  // the other recordings' categories are there to pick, those of the trash only in it
+  await expect(picker.getByRole("option", { name: "Thrown Away" })).toHaveCount(0);
+  await picker.selectOption("Just Chatting");
+  await expect(page).toHaveURL(/\/library\?category=Just\+Chatting$/);
+  await expect(cards.filter({ hasText: "another" })).toBeVisible();
+  await expect(cards.filter({ hasText: "all of it" })).toBeHidden();
+  await page.getByRole("button", { name: "Reset filters" }).click();
+  await expect(picker).toHaveValue("");
+  await expect(cards).toHaveCount(3);
+  await expect(page.getByText("from the start")).toHaveCount(0);
+  await page.getByRole("button", { name: "Trash", exact: true }).click();
+  await picker.selectOption("Thrown Away");
+  await expect(cards).toHaveText([/in the trash/]);
+  // an address with a category no recording has says so
+  await page.goto("/library?category=Nowhere");
+  await expect(page.getByText("No recordings match.")).toBeVisible();
+  await expect(picker).toHaveValue("Nowhere");
+});
+
 test("the trash is emptied only while all of it shows, every service with it, and has its own actions for what is picked", async ({ page }) => {
   seedRecording({ login: "kick:mossbeard", name: "mossbeard", title: "Trashed on Kick", trashed: true });
   await page.goto("/library?trash=true&hidden=kick");

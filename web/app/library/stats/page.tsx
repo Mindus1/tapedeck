@@ -280,9 +280,9 @@ function Categories({ s, t, lang }: Part) {
         <ol className="space-y-3 text-sm">
           {s.categories.map(([name, seconds]) => (
             <li key={name} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-center gap-3">
-              <span className="truncate" title={name}>
+              <Link href={`/library?${new URLSearchParams({ category: name })}`} title={name} className="truncate font-medium hover:text-accent-text">
                 {name}
-              </span>
+              </Link>
               {/* against the category with the most, which fills its bar */}
               <Share value={most > 0 ? seconds / most : 0} className="w-full" />
               <span className="w-14 text-right whitespace-nowrap">{long(seconds, lang)}</span>

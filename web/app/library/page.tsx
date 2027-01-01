@@ -12,6 +12,7 @@ import {
   button,
   ConfirmButton,
   Empty,
+  Filter,
   FilterBar,
   LoadMore,
   ResetFilters,
@@ -73,6 +74,26 @@ const DaySkeleton = () => (
   </div>
 );
 
+// One of the categories the Library's recordings (or the trash's) were in. A Library without any, as with services that
+// have none, has no such filter.
+function CategoryFilter({ trash, value, onChange }: { trash: boolean; value: string; onChange: (category: string) => void }) {
+  const { t, lang } = useT();
+  const [names, setNames] = useState<string[] | null>(null); // null until they are known
+  const load = useCallback(
+    async (current: () => boolean) => {
+      const names = await api<string[]>(`/categories${trash ? "?trashed=true" : ""}`);
+      if (current()) setNames(names.toSorted((a, b) => a.localeCompare(b, lang)));
+    },
+    [trash, lang],
+  );
+  useLive(load, ["history"]);
+  if (names?.length === 0 && !value) return null;
+  // the address may name one that no recording here has (any more): the field still says what the list was asked for
+  const known = names ?? [];
+  const pickable = value && !known.includes(value) ? [value, ...known] : known;
+  return <Filter label={t("Category")} value={value} options={[["", t("All categories")], ...pickable.map((name): [string, string] => [name, name])]} onChange={onChange} />;
+}
+
 // Search and filters come from the address, which a static export only knows in the browser (see channel/page.tsx).
 export default function LibraryPage() {
   return (
@@ -96,7 +117,7 @@ function Library() {
   const { t, lang } = useT();
   // the view is what the address says (libraryFilter), so it can be bookmarked; a change replaces the address
   const [params, setQuery] = useQuery();
-  const { q: search, status, starred, gone, trash, watched: watching } = libraryFilter(params);
+  const { q: search, status, starred, gone, trash, watched: watching, category } = libraryFilter(params);
   // null until the stored filter is read (the static page has none), so nothing loads unfiltered first
   const all = useShell().services;
   const ids = all.map((s) => s.id);
@@ -135,6 +156,7 @@ function Library() {
   if (starred) query.set("starred", "true");
   if (gone) query.set("only_copy", "true");
   if (watching) query.set("watched", watching);
+  if (category) query.set("category", category);
   if (trash) query.set("trashed", "true");
   const asked = String(query);
   const [back] = useState(() => (left?.visit === visitNow() && left?.asked === asked ? left : null));
@@ -201,6 +223,8 @@ function Library() {
   const filtered = trash || narrowed;
 
   const loaded = listed != null;
+  // of the list on screen, which stays while another category's loads
+  const listedCategory = new URLSearchParams(listed ?? "").get("category") ?? undefined;
   const selection = useSelection(entries.map((h) => h.id));
   // a failed load isn't on its way: the list it leaves is shown as it is, under the error
   const stale = loaded && listed !== asked && !error;
@@ -248,6 +272,7 @@ function Library() {
               </button>
               <StatusFilter shown={status} onChange={(shown) => setQuery({ status: statusParam(shown) })} />
               <WatchedFilter value={watching} onChange={(next) => setQuery({ watched: next })} />
+              <CategoryFilter trash={trash} value={category} onChange={(next) => setQuery({ category: next })} />
               {!trash && <ServiceFilter services={all} off={hidden ?? []} onChange={setHidden} />}
             </FilterBar>
             <button type="button" aria-pressed={trash} className={button.secondary} onClick={() => setQuery({ trash: trash ? null : "true" })}>
@@ -319,6 +344,7 @@ function Library() {
                     key={h.id}
                     h={h}
                     dated={!day}
+                    category={listedCategory}
                     menu={entryMenu(h, act, t, admin, share)}
                     select={admin ? selection.box(h.id) : undefined}
                   />
