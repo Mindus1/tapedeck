@@ -4,7 +4,7 @@
 
 | Option | Good for | Effort |
 |---|---|---|
-| 🐳 **[Docker Compose](#docker-compose)** (recommended) | Any server, NAS or desktop | One command |
+| 🐳 **[Docker](#docker)** (recommended) | Any server, NAS or desktop | One command |
 | ☁️ **[Coolify](#coolify)** | Self-hosted PaaS with HTTPS and domains | A few clicks |
 | 🟧 **[Proxmox VE](#proxmox-ve)** | An LXC container on a Proxmox host | One command |
 | 🖥️ **[Without Docker](#without-docker)** | Bare metal Linux (systemd), Windows | One script on Linux; build it yourself on Windows |
@@ -12,15 +12,48 @@
 
 Docker is recommended. The image includes the exact Streamlink, yt-dlp and ffmpeg versions the app is tested with, and it runs the UI and backend as one process.
 
-## Docker Compose
+## Docker
+
+Save this as `compose.yaml` in a folder of its own:
+
+```yaml
+services:
+  tapedeck:
+    image: ghcr.io/ferrichrome/tapedeck:latest
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+      PUID: ${PUID:-}
+      PGID: ${PGID:-}
+      UMASK: ${UMASK:-022}
+    ports:
+      - 8080:8080
+    volumes:
+      - ./config:/config
+      - ${RECORDINGS_PATH:-./recordings}:/recordings
+```
+
+Then start it there:
+
+```bash
+docker compose up -d
+```
+
+Or without a file, in one command. Options go into it as `-e TZ=Europe/Berlin`, and another folder for recordings in place of `./recordings`:
+
+```bash
+docker run -d --name tapedeck --restart unless-stopped -p 8080:8080 -v ./config:/config -v ./recordings:/recordings ghcr.io/ferrichrome/tapedeck
+```
+
+The image `ghcr.io/ferrichrome/tapedeck` is the latest release, for amd64 and arm64. `config` and `recordings` are created in the folder you are in.
+
+**Build it yourself:** only this needs the whole repository. It's the way on an x86 CPU without AVX2 (from before about 2013) if you want local transcripts, since the prebuilt whisper.cpp needs it.
 
 ```bash
 git clone https://github.com/ferrichrome/tapedeck.git
 cd tapedeck
-docker compose up -d
+docker compose up -d --build
 ```
-
-This pulls the prebuilt image `ghcr.io/ferrichrome/tapedeck:latest` (the latest release, for amd64 and arm64). To build from source instead, run `docker compose up -d --build`; that's the way on an x86 CPU without AVX2 (from before about 2013) if you want local transcripts, since the prebuilt whisper.cpp needs it.
 
 Open **http://localhost:8080** (or `http://<server-ip>:8080` from another device) and follow **Get started**: enter your Twitch credentials, then record a channel.
 
@@ -54,7 +87,7 @@ The compose file publishes port **8080** on all network interfaces. To use anoth
 
 **Other tags:** each release also has its version (`0.2.0`, `0.2`), and `edge` is the development version, rebuilt with every change. Put one in `image:` in `compose.yaml` to stay on it. An older version doesn't open a database that a newer one has changed, so keep a copy of `config/` before you try `edge`: [how to go back](troubleshooting.md#going-back-to-an-older-version).
 
-Run `docker compose pull && docker compose up -d` to update (or `git pull && docker compose up -d --build` when you build it yourself). A recording that is running during the restart continues when the container comes back up, and the restart gap is filled in from the VOD once the stream is over (if the channel keeps VODs).
+Run `docker compose pull && docker compose up -d` to update (or `git pull && docker compose up -d --build` when you build it yourself). If you started it with `docker run`, run `docker pull ghcr.io/ferrichrome/tapedeck` and `docker rm -f tapedeck`, then the same command again, in the same folder. A recording that is running during the restart continues when the container comes back up, and the restart gap is filled in from the VOD once the stream is over (if the channel keeps VODs).
 
 ### The old image address
 
@@ -75,7 +108,7 @@ Coolify builds the same `Dockerfile`:
 4. **Persistent Storage:** add two volumes, keeping config and recordings separate:
    - Destination `/config`, for the database and credentials.
    - Destination `/recordings`, for the video files. Use a host path such as `/mnt/storage/twitch` if the files should go to a specific disk.
-5. **Environment Variables:** `ALLOWED_HOSTS=<your domain>` while no admin password is set, since Tapedeck otherwise answers only on IP addresses and local names; optionally `TZ=Europe/Berlin`, and `PUID`/`PGID` to run as a user other than root (see [Docker Compose](#docker-compose)).
+5. **Environment Variables:** `ALLOWED_HOSTS=<your domain>` while no admin password is set, since Tapedeck otherwise answers only on IP addresses and local names; optionally `TZ=Europe/Berlin`, and `PUID`/`PGID` to run as a user other than root (see [Docker Compose](#docker)).
 6. **Domains:** set a domain for HTTPS through Coolify's proxy, or leave it empty to keep the app off the internet.
 7. **Deploy**.
 
