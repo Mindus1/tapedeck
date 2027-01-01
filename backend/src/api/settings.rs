@@ -816,42 +816,6 @@ pub(super) struct StorageSettingsOut {
     encoder_args: std::collections::BTreeMap<&'static str, &'static str>,
     /// How far the chat index is; `None` when it couldn't be read.
     chat_index: Option<crate::chat_index::Status>,
-    sound_gaps: SoundGaps,
-}
-
-/// The saved recordings with a gap in their sound at every segment (`history.sound_gaps`): how many, their size, and
-/// how many of them wait for or get their sound repaired.
-#[derive(Serialize)]
-pub(super) struct SoundGaps {
-    recordings: i64,
-    bytes: i64,
-    queued: i64,
-}
-
-fn sound_gaps(db: &rusqlite::Connection) -> rusqlite::Result<SoundGaps> {
-    db.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(bytes), 0), COALESCE(SUM(EXISTS(SELECT 1 FROM jobs j WHERE j.history_id = h.id
-            AND j.kind = 'fix_sound' AND j.state IN ('queued', 'running'))), 0)
-         FROM history h WHERE sound_gaps > 0 AND status = 'done' AND deleted_at IS NULL",
-        [],
-        |r| Ok(SoundGaps { recordings: r.get(0)?, bytes: r.get(1)?, queued: r.get(2)? }),
-    )
-}
-
-/// Queues a sound repair for every saved recording with gaps in its sound that has none waiting, one at a time in the
-/// files queue.
-pub(super) async fn fix_sound(State(s): State<St>) -> ApiResult<Value> {
-    let ids: Vec<i64> = {
-        let db = s.db.lock().unwrap();
-        let mut query = db.prepare(
-            "SELECT id FROM history h WHERE sound_gaps > 0 AND status = 'done' AND deleted_at IS NULL
-               AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.history_id = h.id AND j.kind = 'fix_sound' AND j.state IN ('queued', 'running'))
-             ORDER BY id",
-        )?;
-        query.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?
-    };
-    crate::jobs::enqueue_all(&s, "fix_sound", &ids)?;
-    Ok(Json(json!({ "queued": ids.len() })))
 }
 
 /// The storage settings as `value` has them (an import reads its file first), with their defaults.
@@ -876,13 +840,11 @@ fn storage_settings(value: impl Fn(&str) -> Option<String>) -> StorageSettings {
 pub(super) async fn get_storage_settings(State(s): State<St>) -> ApiResult<StorageSettingsOut> {
     let listing = transcode::encoder_listing().await.unwrap_or_default();
     let encoders: std::collections::BTreeMap<_, _> = ["av1", "hevc"].into_iter().map(|c| (c, transcode::encoders(&listing, c))).collect();
-    let sound_gaps = sound_gaps(&s.db.lock().unwrap())?;
     Ok(Json(StorageSettingsOut {
         settings: storage_settings(|k| s.setting(k)),
         encoder_args: encoders.values().flatten().map(|e| (*e, transcode::quality_args(e))).collect(),
         encoders,
         chat_index: crate::chat_index::status(&s).ok(),
-        sound_gaps,
     }))
 }
 
@@ -1678,28 +1640,6 @@ mod tests {
         assert_eq!((&preview["moving"], &preview["left_out"]), (&json!(1), &json!([{ "why": "busy", "count": 1 }])));
         assert_eq!(call(&s, "POST", "/storage/relayout", None, Some(&admin)).await.json(), json!({ "queued": 1 }));
         assert_eq!(one::<String>(&s, "SELECT group_concat(kind || history_id) FROM jobs"), "relayout1,relayout2");
-    }
-
-    #[tokio::test]
-    async fn queues_the_sound_repair_of_recordings_with_gaps() {
-        let (s, admin, viewer) = protected().await;
-        seed(
-            &s,
-            "INSERT INTO history(id, login, started_at, status, file, bytes, sound_gaps, deleted_at) VALUES
-                (1, 'vexa', 0, 'done', '/r/1.mp4', 5, 1, NULL), (2, 'vexa', 0, 'done', '/r/2.mp4', 7, 1, NULL),
-                (3, 'vexa', 0, 'done', '/r/3.mp4', 9, 0, NULL), (4, 'vexa', 0, 'done', '/r/4.mp4', 9, 1, 100)",
-        );
-        async fn gaps(s: &crate::St, admin: &str) -> serde_json::Value {
-            call(s, "GET", "/storage/settings", None, Some(admin)).await.json()["sound_gaps"].clone()
-        }
-        assert_eq!(gaps(&s, &admin).await, json!({ "recordings": 2, "bytes": 12, "queued": 0 }));
-        assert_eq!(call(&s, "POST", "/storage/sound", None, Some(&viewer)).await.status, StatusCode::FORBIDDEN);
-
-        assert_eq!(call(&s, "POST", "/storage/sound", None, Some(&admin)).await.json(), json!({ "queued": 2 }));
-        assert_eq!(one::<String>(&s, "SELECT group_concat(kind || history_id) FROM jobs"), "fix_sound1,fix_sound2");
-        assert_eq!(gaps(&s, &admin).await, json!({ "recordings": 2, "bytes": 12, "queued": 2 }));
-        // the waiting ones aren't queued twice
-        assert_eq!(call(&s, "POST", "/storage/sound", None, Some(&admin)).await.json(), json!({ "queued": 0 }));
     }
 
     async fn exported(s: &crate::St) -> Value {

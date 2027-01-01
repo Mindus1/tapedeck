@@ -439,7 +439,7 @@ export type CutKind = "trim_start" | "trim_end" | "split";
 export type Job = {
   id: number;
   kind:
-    | "transcribe" | "summarize" | "previews" | "transcode" | "transcode_now" | "verify" | "redownload" | "subtitles" | "fix_sound" | "chat" | "archive" | "relayout" | "vod"
+    | "transcribe" | "summarize" | "previews" | "transcode" | "transcode_now" | "verify" | "redownload" | "subtitles" | "chat" | "archive" | "relayout" | "vod"
     | CutKind;
   history_id: number;
   title: string | null;
@@ -586,8 +586,6 @@ export type StorageSettings = {
   chat_index: { messages: number; bytes: number; indexed: number; total: number } | null;
   encoders: Record<"av1" | "hevc", string[]>; // what this server's ffmpeg has, in the order they're tried
   encoder_args: Record<string, string>; // each encoder's own quality arguments
-  // saved recordings with a short gap in their sound at every segment, their size, and how many wait for or get a repair
-  sound_gaps: { recordings: number; bytes: number; queued: number };
 };
 
 // A channel's cleanup rules (null: off) and how many recordings they'd let go tonight.

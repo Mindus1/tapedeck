@@ -153,9 +153,9 @@ impl std::ops::Deref for Scratch {
     }
 }
 
-/// Fails unless the disk has room for the video `copies` times more, before a job writes it again (`storage::room_for`).
-fn room_for_copies(video: &Path, copies: u64) -> std::io::Result<()> {
-    storage::room_for(video, copies * video.metadata().map_or(0, |m| m.len()))
+/// Fails unless the disk has room for the video once more, before a job writes it again (`storage::room_for`).
+fn room_for_copy(video: &Path) -> std::io::Result<()> {
+    storage::room_for(video, video.metadata().map_or(0, |m| m.len()))
 }
 
 /// `(video, name, login)` of a saved MP4 recording.
@@ -434,7 +434,7 @@ pub async fn transcode(s: &St, job: &Job) -> Result<(), JobError> {
         mark_done(s)?;
         return Ok(());
     }
-    if let Err(full) = room_for_copies(&video, 1) {
+    if let Err(full) = room_for_copy(&video) {
         // failed, a scheduled one would wait for Retry (`awaits_transcode`); this way the next night asks again
         if job.kind == "transcode" {
             warn!("[{login}] {name} isn't transcoded for now: {full}");
@@ -531,7 +531,7 @@ async fn as_large(video: &Path, tmp: &Path) -> Result<(), JobError> {
 /// goes; a track of an earlier transcript is replaced, and without a transcript (it was removed) it goes.
 pub async fn embed_subtitles(s: &St, job: &Job) -> Result<(), JobError> {
     let (video, ..) = saved_mp4(s, job.history_id)?;
-    room_for_copies(&video, 1)?;
+    room_for_copy(&video)?;
     let vtt = Some(video.with_extension("vtt")).filter(|vtt| vtt.exists());
     let tmp = Scratch(video.with_extension("subtitles.mp4"));
     // MP4 keeps text subtitles as mov_text (`-c:s` after `-c copy`: the last one wins); `-map 0` would also
@@ -569,122 +569,6 @@ async fn replace_video(s: &St, id: i64, tmp: &Path, video: &Path) -> Result<(), 
     let bytes = std::fs::metadata(video)?.len() as i64;
     s.db.lock().unwrap().execute("UPDATE history SET bytes = ?2 WHERE id = ?1", params![id, bytes])?;
     Ok(())
-}
-
-/// Each packet of the picture after the one before by its own duration wherever they were further apart than one and a
-/// half: the gap the old join left at every segment. The PTS keeps its distance from the DTS (B-frames).
-const CLOSE_PICTURE: &str = "setts=dts='if(N,PREV_OUTDTS+if(gt(DTS-PREV_INDTS,1.5*DURATION),DURATION,DTS-PREV_INDTS),DTS)'\
-    :pts='if(N,PREV_OUTDTS+if(gt(DTS-PREV_INDTS,1.5*DURATION),DURATION,DTS-PREV_INDTS),DTS)+PTS-DTS'";
-/// The same for the sound, whose packets have no reordering.
-const CLOSE_SOUND: &str = "setts=ts='if(N,PREV_OUTPTS+if(gt(PTS-PREV_INPTS,1.5*DURATION),DURATION,PTS-PREV_INPTS),PTS)'";
-
-/// Repairs a recording joined with a gap in its timeline at every segment (`sound_gaps`), whose sound players run on
-/// ahead of the picture. The picture's gaps are closed, every packet copied: the file gets the timeline a join gives
-/// today, so chat, chapters and transcripts fit it again. The sound's gaps are closed the same way where that leaves it
-/// as long as the picture. Else it is brought to the picture's length and encoded again: where the stream dropped frames,
-/// closing takes their time out of the picture too, and the sound 0.1.9rc8's repair stretched to the gapped picture
-/// (`sound_gaps = 2`) has no gaps left to close. One with less than half a second to close is left as it is, and so is one
-/// without sound, or with one whose length can't be told (`sound_secs`).
-pub async fn fix_sound(s: &St, job: &Job) -> Result<(), JobError> {
-    let id = job.history_id;
-    let (video, ..) = saved_mp4(s, id)?;
-    let stretched: bool = s.db.lock().unwrap().query_row("SELECT sound_gaps = 2 FROM history WHERE id = ?1", [id], |r| r.get(0))?;
-    let unmark = || s.db.lock().unwrap().execute("UPDATE history SET sound_gaps = 0 WHERE id = ?1", [id]);
-    let Some(before) = lengths(&video).await else {
-        // a file that can be read is as it was made: another try would find the same
-        duration(&video).await.ok_or_else(|| JobError::Fatal("The video's length can't be read".into()))?;
-        info!("recording {id} has no sound to repair, or none that can be measured");
-        unmark()?;
-        return Ok(());
-    };
-    if stretched || before.picture - before.sound >= 0.5 {
-        // the picture alone, and the whole file made from it
-        room_for_copies(&video, 2)?;
-        let picture = Scratch(video.with_extension("picture.mp4"));
-        let closed = Command::new("ffmpeg")
-            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
-            .arg(&video)
-            .args(["-map", "0:v", "-c", "copy", "-bsf:v", CLOSE_PICTURE])
-            .args(finalize::MP4_OUT)
-            .arg(&*picture)
-            .kill_on_drop(true)
-            .logged()
-            .output()
-            .await?;
-        let failed = |out: &std::process::Output| {
-            JobError::Fatal(format!("Repairing the sound failed: {}", String::from_utf8_lossy(&out.stderr).trim()))
-        };
-        if !closed.status.success() {
-            return Err(failed(&closed));
-        }
-        let length = duration(&picture).await.ok_or_else(|| JobError::Fatal("The video's length can't be read".into()))?;
-        if before.picture - length >= 0.5 {
-            let tmp = Scratch(video.with_extension("sound.mp4"));
-            let mut args: Vec<std::ffi::OsString> = vec!["-i".into(), picture.as_os_str().into(), "-i".into(), video.as_os_str().into()];
-            args.extend(["-map", "0:v", "-map", "1:a", "-map", "1:s?", "-c", "copy"].map(Into::into));
-            args.extend(["-map_metadata", "1", "-map_chapters", "1"].map(Into::into));
-            if !stretched && (length - before.sound).abs() <= 0.1 {
-                args.extend(["-bsf:a", CLOSE_SOUND].map(Into::into));
-            } else {
-                // played back to back, each sample a little nearer to or further from the last, until the sound ends where the
-                // picture does (as 0.1.9rc8's stretch did, the other way)
-                let sound = format!("asetpts=N/(SR*{:.9})/TB,aresample=async=2000:min_hard_comp=1:first_pts=0", before.sound / length);
-                args.extend(["-af".into(), sound.into(), "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
-            }
-            args.extend(finalize::MP4_OUT.map(Into::into));
-            args.push(tmp.as_os_str().into());
-            let out = with_progress(s, job.id, length, args).await?;
-            if !out.status.success() {
-                return Err(failed(&out));
-            }
-            repaired(&before, &tmp).await?;
-            replace_video(s, id, &tmp, &video).await?;
-        }
-    }
-    unmark()?;
-    s.changed("history");
-    Ok(())
-}
-
-/// A file's picture (seconds and frames) and sound, as the repair compares them.
-struct Lengths {
-    picture: f64,
-    frames: u64,
-    /// By its frames (`sound_secs`): how long players play it.
-    sound: f64,
-}
-
-async fn lengths(video: &Path) -> Option<Lengths> {
-    let picture = duration(video).await?;
-    let frames = probe(video, "stream=nb_frames").await?.parse().ok()?;
-    let sound = ffprobe(video, &["-select_streams", "a:0", "-show_entries", "stream=codec_name,profile,sample_rate,nb_frames"]).await?;
-    Some(Lengths { picture, frames, sound: sound_secs(&sound)? })
-}
-
-/// Keeps the original unless the repaired file `tmp` has every frame, its sound ends where its picture does, and it got
-/// shorter by what gaps of some ten milliseconds every six seconds come to (under one percent).
-async fn repaired(before: &Lengths, tmp: &Path) -> Result<(), JobError> {
-    let after = lengths(tmp).await.ok_or_else(|| JobError::Fatal("The repaired file's length can't be read".into()))?;
-    let keep = |why: String| Err(JobError::Fatal(format!("{why}; the original stays")));
-    if after.frames != before.frames {
-        return keep(format!("The repaired file has {} frames instead of {}", after.frames, before.frames));
-    }
-    if (after.picture - after.sound).abs() > 0.1 {
-        return keep("The repaired sound isn't as long as the picture".into());
-    }
-    if after.picture > before.picture || before.picture - after.picture > before.picture / 100.0 + 1.0 {
-        return keep(format!("The repaired file is {:.1} s long instead of {:.1} s", after.picture, before.picture));
-    }
-    Ok(())
-}
-
-/// The sound's length by its frames, from ffprobe's `codec_name,profile,sample_rate,nb_frames`: a player plays them one
-/// after another whatever their timestamps say. AAC LC only, whose frames are 1024 samples each.
-fn sound_secs(probed: &str) -> Option<f64> {
-    match probed.trim().split(',').collect::<Vec<_>>()[..] {
-        ["aac", "LC", rate, frames] => Some(frames.parse::<f64>().ok()? * 1024.0 / rate.parse::<f64>().ok()?),
-        _ => None,
-    }
 }
 
 /// Whether the recording's Twitch VOD can replace its file: not when it went on after its channel came back (two
@@ -895,7 +779,7 @@ fn subtitles_again(s: &St, id: i64, video: &Path, shifted: bool) -> Result<(), J
 fn downloaded(db: &rusqlite::Connection, id: i64, bytes: i64) -> rusqlite::Result<usize> {
     db.execute(
         "UPDATE history SET bytes = ?2, damaged = NULL, checked_at = ?3, transcoded = 0, previews = 0,
-            transcode_encoder = NULL, transcode_args = NULL, original_bytes = NULL, original_resolution = NULL, sound_gaps = 0
+            transcode_encoder = NULL, transcode_args = NULL, original_bytes = NULL, original_resolution = NULL
          WHERE id = ?1",
         params![id, bytes, now()],
     )
@@ -935,14 +819,6 @@ pub fn transcode_window_open(s: &St) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{Encoding, check_args, encoders};
-
-    #[test]
-    fn counts_the_sound_by_its_frames() {
-        assert_eq!(super::sound_secs("aac,LC,48000,3750\n"), Some(80.0));
-        assert_eq!(super::sound_secs("aac,HE-AAC,48000,3750"), None); // frames of another length
-        assert_eq!(super::sound_secs("opus,N/A,48000,4000"), None);
-        assert_eq!(super::sound_secs("aac,LC,48000,N/A"), None);
-    }
 
     #[test]
     fn takes_only_quality_options() {
@@ -1267,103 +1143,6 @@ mod tests {
             let kept = done.ends_with("NULL");
             assert_eq!(super::transcode(&s, &job("transcode_now")).await.is_err(), kept, "{done}");
         }
-    }
-
-    /// A recording joined as before 0.1.9rc8: each 2 s segment after the one before by its longest stream.
-    fn joined_the_old_way(dir: &Path, name: &str) -> PathBuf {
-        let parts = dir.join(format!("{name}.parts"));
-        crate::test_video(60, &parts, &["-f", "segment", "-segment_time", "2", "-segment_format", "mpegts", "seg%03d.ts"]);
-        let mut segments: Vec<String> =
-            std::fs::read_dir(&parts).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-        segments.sort();
-        std::fs::write(parts.join("list.txt"), segments.iter().map(|name| format!("file '{name}'\n")).collect::<String>()).unwrap();
-        let rec = dir.join(format!("{name}.mp4"));
-        let joined = std::process::Command::new("ffmpeg")
-            .args(["-v", "error", "-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy"])
-            .arg(&rec)
-            .current_dir(&parts)
-            .status();
-        assert!(joined.unwrap().success());
-        rec
-    }
-
-    /// Runs ffmpeg.
-    #[tokio::test]
-    #[ignore]
-    async fn closes_the_gaps_the_old_join_left() {
-        let s = crate::test_state();
-        let dir = crate::test_path("fix-sound");
-        let rec = joined_the_old_way(&dir, "rec");
-        saved(&s, 1, "chan", 0, &rec);
-        crate::seed(&s, "UPDATE history SET sound_gaps = 1");
-        let before = super::lengths(&rec).await.unwrap();
-        assert!(before.picture - before.sound >= 0.5, "{} s of picture, {} s of sound", before.picture, before.sound);
-
-        super::fix_sound(&s, &job("fix_sound")).await.unwrap();
-        let after = super::lengths(&rec).await.unwrap();
-        assert_eq!(after.frames, before.frames);
-        assert!((after.picture - after.sound).abs() < 0.1, "{} s of picture, {} s of sound", after.picture, after.sound);
-        // the sound copied with its gaps closed: as long as players played it before
-        assert!((after.sound - before.sound).abs() < 0.001);
-        let gaps = crate::recorder::pipeline_test::audio_gaps(&rec);
-        assert!(gaps.is_empty(), "gaps in the sound at (time, length) {gaps:?}");
-        assert_eq!(one::<i64>(&s, "SELECT sound_gaps FROM history"), 0);
-        assert_eq!(one::<i64>(&s, "SELECT bytes FROM history"), std::fs::metadata(&rec).unwrap().len() as i64);
-
-        // nothing left to repair: the file stays as it is
-        let modified = std::fs::metadata(&rec).unwrap().modified().unwrap();
-        super::fix_sound(&s, &job("fix_sound")).await.unwrap();
-        assert_eq!(std::fs::metadata(&rec).unwrap().modified().unwrap(), modified);
-    }
-
-    /// Runs ffmpeg.
-    #[tokio::test]
-    #[ignore]
-    async fn a_recording_whose_sound_cant_be_measured_isnt_offered_for_repair_again() {
-        let s = crate::test_state();
-        let dir = crate::test_dir("fix-no-sound");
-        let marked = || one::<i64>(&s, "SELECT sound_gaps FROM history");
-        saved(&s, 1, "chan", 0, &dir.join("rec.mp4"));
-        for codec in [&["-an"][..], &["-c:a", "libopus"]] {
-            crate::seed(&s, "UPDATE history SET sound_gaps = 1");
-            video(&dir, "rec.mp4", codec);
-            super::fix_sound(&s, &job("fix_sound")).await.unwrap();
-            assert_eq!(marked(), 0, "{codec:?}");
-        }
-        // one that can't be read may be a disk that is away
-        crate::seed(&s, "UPDATE history SET sound_gaps = 1");
-        std::fs::remove_file(dir.join("rec.mp4")).unwrap();
-        assert!(super::fix_sound(&s, &job("fix_sound")).await.is_err());
-        assert_eq!(marked(), 1);
-    }
-
-    /// Runs ffmpeg: what 0.1.9rc8's repair did, the sound stretched to the gapped picture's length.
-    #[tokio::test]
-    #[ignore]
-    async fn brings_back_the_sound_0_1_9rc8_stretched() {
-        let s = crate::test_state();
-        let dir = crate::test_path("fix-stretched");
-        let gapped = joined_the_old_way(&dir, "gapped");
-        let rec = dir.join("rec.mp4");
-        let stretched = std::process::Command::new("ffmpeg")
-            .args(["-v", "error", "-i"])
-            .arg(&gapped)
-            .args(["-c:v", "copy", "-af", "aresample=async=2000:min_hard_comp=1:first_pts=0", "-c:a", "aac"])
-            .arg(&rec)
-            .status();
-        assert!(stretched.unwrap().success());
-        saved(&s, 1, "chan", 0, &rec);
-        crate::seed(&s, "UPDATE history SET sound_gaps = 2");
-        let before = super::lengths(&rec).await.unwrap();
-        assert!((before.picture - before.sound).abs() < 0.1, "stretched to the picture");
-
-        super::fix_sound(&s, &job("fix_sound")).await.unwrap();
-        let after = super::lengths(&rec).await.unwrap();
-        assert_eq!(after.frames, before.frames);
-        assert!(before.picture - after.picture >= 0.5, "the picture's gaps closed: {} s, {} s before", after.picture, before.picture);
-        assert!((after.picture - after.sound).abs() < 0.1, "{} s of picture, {} s of sound", after.picture, after.sound);
-        assert!(crate::recorder::pipeline_test::audio_gaps(&rec).is_empty());
-        assert_eq!(one::<i64>(&s, "SELECT sound_gaps FROM history"), 0);
     }
 
     /// Runs ffmpeg: a recording that goes to the trash while it is transcoded takes the transcode along.

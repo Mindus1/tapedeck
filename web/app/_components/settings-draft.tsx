@@ -37,7 +37,7 @@ export type Forms = {
     clear_api_key: boolean;
     budget: string; // "" = no limit
   };
-  storage: Omit<StorageSettings, "encoders" | "encoder_args" | "chat_index" | "sound_gaps">;
+  storage: Omit<StorageSettings, "encoders" | "encoder_args" | "chat_index">;
   notify: { targets: NotifyTarget[] };
   // the added services' settings by `settingName`, and which secrets go (`clearName`)
   extensions: Record<string, string | boolean>;

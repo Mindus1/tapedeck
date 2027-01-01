@@ -11,8 +11,8 @@ pub enum Lane {
     Heavy,
     /// Waits on a cloud API or a download: a few at once.
     Network,
-    /// Rewrites or moves a saved MP4 (transcode, download again, embed subtitles, repair the sound, cut, to the archive or
-    /// the current folders): one at a time, so none replaces the file under another. Transcodes start only in the set hours unless
+    /// Rewrites or moves a saved MP4 (transcode, download again, embed subtitles, cut, to the archive or the current
+    /// folders): one at a time, so none replaces the file under another. Transcodes start only in the set hours unless
     /// asked for by hand.
     Night,
     /// A past stream downloading as a recording of its own: one at a time, which is enough and leaves the connection to
@@ -35,8 +35,9 @@ impl Lane {
 pub fn lane(kind: &str, engine: &str) -> Lane {
     match kind {
         "vod" => Lane::Download,
-        "transcode" | "transcode_now" | "redownload" | "subtitles" | "fix_sound" | "archive" | "relayout" | "trim_start" | "trim_end"
-        | "split" => Lane::Night,
+        "transcode" | "transcode_now" | "redownload" | "subtitles" | "archive" | "relayout" | "trim_start" | "trim_end" | "split" => {
+            Lane::Night
+        }
         "previews" | "verify" => Lane::Heavy,
         "transcribe" if engine == "local" => Lane::Heavy,
         _ => Lane::Network,
@@ -164,8 +165,8 @@ fn add(s: &St, kind: &str, history_ids: &[i64], arg: Option<&str>, insert: &str)
 
 /// A recording going to the trash takes its jobs along: the waiting and failed ones go (what they cost stays booked,
 /// `spending`), and a running one is stopped and waited for, so none touches the files once they move. Dropping its future
-/// kills its ffmpeg, and transcode, subtitles, fix_sound, redownload and a cut remove their scratch files. The audio a
-/// transcription would have gone on from goes here.
+/// kills its ffmpeg, and transcode, subtitles, redownload and a cut remove their scratch files. The audio a transcription
+/// would have gone on from goes here.
 pub async fn cancel(s: &St, history_id: i64) {
     let unfinished = {
         let db = s.db.lock().unwrap();
@@ -360,7 +361,6 @@ async fn work(s: &St, job: &Job) -> Result<(), JobError> {
         "verify" => transcode::verify(s, job).await,
         "redownload" => transcode::redownload(s, job).await,
         "subtitles" => transcode::embed_subtitles(s, job).await,
-        "fix_sound" => transcode::fix_sound(s, job).await,
         "chat" => crate::chat::replay(s, job).await,
         "archive" => crate::storage::archive_one(s, job).await,
         "relayout" => crate::relayout::run(s, job).await,
