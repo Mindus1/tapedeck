@@ -7,7 +7,7 @@
 Add a channel, choose a quality, and Tapedeck captures the next stream or every future one.
 Recordings are saved as MP4 with chapters and chat, and play right in the browser.
 
-**[Website](https://ferrichrome.github.io/tapedeck/)**
+**[Website](https://tapedeck.ferrichrome.org/)**
 
 ![Rust](https://img.shields.io/badge/backend-Rust%20%2B%20axum-b7410e?logo=rust&logoColor=white)
 ![Next.js](https://img.shields.io/badge/frontend-Next.js%2016-000000?logo=nextdotjs&logoColor=white)

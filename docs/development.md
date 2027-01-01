@@ -25,7 +25,7 @@ To try a production-like setup without Docker, run `pnpm build` in `web/`, then 
 
 ## Website
 
-`site/public/` is the website at https://ferrichrome.github.io/tapedeck/: plain HTML, CSS and JavaScript without a build step. A merge that changes it puts it online. To look at it, run `python3 -m http.server -d site/public`.
+`site/public/` is the website at https://tapedeck.ferrichrome.org/: plain HTML, CSS and JavaScript without a build step. A merge that changes it puts it online. To look at it, run `python3 -m http.server -d site/public`.
 
 - The English text is in `index.html`, the German in `language.js`, under the key that the element has in `data-t` (its content) or `data-ta` (its `aria-label`). What the scripts write has both languages side by side in `script.js`. `node site/check.mjs` finds missing German and missing files.
 - `scene.js` draws the bay with WebGL. `node site/stills.mjs` makes the pictures in `assets/` from it, and is run again after a change to the scene. It takes Chromium from `web/`, as the browser tests do.
@@ -66,7 +66,7 @@ Everything runs on GitHub's own runners. The workflows are in `.github/workflows
 |---|---|---|
 | `ci.yml` | pull requests, and `main` through `release.yml` | Lints the Rust code, the web UI, the scripts, the Dockerfile and the workflows. Runs the backend's tests (at least 85 % of the lines covered) and the browser tests. Refuses new dependencies with known vulnerabilities. Builds the image for amd64 and arm64, starts each one (`scripts/smoke-test.sh`) and scans it for critical vulnerabilities that have a fix |
 | `pull-request.yml` | pull requests | Checks the title against [Conventional Commits](../CONTRIBUTING.md#pull-requests), and that no [AI tool is credited](../CONTRIBUTING.md#ai-tools) |
-| `pages.yml` | `main`, when `site/` changes | Puts the [website](#website) on GitHub Pages |
+| `website.yml` | `main`, when `site/` changes | Puts the [website](#website) on Cloudflare Workers |
 | `codeql.yml` | pull requests, `main`, once a week | Looks for security holes in the web UI, the scripts and the workflows with [CodeQL](https://codeql.github.com), also in pull requests from forks |
 | `release.yml` | `main` | Runs `ci.yml` again, keeps the release pull request up to date, publishes the image and the release |
 | `fuzz.yml` | once a week | Feeds the parsers of everything that comes from outside with random changes of real answers, 15 minutes each |
