@@ -470,6 +470,22 @@ const STEPS: &[&str] = &[
     // password, which several people share: its layout of the Now page goes.
     "CREATE TABLE appearances(viewer TEXT PRIMARY KEY, settings TEXT NOT NULL);
      DELETE FROM now_layouts WHERE viewer = 'viewer';",
+    // 49: the extension catalog there is from the start moved (`PRESET` in services/extension/store.rs). Its old address becomes
+    // the new one, once, in the list, in what is remembered of its key and was warned of, and in the trust of automatic updates.
+    // Where both are there, what was kept for the old one counts: that was checked with the built-in key.
+    "UPDATE settings SET value = (SELECT json_group_array(address ORDER BY place) FROM (
+         SELECT iif(value COLLATE NOCASE IN ('https://github.com/Mindus1/tapedeck-extensions', 'https://github.com/ferrichrome/tapedeck-extensions'),
+             'https://github.com/ferrichrome/tapedeck-extensions', value) AS address, min(key) AS place FROM json_each(settings.value) GROUP BY address))
+       WHERE key = 'extension_catalogs' AND iif(json_valid(value), json_type(value), '') = 'array';
+     UPDATE settings SET value = (SELECT json_group_object(slot, value) FROM (
+         SELECT iif(address COLLATE NOCASE IN ('https://github.com/Mindus1/tapedeck-extensions', 'https://github.com/ferrichrome/tapedeck-extensions'),
+             'https://github.com/ferrichrome/tapedeck-extensions' || named, address || named) AS slot, value,
+             min(address <> 'https://github.com/Mindus1/tapedeck-extensions') FROM (
+             SELECT value, substr(key, 1, instr(key || '#', '#') - 1) AS address, substr(key, instr(key || '#', '#')) AS named
+             FROM json_each(settings.value)) GROUP BY slot))
+       WHERE key IN ('extension_keys', 'extension_keys_warned') AND iif(json_valid(value), json_type(value), '') = 'object';
+     UPDATE settings SET value = 'https://github.com/ferrichrome/tapedeck-extensions' WHERE substr(key, 1, 15) = 'extension_auto_'
+         AND value COLLATE NOCASE IN ('https://github.com/Mindus1/tapedeck-extensions', 'https://github.com/ferrichrome/tapedeck-extensions');",
 ];
 
 /// What may keep the recording 1, as SQL, and whether it does: for the two places that go by it, cleanup and the minimum length.
@@ -775,6 +791,32 @@ mod tests {
         db.execute_batch("INSERT INTO now_layouts(viewer, layout) VALUES ('viewer', '{}'), ('admin', '{}'), ('sso:vic', '{}')").unwrap();
         migrate(&db).unwrap();
         assert_eq!(rows::<String>(&db, "SELECT viewer FROM now_layouts ORDER BY viewer"), ["admin", "sso:vic"]);
+    }
+
+    #[test]
+    fn moves_the_preset_catalog_and_leaves_what_it_cant_read() {
+        let (old, new) = ("https://github.com/Mindus1/tapedeck-extensions", "https://github.com/ferrichrome/tapedeck-extensions");
+        let list = |addresses: &[&str]| serde_json::to_string(addresses).unwrap();
+        let (fork, branch) = (format!("{old}-2"), format!("{old}/tree/dev"));
+        for (key, before, after) in [
+            ("extension_catalogs", list(&["https://a.test/x", &old.to_lowercase(), old, new]), list(&["https://a.test/x", new])),
+            ("extension_catalogs", list(&[&fork, &branch]), list(&[&fork, &branch])),
+            ("extension_catalogs", "[]".into(), "[]".into()),
+            ("extension_catalogs", "[\"".into(), "[\"".into()),
+            ("extension_catalogs", "{}".into(), "{}".into()),
+            ("extension_keys", format!(r#"{{"{old}#key=a":"","{new}#key=a":"b"}}"#), format!(r#"{{"{new}#key=a":""}}"#)),
+            ("extension_keys", "nonsense".into(), "nonsense".into()),
+            ("extension_keys_warned", format!(r#"{{"{old}":"b"}}"#), format!(r#"{{"{new}":"b"}}"#)),
+            ("extension_auto_rumble", old.into(), new.into()),
+            ("extension_auto_rumble", "".into(), "".into()),
+            ("client_id", old.into(), old.into()),
+        ] {
+            let db = at_version(48);
+            db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES (?1, ?2)", [key, &before]).unwrap();
+            migrate(&db).unwrap();
+            let value: String = db.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).unwrap();
+            assert_eq!(value, after, "{key}: {before}");
+        }
     }
 
     #[test]

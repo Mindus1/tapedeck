@@ -323,7 +323,8 @@ pub fn valid_version(version: &str) -> bool {
 
 fn read(dir: &Path, others: &[&Manifest]) -> Result<Installed, String> {
     let json = std::fs::read_to_string(dir.join(INSTALLED)).map_err(|e| format!("{INSTALLED}: {e}"))?;
-    let installed: Installed = serde_json::from_str(&json).map_err(|e| format!("{INSTALLED}: {e}"))?;
+    let mut installed: Installed = serde_json::from_str(&json).map_err(|e| format!("{INSTALLED}: {e}"))?;
+    installed.catalog = installed.catalog.map(store::current);
     installed.manifest.check(others)?;
     if dir.file_name().is_none_or(|name| name != installed.manifest.id.as_str()) {
         return Err(format!("Its folder has to be called \"{}\"", installed.manifest.id));

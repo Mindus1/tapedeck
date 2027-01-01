@@ -450,7 +450,7 @@ git commit -m "Catalog: v1.1.0" catalog.json && git push
 It computes the checksums from the files in `dist/`, shows what it is about to sign, and asks. The first signed version puts your key into `catalog.json`. From then on a version without a signature isn't offered any more, so sign the ones you want to keep, too. The workflow then only adds the program to the release: a version in the catalog without its signature would be no use to anyone.
 
 > [!NOTE]
-> The workflow can also sign, with the key file and `KEY_PASSWORD` as GitHub secrets, and `echo y |` before the command to answer its question. But then access to your GitHub account is enough to sign, and that is what the signature should protect from. If you want it anyway, keep both in an environment that only your main branch can use and that waits for your approval, as [Tapedeck's own catalog](https://github.com/Mindus1/tapedeck-extensions/blob/main/.github/workflows/sign.yml) does.
+> The workflow can also sign, with the key file and `KEY_PASSWORD` as GitHub secrets, and `echo y |` before the command to answer its question. But then access to your GitHub account is enough to sign, and that is what the signature should protect from. If you want it anyway, keep both in an environment that only your main branch can use and that waits for your approval, as [Tapedeck's own catalog](https://github.com/ferrichrome/tapedeck-extensions/blob/main/.github/workflows/sign.yml) does.
 
 **Sign what is listed already**, such as the versions from before you had a key, or an extension that someone else publishes and you added by hand:
 
