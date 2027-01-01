@@ -30,6 +30,7 @@ import { useActions } from "./actions";
 import { useBoostAllowed, useLetterKeys } from "./appearance";
 import { useHls } from "./hls-video";
 import { CastIcon, GaugeIcon, PipIcon, SkipIcon, TheaterIcon } from "./icons";
+import { useMediaSession } from "./media-session";
 import {
   type Bar,
   barButton,
@@ -206,13 +207,17 @@ export function Player({
     setTime(to);
     wake();
   };
-  // 10 s back or on, from the buttons, J and L or a double tap, marked on that side; a running recording goes no further
-  // than live
-  const jump = (side: -1 | 1) => {
-    const to = current() + side * 10;
+  // a running recording goes no further than live
+  const seekBy = (secs: number) => {
+    const to = current() + secs;
     seekTo(live ? Math.min(to, range.to - liveTarget.current) : to);
+  };
+  // 10 s back or on, from the buttons, J and L or a double tap, marked on that side
+  const jump = (side: -1 | 1) => {
+    seekBy(side * 10);
     bar.setFlash(jumpNote(side));
   };
+  useMediaSession(videoRef, { title, artist: "file" in h ? h.display_name : h.channel, picture: poster }, { seekBy, seekTo });
   const toLive = () => {
     seekTo(range.to - liveTarget.current);
     videoRef.current?.play().catch(() => {});
@@ -718,10 +723,12 @@ export function BarePlayer({ src, title }: { src: string; title: string }) {
     setTime(to);
     bar.wake();
   };
+  const seekBy = (secs: number) => seekTo(current() + secs);
   const jump = (side: -1 | 1) => {
-    seekTo(current() + side * 10);
+    seekBy(side * 10);
     bar.setFlash(jumpNote(side));
   };
+  useMediaSession(videoRef, { title }, { seekBy, seekTo });
   const toggleFullscreen = () => bar.toggleFullscreen(root.current);
   usePlayerKeys(
     root,
