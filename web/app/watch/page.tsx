@@ -13,6 +13,7 @@ import { Player } from "../_components/player";
 import { ActionButton, Avatar, button, ChannelLink, disclosureArrow, imageEdge, inset, link, Menu, Notice, panel, Skeleton, summary, Thumbnail, useTitle } from "../_components/ui";
 import { ChatReplay } from "../_components/chat-replay";
 import { useShell } from "../_components/shell";
+import { type Sleep } from "../_components/sleep-timer";
 import { theaterGrid, useTheater } from "../_components/theater";
 import { useHeatmap } from "../_components/timeline";
 import { Bookmarks, Chapters, ClipBar, ClipDialog, Clips, type Draft, Highlights, SummaryCard, Transcript, ViewersAndGaps } from "../_components/watch-panels";
@@ -75,6 +76,8 @@ function WatchSkeleton() {
   );
 }
 
+const keepPosition = (id: number, position: number) => api(`/history/${id}/progress`, "PUT", { position }).catch(() => {});
+
 function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onTheater: (on: boolean) => void }) {
   const params = useSearchParams();
   // a search result opens the video where the words were said; t=0 too, not where it was left
@@ -91,6 +94,7 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
   const recorded = useRecordedLength();
   const [position, setPosition] = useState(0);
   const [paused, setPaused] = useState(true);
+  const [sleep, onSleep] = useState<Sleep>(null);
   // the file's own length, which can be shorter than what the recording's times say
   const [inFile, setInFile] = useState(Infinity);
   const [liveFailed, setLiveFailed] = useState(false);
@@ -190,13 +194,13 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
     );
   }, [login, stored]);
 
-  // where you are, every 10 s of playing, for "Continue watching" and to resume here next time
+  // where you are, every 10 s of playing and at a pause, for "Continue watching" and to resume here next time
   useEffect(() => {
     const step = Math.floor(reached / 10);
     // while the file is cut the server moves the position, which the old file's would undo
     if (reached < 1 || cutUnderway || step === savedAt.current) return;
     savedAt.current = step;
-    api(`/history/${id}/progress`, "PUT", { position: reached }).catch(() => {});
+    keepPosition(id, reached);
   }, [id, reached, cutUnderway]);
 
   // the Bookmarks panel goes with its last one, deleted or given up, and the focus in it would fall to the page
@@ -341,7 +345,14 @@ function Watch({ id, theater, onTheater }: { id: number; theater: boolean; onThe
                   setPosition(secs);
                   setInFile(video.current?.duration || Infinity);
                 }}
-                onPaused={setPaused}
+                onPaused={(now) => {
+                  setPaused(now);
+                  const at = moved(video.current?.currentTime ?? 0);
+                  if (now && at >= 1 && !cutUnderway) keepPosition(id, at);
+                }}
+                chapters={(opened.by ?? h).chapters}
+                sleep={sleep}
+                onSleep={onSleep}
                 onLiveFailed={() => setLiveFailed(true)}
                 className="max-h-[calc(100dvh-6rem)]"
               />

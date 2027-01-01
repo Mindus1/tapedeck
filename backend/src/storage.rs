@@ -76,7 +76,7 @@ pub enum Reason {
     MaxGb(f64),
 }
 
-/// The recordings (newest first; one anyone starred is never passed in) that a channel's rules let go, and why. The
+/// The recordings (newest first; one somebody wants kept is never passed in) that a channel's rules let go, and why. The
 /// newest are kept first, and one the age or watched rule lets go doesn't count toward the number or size
 /// limits. Once one is over a limit, every older one is too, even a smaller one that would still fit. The
 /// newest stays when it alone is over the size limit: a limit below one stream's size would otherwise let
@@ -839,8 +839,8 @@ pub fn empty(s: &St, ids: &[i64]) {
     }
 }
 
-/// A channel's recordings that cleanup may let go, newest first: finished, starred by nobody, not in the trash, and not
-/// a video YouTube removed. A Twitch or Kick VOD that ran out doesn't keep its recording: they all do.
+/// A channel's recordings that cleanup may let go, newest first: finished, not `kept!`, not in the trash, and not a
+/// video YouTube removed. A Twitch or Kick VOD that ran out doesn't keep its recording: they all do.
 pub fn candidates(db: &Connection, login: &str) -> rusqlite::Result<Vec<Candidate>> {
     db.prepare(
         // a past stream downloaded from its VOD is as old as its download: it was just asked for. Watched by an admin
@@ -854,7 +854,9 @@ pub fn candidates(db: &Connection, login: &str) -> rusqlite::Result<Vec<Candidat
             ")
          FROM history
          WHERE login = ?1 AND status IN ('done', 'failed') AND file IS NOT NULL AND deleted_at IS NULL
-           AND NOT EXISTS(SELECT 1 FROM stars WHERE history_id = history.id) AND (source_gone_at IS NULL OR login NOT LIKE 'yt:%')
+           AND NOT ",
+            kept!(),
+            " AND (source_gone_at IS NULL OR login NOT LIKE 'yt:%')
          ORDER BY since DESC"
         ),
     )?
@@ -1014,10 +1016,10 @@ pub fn there(s: &St, id: i64) -> bool {
     file_of(s, id).is_ok_and(|file| file.is_some_and(|file| file.exists()))
 }
 
-/// Whether anyone starred a recording.
-fn starred(s: &St, id: i64) -> bool {
-    let any = "SELECT EXISTS(SELECT 1 FROM stars WHERE history_id = ?1)";
-    s.db.lock().unwrap().query_row(any, [id], |r| r.get(0)).unwrap_or(true)
+/// Whether someone wants a recording `kept!`.
+fn kept(s: &St, id: i64) -> bool {
+    let kept = concat!("SELECT ", kept!(), " FROM history WHERE id = ?1");
+    s.db.lock().unwrap().query_row(kept, [id], |r| r.get(0)).unwrap_or(true)
 }
 
 /// When the day began, or the one in `days` begins. Cleanup counts ages up to here, whenever in the day it runs: it takes
@@ -1052,8 +1054,8 @@ async fn clean_up(s: &St) {
         let Ok(gone) = let_go(&s.db.lock().unwrap(), &login, start_of_day(0)) else { continue };
         let mut moved = 0;
         for (id, _) in gone {
-            // the ones before it took their time to move, and someone may have starred it since
-            moved += (there(s, id) && !starred(s, id) && trash(s, id).await.is_ok()) as usize;
+            // the ones before it took their time to move, and someone may have starred or shared it since
+            moved += (there(s, id) && !kept(s, id) && trash(s, id).await.is_ok()) as usize;
         }
         if moved > 0 {
             s.activity("cleanup", &login, None, format!("{name}: cleanup moved {} to the trash", recordings(moved)));
@@ -1525,19 +1527,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cleanup_counts_ages_up_to_the_days_start_and_heeds_a_star_given_while_it_runs() {
+    async fn cleanup_counts_ages_up_to_the_days_start_and_heeds_a_star_or_link_made_while_it_runs() {
         let s = crate::test_state();
         let root = crate::test_path("cleanup-day");
         let midnight = super::start_of_day(0);
         // thirty days old only since a moment after midnight: last night's list didn't have it, tonight's does
-        for (id, started_at) in [(1, midnight - 30 * DAY + 1), (2, midnight - 31 * DAY), (3, midnight - 32 * DAY)] {
+        for (id, started_at) in [(1, midnight - 30 * DAY + 1), (2, midnight - 31 * DAY), (3, midnight - 32 * DAY), (4, midnight - 33 * DAY)]
+        {
             recording(&s, &root, id, &format!("rec{id}"), 0);
             crate::exec(&s, "UPDATE history SET started_at = ?2 WHERE id = ?1", params![id, started_at]);
         }
         crate::seed(
             &s,
             "INSERT INTO retention(login, keep_days) VALUES ('chan', 30);
-             CREATE TRIGGER star AFTER UPDATE OF deleted_at ON history WHEN NEW.id = 2 BEGIN INSERT INTO stars VALUES ('admin', 3); END",
+             CREATE TRIGGER wanted AFTER UPDATE OF deleted_at ON history WHEN NEW.id = 2 BEGIN
+                INSERT INTO stars VALUES ('admin', 3);
+                INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, NULL, 0, NULL);
+                INSERT INTO share_items VALUES (1, 1, 0, 4, NULL);
+             END",
         );
         super::clean_up(&s).await;
         assert_eq!(crate::all::<i64>(&s, "SELECT id FROM history WHERE deleted_at IS NOT NULL"), [2]);
@@ -2283,6 +2290,16 @@ mod tests {
         // a Twitch or Kick VOD running out is what happens to all of them: those recordings are cleaned up like any other
         for (login, ids) in [("yt:a", [1]), ("vexa", [3]), ("kick:moss", [5])] {
             assert_eq!(super::candidates(&db, login).unwrap().iter().map(|c| c.id).collect::<Vec<_>>(), ids, "{login}");
+        }
+    }
+
+    #[test]
+    fn cleanup_leaves_what_is_starred_or_in_a_link_that_works() {
+        for (why, sql, kept) in crate::db::KEEPING {
+            let db = crate::db::test_db();
+            db.execute_batch("INSERT INTO history(id, login, started_at, status, file) VALUES (1, 'vexa', 10, 'done', 'a.mp4')").unwrap();
+            db.execute_batch(sql).unwrap();
+            assert_eq!(super::candidates(&db, "vexa").unwrap().is_empty(), kept, "{why}");
         }
     }
 

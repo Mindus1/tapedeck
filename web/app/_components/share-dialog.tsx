@@ -355,7 +355,11 @@ function ShareForm({
     <form className="animate-fade space-y-5" onSubmit={onSubmit}>
       {(d.link || d.items.length > 1) && <Videos items={d.items} onItems={(items) => set({ items })} />}
       <div className={`@container ${rows}`}>
-        <Row label={t("Valid for")} group>
+        <Row
+          label={t("Valid for")}
+          group
+          hint={d.span === "never" && t("Cleanup keeps what the link opens until you revoke it. It takes up space until then.")}
+        >
           <div className="flex flex-wrap gap-2 @xl:justify-end">
             <Select className="w-44" aria-label={t("Valid for")} value={d.span} onChange={(e) => set({ span: e.target.value as Span })}>
               <option value="1">{t("1 day")}</option>

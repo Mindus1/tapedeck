@@ -117,6 +117,11 @@ export const ChartIcon = (p: P) => (
     <path d="M4 20h16M7 16v-5M12 16V5M17 16V9" />
   </Icon>
 );
+export const BookmarkIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4.5L6 20V5a1 1 0 0 1 1-1z" />
+  </Icon>
+);
 export const ScissorsIcon = (p: P) => (
   <Icon {...p}>
     <circle cx="6" cy="6.5" r="2.5" />
@@ -195,6 +200,12 @@ export const ClockIcon = (p: P) => (
   <Icon {...p}>
     <circle cx="12" cy="12" r="9" />
     <path d="M12 7v5l3 2" />
+  </Icon>
+);
+// the player's sleep timer
+export const MoonIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" />
   </Icon>
 );
 // The settings' sections that nothing else in the app has an icon for

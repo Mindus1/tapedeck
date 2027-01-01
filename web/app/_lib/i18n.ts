@@ -141,6 +141,10 @@ const de: Record<string, string> = {
   Starred: "Markiert",
   Watched: "Gesehen",
   "Watched or not": "Gesehen oder nicht",
+  Category: "Kategorie",
+  "All categories": "Alle Kategorien",
+  "{category} from the start": "{category} von Anfang an",
+  "{category} from {time}": "{category} ab {time}",
   "Not watched": "Nicht gesehen",
   "Started watching": "Angefangen",
   "Watched {date}": "Gesehen: {date}",
@@ -316,6 +320,10 @@ const de: Record<string, string> = {
   "Transcript not ready yet": "Das Transkript ist noch nicht fertig",
   Speed: "Geschwindigkeit",
   "Subtitle size": "Untertitelgröße",
+  "Sleep timer": "Sleep-Timer",
+  "{n} min": "{n} Min.",
+  "End of chapter": "Ende des Kapitels",
+  "Paused by the sleep timer": "Vom Sleep-Timer pausiert",
   Small: "Klein",
   Medium: "Mittel",
   Large: "Groß",
@@ -445,6 +453,16 @@ const de: Record<string, string> = {
 
   // channel page
   "Not scheduled": "Nicht geplant",
+  "Clips and bookmarks": "Clips und Lesezeichen",
+  "Search moments": "Momente durchsuchen",
+  "Kind of moment": "Art des Moments",
+  Bookmark: "Lesezeichen",
+  "Clip at {time}": "Clip bei {time}",
+  "Bookmark at {time}": "Lesezeichen bei {time}",
+  "No clips or bookmarks match.": "Keine passenden Clips oder Lesezeichen.",
+  "No clips or bookmarks yet": "Noch keine Clips oder Lesezeichen",
+  "Press B while watching a recording to bookmark the moment. Clips cut from recordings are listed here too.":
+    "Drücke beim Ansehen einer Aufnahme B, um ein Lesezeichen zu setzen. Clips aus Aufnahmen stehen auch hier.",
   Statistics: "Statistik",
   "Time span": "Zeitraum",
   "30 days": "30 Tage",
@@ -501,8 +519,8 @@ const de: Record<string, string> = {
   "Cleanup rules saved": "Aufräumregeln gespeichert",
   "Saved. Tonight 1 recording moves to the trash.": "Gespeichert. Heute Nacht kommt 1 Aufnahme in den Papierkorb.",
   "Saved. Tonight {n} recordings move to the trash.": "Gespeichert. Heute Nacht kommen {n} Aufnahmen in den Papierkorb.",
-  "Tapedeck checks these rules each night and moves what they let go to the trash for 7 days. Starred recordings are always kept, and only an admin's watching counts as watched.":
-    "Tapedeck prüft diese Regeln jede Nacht und verschiebt, was sie freigeben, für 7 Tage in den Papierkorb. Markierte Aufnahmen behält es immer, und als gesehen zählt nur, was ein Admin gesehen hat.",
+  "Tapedeck checks these rules each night and moves what they let go to the trash for 7 days. Starred recordings are always kept, and shared ones while their link works. Only an admin's watching counts as watched.":
+    "Tapedeck prüft diese Regeln jede Nacht und verschiebt, was sie freigeben, für 7 Tage in den Papierkorb. Markierte Aufnahmen behält es immer, geteilte, solange ihr Link gültig ist. Als gesehen zählt nur, was ein Admin gesehen hat.",
   "Tonight: 1 recording.": "Heute Nacht: 1 Aufnahme.",
   "Tonight: {n} recordings.": "Heute Nacht: {n} Aufnahmen.",
   "Cleanup tonight": "Aufräumen heute Nacht",
@@ -595,6 +613,8 @@ const de: Record<string, string> = {
   "Until a date": "Bis zu einem Datum",
   "Without an end": "Unbegrenzt",
   "without an end": "unbegrenzt gültig",
+  "Cleanup keeps what the link opens until you revoke it. It takes up space until then.":
+    "Das Aufräumen behält, was der Link öffnet, bis du ihn widerrufst. So lange belegt es Speicherplatz.",
   "not opened yet": "noch nicht geöffnet",
   "opened once, {date}": "einmal geöffnet, {date}",
   "opened {n} times, last {date}": "{n}-mal geöffnet, zuletzt {date}",

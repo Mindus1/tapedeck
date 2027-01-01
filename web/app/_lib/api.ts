@@ -274,6 +274,7 @@ export type HistoryEntry = {
   archived?: boolean; // its file is below the archive folder; unset while there is none
   position: number | null; // where you stopped watching, seconds
   watched_at: number | null; // when you last stopped past 90 % of its video, while your position is there
+  category_at?: number; // in a list of one category: where its video gets to that, seconds
   url?: string; // its channel's own address (see Schedule), while that is kept
 };
 
@@ -489,6 +490,10 @@ export type Moment = {
   title: string | null;
   started_at: number;
 } & ({ kind: "clip"; clip_id: number } | { kind: "bookmark"; bookmark_id: number });
+
+// A moment as the page of clips and bookmarks lists it, named or not: with a clip's `end`, its recording's video
+// `length` in seconds (null while it records), and what the picture of its recording goes by.
+export type MomentCard = Moment & { end: number | null; length: number | null } & Pick<HistoryEntry, "status" | "ended_at" | "previews" | "previews_at" | "thumbnail_at">;
 
 // Recordings added up: how many, their videos' length, their size, and how many of them you have watched.
 type Sum = { recordings: number; seconds: number; bytes: number; watched: number };
