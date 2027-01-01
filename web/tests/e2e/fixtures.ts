@@ -255,6 +255,7 @@ export function seedRecording(r: {
   video?: boolean;
   running?: boolean;
   started?: number;
+  categories?: [at: number, name: string][]; // seconds into it
 }) {
   const started = r.started ?? 1_790_000_000;
   const { login = "vexaplays", name = "VexaPlays" } = r;
@@ -279,6 +280,8 @@ export function seedRecording(r: {
   if (r.running) db.prepare("UPDATE history SET status = 'recording', ended_at = NULL, bytes = NULL WHERE id = ?").run(lastInsertRowid);
   if (r.watched != null)
     db.prepare("INSERT INTO watch_progress(viewer, history_id, position, updated_at) VALUES ('admin', ?, ?, ?)").run(lastInsertRowid, r.watched, started + 7200);
+  for (const [at, name] of r.categories ?? [])
+    db.prepare("INSERT INTO stream_events(history_id, at, game_name) VALUES (?, ?, ?)").run(lastInsertRowid, started + at, name);
   if (r.starredBy != null) db.prepare("INSERT INTO stars(viewer, history_id) VALUES (?, ?)").run(r.starredBy, lastInsertRowid);
   db.close();
   return Number(lastInsertRowid);

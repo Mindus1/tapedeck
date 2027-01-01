@@ -601,6 +601,7 @@ export function RecordingCard({
   channel = true,
   service = true,
   dated = true,
+  category,
   select,
 }: {
   h: HistoryEntry;
@@ -608,6 +609,7 @@ export function RecordingCard({
   channel?: boolean;
   service?: boolean; // false on a page where every card's is the same
   dated?: boolean; // false under a heading that is its day
+  category?: string; // the one its list was asked for: the card says where it begins
   select?: Selectable; // where several can be picked
 }) {
   const { t, lang } = useT();
@@ -658,6 +660,11 @@ export function RecordingCard({
           {(h.resolution ?? h.quality) && ` · ${h.resolution ?? h.quality}`}
           {(isFinished(h) || h.status === "recording") && h.bytes != null && ` · ${size(h.bytes, lang)}`}
         </p>
+        {category && h.category_at != null && (
+          <p className="text-xs text-muted wrap-anywhere">
+            {h.category_at > 0 ? t("{category} from {time}", { category, time: clock(h.category_at) }) : t("{category} from the start", { category })}
+          </p>
+        )}
         {h.status === "failed" && <p className="text-xs text-danger">{failureSummary(h.error, t)}</p>}
         {service && (
           // centered above the menu's dots, and clear of its button also under a title of one line
