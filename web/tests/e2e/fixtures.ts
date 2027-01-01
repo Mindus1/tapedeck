@@ -1,5 +1,6 @@
 import { test as base, type BrowserContext, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -43,7 +44,7 @@ export const test = base.extend<{ errors: string[]; policy: void; restored: void
       db.exec(`BEGIN IMMEDIATE;
         DELETE FROM settings WHERE key NOT IN ('maintained_on', 'push_key', 'eventsub_conduit');
         INSERT OR IGNORE INTO settings SELECT * FROM kept;
-        DELETE FROM channel_rules; DELETE FROM now_layouts; DELETE FROM push_subscriptions;
+        DELETE FROM channel_rules; DELETE FROM now_layouts; DELETE FROM appearances; DELETE FROM push_subscriptions;
         DELETE FROM history WHERE status = 'recording' OR substr(login, 1, instr(login, ':')) NOT IN ('', 'yt:', 'kick:', 'web:');
         DELETE FROM share_items WHERE history_id NOT IN (SELECT id FROM history);
         COMMIT`);
@@ -221,6 +222,29 @@ export function setSetting(key: string, value: string) {
   const db = database();
   db.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)").run(key, value);
   db.close();
+}
+
+// A browser logged in with the role's password, or as the single sign-on user `user`.
+export async function logIn(context: BrowserContext, role: "admin" | "viewer", user?: string) {
+  setSetting("admin_password", "set");
+  const token = randomUUID();
+  const db = database();
+  db.prepare("INSERT INTO sessions(token_hash, role, user, expires_at) VALUES (?, ?, ?, ?)").run(
+    createHash("sha256").update(token).digest("base64"), role, user ?? null, Math.floor(Date.now() / 1000) + 3600,
+  );
+  db.close();
+  await context.addCookies([{ name: "session", value: token, domain: "127.0.0.1", path: "/" }]);
+}
+
+// The pages in this language from the next load on: it is kept on the server, which the browser's storage gives way to.
+export const pickLanguage = (page: Page, language: string) => page.request.put("/api/appearance", { data: { language } });
+
+// What the server keeps of Settings › Appearance, by person.
+export function keptAppearance() {
+  const db = database();
+  const rows = db.prepare("SELECT viewer, settings FROM appearances").all() as { viewer: string; settings: string }[];
+  db.close();
+  return Object.fromEntries(rows.map((r) => [r.viewer, JSON.parse(r.settings)]));
 }
 
 type ChatLine = {

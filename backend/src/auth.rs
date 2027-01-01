@@ -91,8 +91,9 @@ pub fn allowed(protected: bool, role: Option<Role>, method: &Method, path: &str)
         // where a viewer stopped watching, what they watched and what they starred are their own, and a play link only
         // lets them watch elsewhere
         Some(Role::Viewer) if method == Method::PUT && ["/progress", "/watched", "/star"].iter().any(|own| path.ends_with(own)) => Ok(()),
-        // as is how they arranged the Now page
+        // as is what they set under Appearance; the handlers refuse the viewer password (`person`)
         Some(Role::Viewer) if method == Method::PUT && path == "/now/layout" => Ok(()),
+        Some(Role::Viewer) if (method == Method::PUT || method == Method::POST) && path == "/appearance" => Ok(()),
         Some(Role::Viewer) if method == Method::POST && path.ends_with("/play-link") => Ok(()),
         // the days a plan falls on: a POST for the plan in its body, which changes nothing
         Some(Role::Viewer) if method == Method::POST && path == "/plan/days" => Ok(()),
@@ -337,6 +338,14 @@ pub fn enroll(db: &rusqlite::Connection, id: &str, name: &str, role: Role) -> ru
             "INSERT OR IGNORE INTO stars(viewer, history_id) SELECT ?1, history_id FROM stars WHERE viewer = ?2",
             rusqlite::params![id, role.name()],
         )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO appearances(viewer, settings) SELECT ?1, settings FROM appearances WHERE viewer = ?2",
+            rusqlite::params![id, role.name()],
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO now_layouts(viewer, layout) SELECT ?1, layout FROM now_layouts WHERE viewer = ?2",
+            rusqlite::params![id, role.name()],
+        )?;
     } else {
         tx.execute("UPDATE users SET name = ?2, role = ?3 WHERE id = ?1", rusqlite::params![id, name, role.name()])?;
         // no longer an admin: neither are the browsers and devices they signed in while they were
@@ -377,6 +386,12 @@ pub fn viewer(s: &St, headers: &HeaderMap) -> String {
         // let it through) gets the least key, so nothing personal ever lands on the admin's
         None => Role::Viewer.name().into(),
     }
+}
+
+/// The `viewer` what is set under Settings › Appearance is kept for; nobody after the viewer password: several people may
+/// share it, and one's theme would be everyone's. Locks `db`.
+pub fn person(s: &St, headers: &HeaderMap) -> Option<String> {
+    Some(viewer(s, headers)).filter(|viewer| viewer != Role::Viewer.name())
 }
 
 /// Who is asking (everyone is admin while there is no admin password).
@@ -452,7 +467,7 @@ pub fn cross_site(method: &Method, headers: &HeaderMap) -> bool {
 }
 
 const LOG_IN: &str = "Log in to continue";
-const ONLY_WATCH: &str = "Viewers can watch recordings but not change anything";
+pub const ONLY_WATCH: &str = "Viewers can watch recordings but not change anything";
 
 /// The largest body a route takes (a channel's picture); `guard` reads no more, and of a stranger's request only this much.
 pub const MAX_BODY: usize = 10 << 20;
@@ -1634,12 +1649,14 @@ mod tests {
     }
 
     #[test]
-    fn a_new_user_starts_with_their_roles_progress_and_stars() {
+    fn a_new_user_starts_with_what_their_role_had() {
         let s = crate::test_state();
         crate::seed(
             &s,
-            "INSERT INTO watch_progress(viewer, history_id, position, updated_at) VALUES ('viewer', 1, 300, 5), ('admin', 1, 50, 5);
-             INSERT INTO stars(viewer, history_id) VALUES ('viewer', 1), ('admin', 2);",
+            r#"INSERT INTO watch_progress(viewer, history_id, position, updated_at) VALUES ('viewer', 1, 300, 5), ('admin', 1, 50, 5);
+             INSERT INTO stars(viewer, history_id) VALUES ('viewer', 1), ('admin', 2);
+             INSERT INTO appearances(viewer, settings) VALUES ('admin', '{"theme":"dark"}');
+             INSERT INTO now_layouts(viewer, layout) VALUES ('admin', '{}');"#,
         );
         let enroll = |name: &str, role: Role| enroll(&s.db.lock().unwrap(), "sso:u-1", name, role).unwrap();
         assert!(enroll("alice", Role::Viewer));
@@ -1652,6 +1669,12 @@ mod tests {
         assert!(!enroll("Alice", Role::Admin));
         assert_eq!((position(), stars().as_str()), (900.0, ""));
         assert_eq!(crate::one::<String>(&s, "SELECT group_concat(name || ' ' || role) FROM users"), "Alice admin");
+        // whoever set Appearance with the admin password and now has a login of their own doesn't set it again
+        super::enroll(&s.db.lock().unwrap(), "sso:u-2", "bob", Role::Admin).unwrap();
+        let kept =
+            "SELECT group_concat(a.viewer || ' ' || settings || ' ' || layout) FROM appearances a JOIN now_layouts n ON n.viewer = a.viewer
+                    WHERE a.viewer GLOB 'sso:*'";
+        assert_eq!(crate::one::<String>(&s, kept), r#"sso:u-2 {"theme":"dark"} {}"#);
     }
 
     #[test]
@@ -1862,7 +1885,8 @@ mod tests {
         // the sidebar's disks and services, and the calendar's planned days
         may(get, &["/storage", "/settings"]);
         may(post, &["/plan/days", "/history/3/play-link"]);
-        may(put, &["/history/3/progress", "/history/3/star", "/history/3/watched", "/now/layout"]);
+        may(put, &["/history/3/progress", "/history/3/star", "/history/3/watched", "/now/layout", "/appearance"]);
+        may(post, &["/appearance"]);
         // a viewer's bookmarks are their own; the handlers keep them to their viewer
         may(post, &["/history/1/bookmarks"]);
         may(patch, &["/bookmarks/1"]);

@@ -2,7 +2,8 @@
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import {
-  answerWith, confirm, dir, expect, meAs, nextFrame, panelOf, recordDialog, saveRules, saveSettings, searchFinds, seedRecording, setSetting, test,
+  answerWith, confirm, dir, expect, keptAppearance, logIn, meAs, nextFrame, panelOf, recordDialog, saveRules, saveSettings, searchFinds, seedRecording,
+  setSetting, showTab, test,
 } from "./fixtures";
 
 test("the settings fit beside the sidebar on a tablet, each control beside or under its label", async ({ page }) => {
@@ -416,6 +417,179 @@ test("a Now page layout that can't be read says why", async ({ page }) => {
   await page.route("**/api/now/layout", (route) => route.fulfill({ status: 500, body: "database is locked" }));
   await page.goto("/settings?section=appearance");
   await expect(page.getByRole("group", { name: "Now page" }).getByText("database is locked")).toBeVisible();
+});
+
+// what a browser has in its storage, put there before the pages load, without going through Tapedeck
+const leftInBrowser = async (page: Page, items: Record<string, string>) => {
+  await page.goto("/share");
+  await page.evaluate((items) => Object.entries(items).forEach(([key, value]) => localStorage.setItem(key, value)), items);
+};
+const look = (page: Page) =>
+  page.evaluate(() => {
+    const { dataset, lang, style } = document.documentElement;
+    return [dataset.theme ?? "system", lang, style.getPropertyValue("--accent-pick")];
+  });
+const picked = (page: Page, group: string, name: string) => page.getByRole("radiogroup", { name: group }).getByRole("radio", { name });
+
+test("what is picked under Appearance is the same in another browser, which follows, and shows before the server answers", async ({ page, visitor }) => {
+  await page.goto("/settings?section=appearance");
+  await expect(page.getByText("Saved on the server: the same in every browser.")).toHaveCount(7);
+  await picked(page, "Theme", "Dark").click();
+  await page.getByRole("textbox", { name: "Hex or RGB value" }).fill("#2563eb");
+  await picked(page, "Length shown", "Video").click();
+  await page.getByRole("switch", { name: "Allow volume above 100%" }).click();
+  await page.getByRole("switch", { name: "Letter and number shortcuts in the player" }).click();
+  await picked(page, "Language", "Deutsch").click();
+  await expect.poll(keptAppearance).toEqual({
+    admin: { theme: "dark", accent: "#2563eb", length: "recorded", volume_boost: false, player_keys: false, language: "de" },
+  });
+  // one that had other settings of its own
+  const other = await visitor.newPage();
+  await leftInBrowser(other, { theme: "light", lang: "en" });
+  await other.goto("/settings?section=appearance");
+  await expect.poll(() => look(other)).toEqual(["dark", "de", "#2563eb"]);
+  await expect(picked(other, "Angezeigte Länge", "Video")).toBeChecked();
+  for (const name of ["Lautstärke über 100 % erlauben", "Buchstaben- und Zahlenkürzel im Player"]) {
+    await expect(other.getByRole("switch", { name })).toHaveAttribute("aria-checked", "false");
+  }
+  // open there already: it follows
+  await picked(page, "Farbschema", "System").click();
+  await expect.poll(() => look(other)).toEqual(["system", "de", "#2563eb"]);
+  await expect(picked(other, "Farbschema", "System")).toBeChecked();
+  // the next page doesn't wait for the server to look like that
+  await other.route("**/api/appearance", () => {});
+  await other.goto("/library", { waitUntil: "commit" });
+  await other.waitForFunction(() => document.body);
+  expect(await look(other)).toEqual(["system", "de", "#2563eb"]);
+});
+
+test("the server takes over what the first browser has", async ({ page, visitor }) => {
+  // one where nothing was picked has nothing to take
+  const fresh = await visitor.newPage();
+  await fresh.goto("/settings?section=appearance");
+  await expect(fresh.getByText("Saved on the server: the same in every browser.")).toHaveCount(7);
+  await leftInBrowser(page, { theme: "dark", lang: "de", player_keys: "off" });
+  await page.goto("/library");
+  await expect.poll(keptAppearance).toEqual({ admin: { theme: "dark", language: "de", player_keys: false } });
+  await expect.poll(() => look(fresh)).toEqual(["dark", "de", ""]);
+});
+
+test("a pick under Appearance that can't be saved goes back and says so", async ({ page }) => {
+  await page.goto("/settings?section=appearance");
+  await picked(page, "Theme", "Dark").click();
+  await expect.poll(keptAppearance).toEqual({ admin: { theme: "dark" } });
+  await page.route("**/api/appearance", (route) => (route.request().method() === "PUT" ? route.fulfill({ status: 500, body: "database is locked" }) : route.continue()));
+  await picked(page, "Theme", "Light").click();
+  await expect(page.getByRole("alert").getByText("database is locked")).toBeVisible();
+  await expect(picked(page, "Theme", "Dark")).toBeChecked();
+  expect((await look(page))[0]).toBe("dark");
+  // nor can one the server can't be reached for
+  await page.route("**/api/appearance", (route) => route.abort());
+  await page.getByRole("switch", { name: "Allow volume above 100%" }).click();
+  await expect(page.getByText("Can't reach the server. Try again in a moment.")).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Allow volume above 100%" })).toHaveAttribute("aria-checked", "true");
+});
+
+test("after the viewer password, Appearance and the Now page's layout stay in the browser", async ({ page, context, visitor }) => {
+  seedRecording({ title: "For viewers" });
+  await logIn(context, "viewer");
+  await page.goto("/settings");
+  await expect(page.getByText("Saved in this browser.")).toHaveCount(7);
+  await picked(page, "Theme", "Dark").click();
+  const layout = page.getByRole("group", { name: "Now page" });
+  for (let i = 0; i < 3; i++) await layout.getByRole("button", { name: "Move Recently recorded up" }).click();
+  await expect(layout.getByRole("button", { name: "Move Recently recorded up" })).toBeDisabled();
+  await layout.getByRole("switch", { name: "Show Up next and activity" }).click();
+  await page.goto("/");
+  await expect(page.getByRole("main").getByRole("heading", { level: 2 }).first()).toHaveText("Recently recorded");
+  await expect(page.getByRole("heading", { name: "Up next" })).toHaveCount(0);
+  expect((await look(page))[0]).toBe("dark");
+  await expect(page.locator("#toasts").getByRole("alert")).toHaveCount(0);
+  expect(keptAppearance()).toEqual({});
+  // somebody else with that password
+  await logIn(visitor, "viewer");
+  const other = await visitor.newPage();
+  await other.goto("/");
+  await expect(other.getByRole("main").getByRole("heading", { level: 2 }).first()).toHaveText("Recording now");
+  expect((await look(other))[0]).toBe("system");
+});
+
+test("whoever logs in to a browser gets their own look, not the one left there", async ({ page, context }) => {
+  const as = async (role: "admin" | "viewer", user?: string) => {
+    await logIn(context, role, user);
+    await page.goto("/settings?section=appearance");
+  };
+  const theme = (name: string) => expect(picked(page, "Theme", name)).toBeChecked();
+  await as("viewer");
+  await picked(page, "Theme", "Light").click();
+  // the server has nothing for the admin yet, so what is there counts
+  await as("admin");
+  await expect.poll(keptAppearance).toEqual({ admin: { theme: "light" } });
+  await picked(page, "Theme", "Dark").click();
+  await expect.poll(keptAppearance).toEqual({ admin: { theme: "dark" } });
+  // vic picked nothing so far, and the admin's isn't taken for theirs
+  await as("viewer", "sso:vic");
+  await theme("System");
+  await page.getByRole("switch", { name: "Allow volume above 100%" }).click();
+  await expect.poll(keptAppearance).toEqual({ admin: { theme: "dark" }, "sso:vic": { volume_boost: false } });
+  await as("viewer");
+  await theme("Light");
+  await expect(page.getByRole("switch", { name: "Allow volume above 100%" })).toHaveAttribute("aria-checked", "true");
+  await as("admin");
+  await theme("Dark");
+  await as("viewer");
+  await theme("Light");
+});
+
+test("a pick that still waits for its turn when the page is reloaded is saved", async ({ page }) => {
+  await page.goto("/settings?section=appearance");
+  await expect(page.getByText("Saved on the server: the same in every browser.")).toHaveCount(7);
+  await picked(page, "Theme", "Light").click();
+  await expect.poll(keptAppearance).toEqual({ admin: { theme: "light" } });
+  // a load that takes long is before it
+  let slow = true;
+  await page.route("**/api/appearance", (route) => (slow && route.request().method() === "GET" ? undefined : route.continue()));
+  const loading = page.waitForRequest("**/api/appearance");
+  await showTab(page, false);
+  await showTab(page, true);
+  await loading;
+  await picked(page, "Theme", "Dark").click();
+  slow = false;
+  await page.reload();
+  await expect.poll(keptAppearance).toEqual({ admin: { theme: "dark" } });
+  await expect(picked(page, "Theme", "Dark")).toBeChecked();
+});
+
+test("after another login in the same browser no tab keeps the look of the one before", async ({ page, context }) => {
+  const owner = () => page.evaluate(() => localStorage.getItem("appearance_of"));
+  const asDark = async (tab: Page) => {
+    await logIn(context, "admin");
+    await tab.goto("/library");
+    await expect.poll(async () => (await look(tab))[0]).toBe("dark");
+  };
+  await page.request.put("/api/appearance", { data: { theme: "dark" } });
+  await asDark(page);
+  // the tab of the login before is the first to hear of the viewer
+  await logIn(context, "viewer");
+  const other = await context.newPage();
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await other.route("**/api/appearance", async (route) => (await held, route.continue()));
+  await other.goto("/library");
+  expect((await look(other))[0]).toBe("dark");
+  await showTab(page, false);
+  await showTab(page, true);
+  await expect.poll(owner).toBeNull();
+  answer();
+  for (const tab of [page, other]) await expect.poll(async () => (await look(tab))[0]).toBe("system");
+  // and the last
+  await asDark(page);
+  await logIn(context, "viewer");
+  await other.goto("/library");
+  await expect.poll(owner).toBeNull();
+  await showTab(page, false);
+  await showTab(page, true);
+  await expect.poll(async () => (await look(page))[0]).toBe("system");
 });
 
 // A browser that was asked and allows notifications, with a push service of its own: headless Chromium reaches none.

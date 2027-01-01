@@ -1,6 +1,6 @@
 // System tests: the parts every page shares, Now, the calendar, Activity and dialogs.
 import type { Locator, Page } from "@playwright/test";
-import { answerWith, expect, job, meAs, nextFrame, schedule, seedRecording, shareToken, showTab, stubChannels, test, YOUTUBE } from "./fixtures";
+import { answerWith, expect, job, meAs, nextFrame, pickLanguage, schedule, seedRecording, shareToken, showTab, stubChannels, test, YOUTUBE } from "./fixtures";
 
 test("every page and settings section renders without script errors", async ({ page, errors }) => {
   test.slow();
@@ -244,7 +244,7 @@ test("the sidebar sums up the services and shows each one's state on hover", asy
     route.fulfill({ json: ["yt", "kick", "web"].flatMap((p) => Array.from({ length: 12 }, (_, i) => ({ login: `${p}:c${i}`, kind: "always" }))) }),
   );
   for (const [lang, connected] of [["en", "Connected as vexaplays · notices"], ["de", "Verbunden als vexaplays · "]]) {
-    await page.evaluate((lang) => localStorage.setItem("lang", lang), lang);
+    await pickLanguage(page, lang);
     await page.reload();
     await nav.getByRole("link", { name: /Services connected|Dienste verbunden/ }).hover();
     await expect(tooltip.getByText(connected)).toBeVisible();

@@ -1,5 +1,5 @@
 // By keyboard, screen reader, zoom and high contrast: what every page and shared control has to do.
-import { expect, job, meAs, menuOf, openPlayer, panelOf, recordDialog, recordingAs, schedule, searchFinds, seedClip, seedRecording, stubChannels, test } from "./fixtures";
+import { expect, job, meAs, menuOf, openPlayer, panelOf, pickLanguage, recordDialog, recordingAs, schedule, searchFinds, seedClip, seedRecording, stubChannels, test } from "./fixtures";
 import type { Locator, Page } from "@playwright/test";
 
 const press = async (control: Locator, key = "Enter") => {
@@ -453,7 +453,7 @@ test("zoomed in or on a phone, the Library leads to the calendar, whose header f
   for (const lang of ["en", "de"]) {
     await page.setViewportSize({ width: 320, height: 640 });
     await page.goto("/library");
-    await page.evaluate((lang) => localStorage.setItem("lang", lang), lang);
+    await pickLanguage(page, lang);
     await page.reload();
     await page.getByRole("main").getByRole("link", { name: /^(Calendar|Kalender)$/ }).click();
     await expect(page.getByRole("heading", { name: /^(Calendar|Kalender)$/ })).toBeVisible();

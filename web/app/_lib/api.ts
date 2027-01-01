@@ -537,8 +537,20 @@ export type Activity = {
   text: string;
 };
 
-// How the asking viewer arranged the Now page (_lib/now-layout.ts puts it in order); both empty until they did.
+// How the asking person arranged the Now page (_lib/now-layout.ts puts it in order); both empty until they did.
 export type NowLayout = { order: string[]; hidden: string[] };
+
+// What was picked under Settings › Appearance beside that; what isn't there is as in _lib/appearance.ts's DEFAULTS.
+export type Appearance = {
+  theme?: "system" | "light" | "dark";
+  accent?: string;
+  language?: "auto" | "en" | "de";
+  length?: "stream" | "recorded";
+  volume_boost?: boolean;
+  player_keys?: boolean;
+};
+// `person`: an id of who it is kept for, null after the viewer password; `settings`: null until they picked something
+export type KeptAppearance = { person: string | null; settings: Appearance | null };
 
 // `name`: who logged in through single sign-on or a proxy's header; null after a password
 // A device linked with a code on /link (a TV's media player app): who linked it, when, and when it was last used.

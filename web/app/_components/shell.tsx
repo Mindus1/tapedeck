@@ -13,6 +13,7 @@ import { pushSubscription } from "../_lib/push";
 import { loadServices, useLive, useOnline } from "../_lib/use-live";
 import { onServices, type Platform, services } from "../_lib/services";
 import { ActionsProvider, useActions } from "./actions";
+import { syncAppearance } from "./appearance";
 import { ActivityIcon, CalendarIcon, ChannelsIcon, ClockIcon, GearIcon, LibraryIcon, LogoMark, NowIcon, PlayIcon, PlusIcon, ShareIcon } from "./icons";
 import { RecordDialog } from "./record-dialog";
 import { ShareDialog } from "./share-dialog";
@@ -94,6 +95,7 @@ function AppShell({ children }: { children: ReactNode }) {
   const [schedules, setSchedules] = useState<Schedule[] | null>(null);
   const loadChannels = useCallback(async () => setSchedules(await api<Schedule[]>("/channels")), []);
   useLive(loadChannels, ["schedules"]);
+  useLive(syncAppearance, ["appearance"], 60_000, true);
 
   const channels = schedules && channelCounts(schedules);
 
