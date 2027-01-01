@@ -9,8 +9,8 @@ export const STATUSES: HistoryStatus[] = ["recording", "processing", "done", "fa
 const WATCHED = ["no", "started", "yes"] as const;
 export type Watched = (typeof WATCHED)[number];
 
-// `status`: the statuses shown; `watched`: null for all
-type LibraryFilter = { q: string; status: HistoryStatus[]; starred: boolean; gone: boolean; trash: boolean; watched: Watched | null };
+// `status`: the statuses shown; `watched`: null for all; `category`: empty for all
+type LibraryFilter = { q: string; status: HistoryStatus[]; starred: boolean; gone: boolean; trash: boolean; watched: Watched | null; category: string };
 
 export function libraryFilter(params: URLSearchParams): LibraryFilter {
   const on = (name: string) => params.get(name) === "true";
@@ -22,6 +22,8 @@ export function libraryFilter(params: URLSearchParams): LibraryFilter {
     gone: on("gone"),
     trash: on("trash"),
     watched: WATCHED.find((w) => w === params.get("watched")) ?? null,
+    // any text: a category is whatever a service calls one, and the server only compares it
+    category: params.get("category") ?? "",
   };
 }
 
@@ -36,11 +38,11 @@ export function watchedAs(h: Pick<HistoryEntry, "position" | "watched_at">, watc
 // How many filters leave out part of the Library, the search aside: the trash is a view of its own, not a filter.
 export function libraryFilters(params: URLSearchParams, hiddenServices: number) {
   const f = libraryFilter(params);
-  return [f.status.length !== STATUSES.length, f.starred, f.gone, f.watched != null, hiddenServices > 0].filter(Boolean).length;
+  return [f.status.length !== STATUSES.length, f.starred, f.gone, f.watched != null, f.category !== "", hiddenServices > 0].filter(Boolean).length;
 }
 
 // What `queryWith` takes to put the Library's filters back (the trash stays as it is).
-export const LIBRARY_RESET = { q: null, status: null, starred: null, gone: null, watched: null, hidden: null };
+export const LIBRARY_RESET = { q: null, status: null, starred: null, gone: null, watched: null, category: null, hidden: null };
 
 // The address's `status` for the statuses shown: none at all when all are, and `none` for not one, since an empty
 // value leaves the address.
