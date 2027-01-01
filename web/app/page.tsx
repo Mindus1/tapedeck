@@ -165,15 +165,6 @@ export default function NowPage() {
     <>
       <PageTitle>{t("Now")}</PageTitle>
       {error && <Notice ok={false} text={error} />}
-      {me?.old_image && (
-        <Notice
-          warn
-          text={t(
-            "Tapedeck's Docker image has moved, and its old address stops getting updates in a few versions. In compose.yaml, change the image to this, with your own tag if it isn't latest:\n{line}\n\nThen run this in the same folder:\n{command}",
-            { line: "image: ghcr.io/ferrichrome/tapedeck:latest", command: "docker compose pull && docker compose up -d" },
-          )}
-        />
-      )}
       <FailingServices />
       {fresh && me?.role === "admin" && openRecord && <Setup settings={settings} onRecord={openRecord} />}
       {order

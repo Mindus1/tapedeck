@@ -85,18 +85,20 @@ The compose file publishes port **8080** on all network interfaces. To use anoth
 > [!WARNING]
 > Until you set an admin password under **Settings → Login and access**, anyone on your network can open the web UI, see your Twitch credentials and delete recordings. To keep it on this machine only, change the mapping to `127.0.0.1:8080:8080`. To expose it safely, put it behind a reverse proxy that handles authentication.
 
-**Other tags:** each release also has its version (`0.2.0`, `0.2`), and `edge` is the development version, rebuilt with every change. Put one in `image:` in `compose.yaml` to stay on it. An older version doesn't open a database that a newer one has changed, so keep a copy of `config/` before you try `edge`: [how to go back](troubleshooting.md#going-back-to-an-older-version).
+**Other tags:** each release since 0.6.0 also has its version (`0.6.0`, `0.6`), and `edge` is the development version, rebuilt with every change. Put one in `image:` in `compose.yaml` to stay on it. An older version doesn't open a database that a newer one has changed, so keep a copy of `config/` before you try `edge`: [how to go back](troubleshooting.md#going-back-to-an-older-version).
 
 Run `docker compose pull && docker compose up -d` to update (or `git pull && docker compose up -d --build` when you build it yourself). If you started it with `docker run`, run `docker pull ghcr.io/ferrichrome/tapedeck` and `docker rm -f tapedeck`, then the same command again, in the same folder. A recording that is running during the restart continues when the container comes back up, and the restart gap is filled in from the VOD once the stream is over (if the channel keeps VODs).
 
 ### The old image address
 
-Tapedeck moved to `ferrichrome` on GitHub in January 2027, and its image from `ghcr.io/mindus1/tapedeck` to `ghcr.io/ferrichrome/tapedeck`. The old address gets new versions for a little longer, and **Now** tells admins while their Tapedeck comes from there. To change it:
+Tapedeck's image was at `ghcr.io/mindus1/tapedeck` until January 2027. That address no longer works: `docker compose pull` fails there with "denied". A Tapedeck from there goes on running, but gets no updates any more. To change it:
 
-1. In `compose.yaml`, or wherever you entered the image, replace `ghcr.io/mindus1/tapedeck` with `ghcr.io/ferrichrome/tapedeck`. Keep what follows it, such as `:latest`.
+1. In `compose.yaml`, or wherever you entered the image, replace `ghcr.io/mindus1/tapedeck` with `ghcr.io/ferrichrome/tapedeck`. Keep what follows it, such as `:latest`; the versions there begin with 0.6.0.
 2. Run `docker compose pull && docker compose up -d` in the same folder.
 
-Settings and recordings stay as they are. Coolify builds from the repository: enter `https://github.com/ferrichrome/tapedeck` as its source. `install.sh` and the Proxmox container take over the new address with their next update.
+Settings and recordings stay as they are. Should the old address ever answer again, don't use it: what is there then isn't from Tapedeck.
+
+Coolify builds from the repository: enter `https://github.com/ferrichrome/tapedeck` as its source. `install.sh` and the Proxmox container take over the new address with their next update.
 
 ## Coolify
 
