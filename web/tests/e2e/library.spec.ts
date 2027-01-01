@@ -281,6 +281,32 @@ test("the trash is emptied only while all of it shows, every service with it, an
   await expect(page.getByText("No recordings match.")).toBeVisible();
 });
 
+test("the trash shows what cleanup brings tonight and why, and a star keeps a recording from it", async ({ page }) => {
+  seedRecording({ login: "tidyvexa", name: "TidyVexa", title: "Old evening", started: 1_790_000_000, video: true });
+  seedRecording({ login: "tidyvexa", name: "TidyVexa", title: "Latest evening", started: 1_790_100_000, video: true });
+  const rules = (data: object) => page.request.put("/api/channels/tidyvexa/retention", { data });
+  await rules({ keep_last: 1 });
+  await page.goto("/library?trash=true");
+  await page.getByRole("button", { name: "Cleanup tonight…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Cleanup tonight" });
+  const row = dialog.getByRole("listitem").filter({ hasText: "Old evening" });
+  await expect(row).toContainText("Not the newest");
+  await expect(dialog.getByText("Latest evening")).toHaveCount(0);
+
+  // it stays in the list, so the star can be taken back
+  const star = row.getByRole("button", { name: /: Old evening$/ });
+  await star.click();
+  await expect(star).toHaveAttribute("aria-pressed", "true");
+  await expect(row).toContainText("Stays");
+  const tonight = async () => (await (await page.request.get("/api/cleanup")).json()).map((h: { title: string }) => h.title);
+  expect(await tonight()).not.toContain("Old evening");
+  await star.click();
+  await expect(star).toHaveAttribute("aria-pressed", "false");
+  await expect(row).toContainText("Not the newest");
+  expect(await tonight()).toContain("Old evening");
+  await rules({});
+});
+
 test("emptying the trash shows how far it is, also after a reload", async ({ page }) => {
   seedRecording({ title: "Trashed for emptying", trashed: true });
   await page.route("**/api/trash", (route) => route.fulfill({ json: { running: true, run: 1, done: 12, total: 48, failed: 0, error: null } }));

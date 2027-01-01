@@ -518,6 +518,21 @@ test("a cleanup limit being typed stays when the count of tonight's recordings c
   await expect(days).toHaveValue("30");
 });
 
+test("tonight's count on a channel's page opens the list of its recordings that go", async ({ page }) => {
+  seedRecording({ login: "tidymoss", name: "TidyMoss", title: "Goes tonight", started: 1_790_000_000, video: true });
+  seedRecording({ login: "tidymoss", name: "TidyMoss", title: "Newest stays", started: 1_790_100_000, video: true });
+  seedRecording({ login: "tidyother", name: "TidyOther", title: "Goes on another channel", started: 1_790_000_000, video: true });
+  const rules = (login: string, data: object) => page.request.put(`/api/channels/${login}/retention`, { data });
+  await rules("tidymoss", { keep_last: 1 });
+  await rules("tidyother", { keep_days: 1 });
+  await page.goto("/channel?name=tidymoss");
+  await page.getByRole("button", { name: "Tonight: 1 recording." }).click();
+  const dialog = page.getByRole("dialog", { name: "Cleanup tonight" });
+  await expect(dialog.getByRole("listitem")).toHaveCount(1);
+  await expect(dialog.getByRole("link", { name: "Goes tonight" })).toBeVisible();
+  for (const login of ["tidymoss", "tidyother"]) await rules(login, {});
+});
+
 test("several channels are removed together", async ({ page }) => {
   const rest = (login: string, display_name: string) => ({
     login, display_name, profile_image_url: null, recordings: 2, bytes: 2 ** 30, seconds: 3600, video_seconds: 3600, twins: [], removing: null,

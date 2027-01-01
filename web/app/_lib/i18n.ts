@@ -505,6 +505,23 @@ const de: Record<string, string> = {
     "Tapedeck prüft diese Regeln jede Nacht und verschiebt, was sie freigeben, für 7 Tage in den Papierkorb. Markierte Aufnahmen behält es immer, und als gesehen zählt nur, was ein Admin gesehen hat.",
   "Tonight: 1 recording.": "Heute Nacht: 1 Aufnahme.",
   "Tonight: {n} recordings.": "Heute Nacht: {n} Aufnahmen.",
+  "Cleanup tonight": "Aufräumen heute Nacht",
+  "Cleanup tonight…": "Aufräumen heute Nacht…",
+  "1 recording ({size}) moves to the trash, where you can restore it for 7 days. A star keeps it.":
+    "1 Aufnahme ({size}) kommt in den Papierkorb und lässt sich dort 7 Tage lang wiederherstellen. Markiert bleibt sie.",
+  "{n} recordings ({size}) move to the trash, where you can restore them for 7 days. A star keeps one.":
+    "{n} Aufnahmen ({size}) kommen in den Papierkorb und lassen sich dort 7 Tage lang wiederherstellen. Was du markierst, bleibt.",
+  "Nothing moves to the trash tonight.": "Heute Nacht kommt nichts in den Papierkorb.",
+  "Cleanup rules are on each channel's page, and for a whole service under Settings › Services.":
+    "Aufräumregeln stehen auf der Seite jedes Kanals, für einen ganzen Dienst unter Einstellungen › Dienste.",
+  Stays: "Bleibt",
+  "Older than 1 day": "Älter als 1 Tag",
+  "Older than {n} days": "Älter als {n} Tage",
+  "Watched over 1 day ago": "Vor über 1 Tag gesehen",
+  "Watched over {n} days ago": "Vor über {n} Tagen gesehen",
+  "Not the newest": "Nicht die neueste",
+  "Not among the newest {n}": "Nicht unter den {n} neuesten",
+  "Over the limit of {n} GB": "Über dem Limit von {n} GB",
   Rules: "Regeln",
   "Rules saved": "Regeln gespeichert",
   "These apply to “Every stream” and “Planned days”. “This stream” and “Next stream” always record.":

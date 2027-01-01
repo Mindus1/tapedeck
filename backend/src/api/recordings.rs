@@ -1385,6 +1385,31 @@ pub(super) async fn continue_watching(State(s): State<St>, headers: axum::http::
     Ok(Json(rows))
 }
 
+/// A recording that tonight's cleanup lets go.
+#[derive(Serialize)]
+pub(super) struct LetGo {
+    #[serde(flatten)]
+    entry: HistoryOut,
+    /// `why` and `limit`: the rule that lets it go, by its name in `/channels/{login}/retention`, and its number.
+    #[serde(flatten)]
+    reason: storage::Reason,
+}
+
+/// What tonight's cleanup would move to the trash, over all channels, the oldest first.
+pub(super) async fn cleanup_preview(State(s): State<St>, headers: axum::http::HeaderMap) -> ApiResult<Vec<LetGo>> {
+    let logins = storage::recorded_channels(&s.db.lock().unwrap())?;
+    let gone = storage::tonight(&s, logins).await?;
+    let known = Known::now(&s, &headers)?;
+    let db = s.db.lock().unwrap();
+    let mut one = db.prepare(&format!("SELECT {HISTORY_COLUMNS} FROM history WHERE id = ?1"))?;
+    let mut out = Vec::new();
+    for (id, reason) in gone {
+        out.extend(one.query_row([id], |r| history_row(r, &known)).optional()?.map(|entry| LetGo { entry, reason }));
+    }
+    out.sort_by_key(|r| (r.entry.started_at, r.entry.id));
+    Ok(Json(out))
+}
+
 /// How the asking viewer arranged the Now page: its sections by the names the UI gives them, in order, and the hidden
 /// ones. The UI puts what is missing or unknown in order itself (`_lib/now-layout.ts`); empty until they arrange it.
 #[derive(Serialize, Deserialize, Default)]

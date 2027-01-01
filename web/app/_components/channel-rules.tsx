@@ -5,12 +5,13 @@ import { type T, useT } from "../_lib/i18n";
 import { useKept, useLive } from "../_lib/use-live";
 import { can, type Platform, platformOf, serviceName, twinInput, twinText } from "../_lib/services";
 import { useActions } from "./actions";
+import { CleanupDialog, type CleanupScope } from "./cleanup-dialog";
 import { ChevronIcon, SearchIcon } from "./icons";
 import { ChannelOption } from "./record-dialog";
 import { useShell } from "./shell";
 import { UnsavedNote, useUnsaved } from "./unsaved";
 import { CODECS } from "./storage-settings";
-import { ActionButton, button, Card, disclosureArrow, field, flash, Label, Notice, panel, Select, Skeleton, SubmitButton, summary, useSubmit } from "./ui";
+import { ActionButton, button, Card, disclosureArrow, field, flash, Label, link, Notice, panel, Select, Skeleton, SubmitButton, summary, useSubmit } from "./ui";
 
 const list = (text: string) =>
   text
@@ -108,7 +109,7 @@ export function ServiceDefaults({ platform }: { platform: Platform }) {
       <div id="default_cleanup" className={flash}>
         <Card title={t("Default cleanup")}>
           {/* as on a channel's page, not remounted for tonight's count */}
-          <CleanupForm key={JSON.stringify({ ...policy, expired_now: 0 })} path={`/services/${platform}/retention`} initial={policy} />
+          <CleanupForm key={JSON.stringify({ ...policy, expired_now: 0 })} path={`/services/${platform}/retention`} scope={{ service: platform }} initial={policy} />
         </Card>
       </div>
     </>
@@ -748,7 +749,7 @@ const LIMITS: [keyof Policy, string, string][] = [
 
 // Cleanup rules of a channel (`initial` carries its service's defaults then) or a service's defaults: each
 // night, recordings they let go move to the trash. Starred ones are always kept.
-export function CleanupForm({ path, initial }: { path: string; initial: (Policy & { expired_now: number }) | Retention }) {
+export function CleanupForm({ path, scope, initial }: { path: string; scope: CleanupScope; initial: (Policy & { expired_now: number }) | Retention }) {
   const { act } = useActions();
   const { t } = useT();
   const [saved, setSaved] = useState(() => Object.fromEntries(LIMITS.map(([key]) => [key, initial[key]?.toString() ?? ""])));
@@ -758,6 +759,7 @@ export function CleanupForm({ path, initial }: { path: string; initial: (Policy 
   // a channel's limit of 0 is "off": none, whatever its service sets
   const isOff = (key: keyof Policy) => defaults != null && form[key] === "0";
   const expired = initial.expired_now;
+  const [showing, setShowing] = useState(false);
   const save = () =>
     act(async () => {
       const policy = Object.fromEntries(LIMITS.map(([key]) => [key, form[key].trim() === "" ? null : Number(form[key])]));
@@ -769,44 +771,54 @@ export function CleanupForm({ path, initial }: { path: string; initial: (Policy 
   const [saving, onSubmit] = useSubmit(() => save());
   useUnsaved(defaults ? t("Cleanup") : t("Default cleanup"), dirty, save);
   return (
-    <form
-      className="space-y-4"
-      onSubmit={onSubmit}
-    >
-      {/* wide enough for a field with its unit and Off beside it */}
-      <div className="grid items-end gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,18rem),1fr))]">
-        {LIMITS.map(([key, label, unit]) => (
-          <RuleField
-            key={key}
-            label={t(label)}
-            canOff={defaults?.[key] != null || isOff(key)}
-            off={isOff(key)}
-            onOff={(off) => setForm({ ...form, [key]: off ? "0" : "" })}
-          >
-            <div className="flex items-center gap-2">
-              {/* off shows as the field's placeholder, like an unset one */}
-              <input
-                className={field}
-                type="number"
-                min={defaults ? 0 : key === "max_gb" ? 0.1 : 1}
-                step={key === "max_gb" ? 0.1 : 1}
-                placeholder={defaults?.[key] != null && !isOff(key) ? defaultText(t, defaults[key]) : t("No limit")}
-                value={isOff(key) ? "" : form[key]}
-                onChange={(e) => setForm({ ...form, [key]: e.target.value })}
-              />
-              <span className="w-20 shrink-0 text-sm text-muted">{t(unit)}</span>
-            </div>
-          </RuleField>
-        ))}
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <SubmitButton className={button.primary} running={saving}>{t("Save cleanup rules")}</SubmitButton>
-        {dirty && !saving && <UnsavedNote onDiscard={() => setForm(saved)} />}
-        <p className="text-xs text-muted">
-          {t("Tapedeck checks these rules each night and moves what they let go to the trash for 7 days. Starred recordings are always kept, and only an admin's watching counts as watched.")}
-          {expired > 0 && ` ${expired === 1 ? t("Tonight: 1 recording.") : t("Tonight: {n} recordings.", { n: expired })}`}
-        </p>
-      </div>
-    </form>
+    <>
+      <form
+        className="space-y-4"
+        onSubmit={onSubmit}
+      >
+        {/* wide enough for a field with its unit and Off beside it */}
+        <div className="grid items-end gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,18rem),1fr))]">
+          {LIMITS.map(([key, label, unit]) => (
+            <RuleField
+              key={key}
+              label={t(label)}
+              canOff={defaults?.[key] != null || isOff(key)}
+              off={isOff(key)}
+              onOff={(off) => setForm({ ...form, [key]: off ? "0" : "" })}
+            >
+              <div className="flex items-center gap-2">
+                {/* off shows as the field's placeholder, like an unset one */}
+                <input
+                  className={field}
+                  type="number"
+                  min={defaults ? 0 : key === "max_gb" ? 0.1 : 1}
+                  step={key === "max_gb" ? 0.1 : 1}
+                  placeholder={defaults?.[key] != null && !isOff(key) ? defaultText(t, defaults[key]) : t("No limit")}
+                  value={isOff(key) ? "" : form[key]}
+                  onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+                />
+                <span className="w-20 shrink-0 text-sm text-muted">{t(unit)}</span>
+              </div>
+            </RuleField>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <SubmitButton className={button.primary} running={saving}>{t("Save cleanup rules")}</SubmitButton>
+          {dirty && !saving && <UnsavedNote onDiscard={() => setForm(saved)} />}
+          <p className="text-xs text-muted">
+            {t("Tapedeck checks these rules each night and moves what they let go to the trash for 7 days. Starred recordings are always kept, and only an admin's watching counts as watched.")}
+            {expired > 0 && (
+              <>
+                {" "}
+                <button type="button" aria-haspopup="dialog" className={link} onClick={() => setShowing(true)}>
+                  {expired === 1 ? t("Tonight: 1 recording.") : t("Tonight: {n} recordings.", { n: expired })}
+                </button>
+              </>
+            )}
+          </p>
+        </div>
+      </form>
+      {showing && <CleanupDialog {...scope} onClose={() => setShowing(false)} />}
+    </>
   );
 }

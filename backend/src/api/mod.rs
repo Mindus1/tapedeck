@@ -124,6 +124,7 @@ fn router() -> Router<St> {
         .route("/history/{id}/restore", post(restore_history))
         .route("/history/{id}/redownload", post(redownload))
         .route("/trash", get(trash_state).delete(empty_trash))
+        .route("/cleanup", get(cleanup_preview))
         .route("/channels/{login}/retention", get(get_retention).put(put_retention))
         .route("/storage/settings", get(get_storage_settings).put(put_storage_settings))
         .route("/storage/relayout", get(relayout_preview).post(relayout_start))

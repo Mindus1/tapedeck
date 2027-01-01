@@ -773,7 +773,7 @@ test("a check or an update that fails says why, and what is installed now shows"
 });
 
 test("a service's default cleanup says how many recordings go tonight", async ({ page }) => {
-  for (const started of [1_700_000_000, 1_700_100_000]) seedRecording({ login: "kick:cleanupmoss", name: "CleanupMoss", title: `Cleanup ${started}`, started });
+  for (const started of [1_700_000_000, 1_700_100_000]) seedRecording({ login: "kick:cleanupmoss", name: "CleanupMoss", title: `Cleanup ${started}`, started, video: true });
   await page.goto("/settings?section=kick");
   await page.getByRole("spinbutton", { name: "Keep only the newest" }).fill("1");
   const saved = page.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/services/kick/retention"));
