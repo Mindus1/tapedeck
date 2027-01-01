@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tapedeck</title>
+<meta name="description" content="Tapedeck records Twitch, YouTube and Kick live streams to your own server, with chat, and plays them in the browser.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0f2c">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="canonical" href="https://mindus1.github.io/tapedeck/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Tapedeck">
+<meta property="og:description" content="Records live streams from Twitch, YouTube, Kick and many other sites to your own server.">
+<meta property="og:url" content="https://mindus1.github.io/tapedeck/">
+<meta property="og:image" content="https://mindus1.github.io/tapedeck/assets/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="style.css">
+<script src="language.js"></script>
+</head>
+<body>
+<a data-t="skip" class="skip" href="#watch">Skip the intro</a>
+<canvas id="night" aria-hidden="true"></canvas>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-logo" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/></symbol>
+  <symbol id="i-now" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></symbol>
+  <symbol id="i-library" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4.5-2.5z"/></symbol>
+  <symbol id="i-channels" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.4A6.5 6.5 0 0 1 21.5 20"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-4 4v-4H4z"/></symbol>
+  <symbol id="i-words" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 11h4M14 11h3M7 15h7"/></symbol>
+  <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 4h12v16l-6-4.5L6 20z"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><circle cx="6" cy="6.5" r="2.5"/><circle cx="6" cy="17.5" r="2.5"/><path d="M8.2 8 20 17M8.2 16 20 7"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4" stroke-linecap="butt"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a4.5 9 0 0 1 0 18a4.5 9 0 0 1 0-18"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 5.5v13l10-6.5z" fill="currentColor"/><path d="M19 5.5v13"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m7 14 5-5 5 5"/></symbol>
+  <symbol id="m-twitch" viewBox="0 0 24 24"><path d="M4.3 2 3 5.5v14.2h4.9V22h2.7l2.3-2.3h3.6L21.4 15V2H4.3Zm15.3 12.1-3 3h-4.8L9.2 19.7v-2.6H5.1V3.8h14.5v10.3ZM16.5 7.4h-1.8v5.3h1.8V7.4Zm-4.9 0H9.8v5.3h1.8V7.4Z"/></symbol>
+  <symbol id="m-youtube" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4a2.5 2.5 0 0 0-1.8 1.8C2 8.8 2 12 2 12s0 3.2.4 4.8a2.5 2.5 0 0 0 1.8 1.8c1.6.4 7.8.4 7.8.4s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8c.4-1.6.4-4.8.4-4.8s0-3.2-.4-4.8ZM10 15.1V8.9l5.2 3.1-5.2 3.1Z"/></symbol>
+  <symbol id="m-kick" viewBox="0 0 24 24"><path d="M4 3h5v5h2V6h2V4h2V3h5v6h-2v2h-2v2h2v2h2v6h-5v-1h-2v-2h-2v-2H9v5H4V3Z"/></symbol>
+  <symbol id="m-github" viewBox="0 0 24 24"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.1-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.6 2.4 1.1 2.9.9.1-.7.4-1.1.6-1.4-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.2-.4-1.3.1-2.6 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.3.2 2.4.1 2.6.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2Z"/></symbol>
+  <symbol id="e-dolphin" viewBox="0 0 24 24"><path d="M2 15C4 8 11 4 17 7c2-1 3.5-1.5 5-1.2-.8 1-1.6 2-2 3 1.8 3 1.5 6.5-.5 9.2-1-3.8-3.5-5.5-6.5-5.5-1 2-2.5 3-4.5 3.2.3-1 .5-2 .3-2.900C6.5 13 4 13.8 2 15Z" fill="#62c3f5"/><circle cx="16.8" cy="9.8" r="1" fill="#0b1b3a"/></symbol>
+  <symbol id="e-coffee" viewBox="0 0 24 24"><path d="M4 10h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5Z" fill="#fff"/><path d="M17 12h1.500a2.5 2.5 0 0 1 0 5H17" fill="none" stroke="#fff" stroke-width="2"/><path d="M5.5 11.500h10" stroke="#8a5a35" stroke-width="2"/><path d="M8 7c-1.5-2 1.5-2.5 0-5M12.5 7c-1.5-2 1.5-2.5 0-5" fill="none" stroke="#cfd3ea" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="e-sleep" viewBox="0 0 24 24"><circle cx="11" cy="13" r="9" fill="#ffd35c"/><path d="M6 13c1 1.3 2.7 1.3 3.7 0M12.5 13c1 1.3 2.7 1.3 3.7 0" fill="none" stroke="#5a3b00" stroke-width="1.6" stroke-linecap="round"/><ellipse cx="11.3" cy="17.8" rx="1.6" ry="2" fill="#5a3b00"/><path d="M17 2h5l-5 5h5" fill="none" stroke="#a9c4ff" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="e-boat" viewBox="0 0 24 24"><path d="M11 2v13H3C4.5 9 7.5 5 11 2Z" fill="#fff"/><path d="M13 5c3.5 2.5 5.5 6 6 10h-6Z" fill="#cbb8ff"/><path d="M2 17h20c-1 3-3 4.5-5 4.500H7C5 21.5 3 20 2 17Z" fill="#8b5cf6"/></symbol>
+</svg>
+
+<main>
+<div class="opening" id="top" data-chapter="Start">
+  <div class="stage">
+    <section class="library" aria-labelledby="library-title">
+      <div class="wrap lead two">
+        <h2 data-t="library" id="library-title">Your library</h2>
+        <p data-t="library.p">Every recording ends up here, sorted by day. They’re plain MP4 files in plain folders, so mpv, Jellyfin and Plex can open them too.</p>
+      </div>
+      <div class="window wrap" role="img" aria-label="Tapedeck’s library with last night’s recording as the newest one" data-ta="window">
+        <div class="side">
+          <div class="brand"><span class="mark"><svg><use href="#i-logo"/></svg></span>Tapedeck</div>
+          <ul>
+            <li><svg class="i"><use href="#i-now"/></svg><span data-t="side.now">Now</span></li>
+            <li class="on"><svg class="i"><use href="#i-library"/></svg><span data-t="side.lib">Library</span></li>
+            <li><svg class="i"><use href="#i-calendar"/></svg><span data-t="side.cal">Calendar</span></li>
+            <li><svg class="i"><use href="#i-channels"/></svg><span data-t="side.chan">Channels</span></li>
+          </ul>
+          <div class="disk"><b data-t="disk">Storage</b><span data-t="free">1.7 TB free</span><i></i></div>
+        </div>
+        <div class="shelf">
+          <h3 data-t="today">Today</h3>
+          <div class="cards today" id="today"></div>
+          <h3 data-t="yesterday">Yesterday</h3>
+          <div class="cards" id="yesterday"></div>
+        </div>
+      </div>
+    </section>
+    <div class="scene" id="scene" aria-hidden="true"><canvas></canvas></div>
+    <section class="hero" id="hero">
+      <header class="wrap">
+        <div class="brand"><span class="mark"><svg><use href="#i-logo"/></svg></span><span class="name">Tapedeck</span></div>
+        <a data-t="features" href="https://github.com/Mindus1/tapedeck/blob/main/docs/features.md">Features</a>
+        <a data-t="docs" href="https://github.com/Mindus1/tapedeck/blob/main/docs/installation.md">Docs</a>
+        <a class="gh" href="https://github.com/Mindus1/tapedeck"><svg class="m"><use href="#m-github"/></svg>GitHub</a>
+        <button class="lang" lang="de">Deutsch</button>
+      </header>
+      <div class="wrap say">
+        <h1 data-t="h1">Records live streams to your own server</h1>
+        <p data-t="h1.p">Twitch, YouTube, Kick and many other sites. With chat, chapters and a player in the browser.</p>
+        <div class="go"><a class="btn main" href="#install" data-t="get">Install</a><a data-t="source" class="btn glass" href="https://github.com/Mindus1/tapedeck">Source on GitHub</a></div>
+      </div>
+    </section>
+  </div>
+  <span class="anchor" id="library" data-chapter="Library"></span>
+</div>
+
+<section class="band" id="watch" data-chapter="Player" aria-labelledby="watch-title">
+  <div class="wrap lead two">
+    <h2 data-t="watch" id="watch-title">Video and chat in sync</h2>
+    <p data-t="watch.p">Chat runs next to the video with Twitch, 7TV, BTTV and FFZ emotes. The purple bars are the moments when chat got busy. This is a demo, press play.</p>
+  </div>
+  <div class="wrap watch">
+    <canvas class="glow" id="glow" width="32" height="18" aria-hidden="true"></canvas>
+    <div class="theater">
+      <div class="player">
+        <div class="picture" id="picture" aria-hidden="true"><canvas></canvas></div>
+        <button class="big" id="big" aria-label="Play the demo" data-ta="big"><svg class="i"><use href="#i-play"/></svg></button>
+        <div class="controls">
+          <div class="seek">
+            <div class="busy" id="busy" aria-hidden="true"></div>
+            <div class="line" aria-hidden="true"><i id="played"></i><b style="left:12%"></b><b style="left:72.8%"></b></div>
+            <input type="range" id="seek" min="0" max="15660" step="1" value="4470" aria-label="Seek in the demo recording" data-ta="seek">
+            <div class="peek" id="peek" aria-hidden="true"><i class="frame"></i><span></span></div>
+          </div>
+          <div class="row">
+            <button id="play" aria-label="Play"><svg class="i"><use href="#i-play"/></svg></button>
+            <span class="time"><span id="now">1:14:30</span> / 4:21:00</span><span id="chapter" class="dim">Sailing</span>
+            <span data-t="speed" class="dim right">Demo, 120× speed</span>
+          </div>
+        </div>
+      </div>
+      <aside class="chat" aria-label="Chat replay" data-ta="chat.a"><h3 data-t="chat">Chat replay</h3><ol id="chat"></ol></aside>
+    </div>
+  </div>
+  <div class="wrap under">
+    <div><h3>Highlights</h3><ul id="highlights" class="jumps"></ul></div>
+    <div><h3>Clips</h3><p data-t="clips.p">Set a start and an end and save that part as its own MP4. Nothing gets re-encoded.</p></div>
+    <div><h3 data-t="share">Share links</h3><p data-t="share.p">Send a recording to someone without an account. You can add a password or let the link expire.</p></div>
+  </div>
+</section>
+
+<section class="band find" id="search" data-chapter="Search" aria-labelledby="search-title">
+  <div class="wrap lead mid">
+    <h2 data-t="search" id="search-title">Search what was said</h2>
+    <p data-t="search.p">Chat, titles, clips, bookmarks and transcripts. Whisper can write the transcripts on your server. Click a hit and the video opens right there.</p>
+    <label class="field"><svg class="i"><use href="#i-search"/></svg><input id="q" type="search" value="coffee" autocomplete="off" spellcheck="false" aria-label="Search the demo recording" data-ta="q"><kbd data-t="kbd">Ctrl K</kbd></label>
+    <p class="try" data-t="try">Or try <button>dolphin</button><button>lighthouse</button><button>sunrise</button><button>wind</button></p>
+  </div>
+  <div class="wrap"><div class="wave" id="wave" aria-hidden="true"></div><ol id="results" aria-live="polite"></ol></div>
+</section>
+
+<section class="band" id="recording" data-chapter="Recording" aria-labelledby="recording-title">
+  <div class="wrap lead two">
+    <h2 data-t="crash" id="recording-title">Crashes and restarts</h2>
+    <p data-t="crash.p">Tapedeck records in small segments. If the server goes down, it continues the same recording once it’s back. The missing part comes from the VOD after the stream, if the channel keeps them. On YouTube it comes from the rewind.</p>
+  </div>
+  <div class="film" id="film" role="img" aria-label="Ten frames of a stream from 3 a.m. to 7:21 a.m. Two of them were missed and are filled in from the VOD." data-ta="film"></div>
+  <div class="wrap reel"><p id="status"><i></i><span>Saved, nothing missing</span></p><button data-t="crash.b" class="btn glass small" id="crash">Crash the server</button></div>
+</section>
+
+<section class="band" id="services" data-chapter="Schedule" aria-labelledby="services-title">
+  <div class="wrap split plan">
+    <div class="lead">
+      <h2 data-t="plan" id="services-title">Pick what gets recorded</h2>
+      <p data-t="plan.p">Just this stream, all of them, or only certain days. You can also filter by category, title and time of day, and set how long recordings are kept.</p>
+      <fieldset id="which">
+        <legend data-t="which">Record harborlight</legend>
+        <label><input type="radio" name="w" value="this"><span data-t="which.this">This stream</span></label>
+        <label><input type="radio" name="w" value="next"><span data-t="which.next">Next stream</span></label>
+        <label><input type="radio" name="w" value="every" checked><span data-t="which.every">Every stream</span></label>
+        <label><input type="radio" name="w" value="planned"><span data-t="which.planned">Planned days</span></label>
+      </fieldset>
+      <div class="days" id="days" role="group" aria-label="Planned weekdays" data-ta="days"></div>
+    </div>
+    <div class="month">
+      <div class="top"><h3 data-t="month">January</h3><p id="count" aria-live="polite"></p></div>
+      <ol id="month"></ol>
+    </div>
+  </div>
+  <div class="wrap">
+    <table>
+      <thead><tr><th data-t="th1" scope="col">Service</th><th data-t="th2" scope="col">What you need</th><th data-t="th3" scope="col">If recording starts late</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><svg class="m tw"><use href="#m-twitch"/></svg>Twitch</th><td data-t="tw1" data-l="Needs">Free API keys, or log in with your account</td><td data-t="tw2" data-l="Late start">The beginning comes from the VOD</td></tr>
+        <tr><th scope="row"><svg class="m yt"><use href="#m-youtube"/></svg>YouTube</th><td data-l="Needs" data-t="none">Nothing</td><td data-t="yt2" data-l="Late start">Goes back up to 12 hours</td></tr>
+        <tr><th scope="row"><svg class="m ki"><use href="#m-kick"/></svg>Kick</th><td data-l="Needs" data-t="none">Nothing</td><td data-l="Late start" data-t="tw2">The beginning comes from the VOD</td></tr>
+        <tr><th scope="row"><svg class="i"><use href="#i-globe"/></svg><span data-t="other">Other sites</span></th><td data-t="o1" data-l="Needs">A link that Streamlink or yt-dlp can open</td><td data-t="o2" data-l="Late start">Records from that point on</td></tr>
+      </tbody>
+    </table>
+    <p data-t="ext" class="note">You can add more services with <a href="https://github.com/Mindus1/tapedeck/blob/main/docs/extensions.md">extensions</a>.</p>
+  </div>
+</section>
+
+<section class="band host" id="hosting" data-chapter="Hosting" aria-labelledby="hosting-title">
+  <div class="wrap split">
+    <div class="desk">
+      <div class="phone" id="phone" role="img" aria-label="A phone with two notifications from Tapedeck: harborlight is live, and the recording is saved" data-ta="phone">
+        <b>7:24</b><small data-t="date">Wednesday, January 13</small>
+        <div class="note2"><span class="mark"><svg><use href="#i-logo"/></svg></span><p data-t="n1"><strong>Saved</strong>Night sailing across the bay, 4h 21m, 6.6 GB</p><time data-t="n1.t">now</time></div>
+        <div class="note2"><span class="mark"><svg><use href="#i-logo"/></svg></span><p data-t="n2"><strong>harborlight is live</strong>Recording in 1080p60</p><time>3:00</time></div>
+      </div>
+    </div>
+    <div class="lead">
+      <h2 data-t="host" id="hosting-title">Runs at home</h2>
+      <p data-t="host.p">One container, one port. The backend is written in Rust and uses SQLite. There is no Tapedeck cloud.</p>
+      <dl>
+        <div><dt data-t="d1">Platforms</dt><dd data-t="d1.p">Docker (amd64, arm64), Proxmox, Coolify, or plain Linux and Windows</dd></div>
+        <div><dt data-t="d2">Storage</dt><dd data-t="d2.p">Several disks, cleanup rules, transcoding to AV1 or HEVC at night</dd></div>
+        <div><dt data-t="d3">Permissions</dt><dd data-t="d3.p"><code>PUID</code>, <code>PGID</code> and <code>UMASK</code> for your NAS</dd></div>
+        <div><dt data-t="d4">Login</dt><dd data-t="d4.p">Passwords for admins and viewers, or OIDC with Authentik, Keycloak or Authelia</dd></div>
+        <div><dt data-t="d5">Notifications</dt><dd data-t="d5.p">Push, ntfy, Discord, Telegram, webhooks</dd></div>
+        <div><dt data-t="d6">Monitoring</dt><dd data-t="d6.p">Prometheus metrics</dd></div>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<section class="finale" id="install" data-chapter="Install" aria-labelledby="install-title">
+  <div class="scene2" id="scene2" aria-hidden="true"><canvas></canvas></div>
+  <div class="wrap">
+    <div class="term">
+      <h2 data-t="install" id="install-title">Install</h2>
+      <div class="code"><pre tabindex="0"><code id="cmd">git clone https://github.com/Mindus1/tapedeck.git
+cd tapedeck
+docker compose up -d</code></pre><button data-t="copy" id="copy">Copy</button></div>
+      <p data-t="install.p">Open <code>http://localhost:8080</code> and add a channel. For Twitch you need a free client ID, the setup shows you where to get it. If other people use your network, set a password first.</p>
+      <p class="more"><a data-t="ways" href="https://github.com/Mindus1/tapedeck/blob/main/docs/installation.md">Other ways to install</a><a data-t="release" href="https://github.com/Mindus1/tapedeck/releases/latest">Latest release</a></p>
+    </div>
+  </div>
+  <footer class="wrap">
+    <p data-t="foot">MIT license. Built on <a href="https://streamlink.github.io">Streamlink</a>, <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a> and <a href="https://ffmpeg.org">FFmpeg</a>. Not affiliated with Twitch, YouTube or Kick. The channels and chat messages on this page are made up.</p>
+    <button class="lang" lang="de">Deutsch</button>
+  </footer>
+</section>
+</main>
+
+<nav class="bar" aria-label="Chapters of this page" data-ta="bar">
+  <button class="chap" id="chap" popovertarget="list" aria-label="Chapters" data-ta="chap"><i id="state"></i><span id="name">Start</span><svg class="i"><use href="#i-up"/></svg></button>
+  <div class="track" id="track"></div>
+  <span class="time" id="clock">0:00:00</span>
+  <button id="next" aria-label="Next chapter" data-ta="next"><svg class="i"><use href="#i-next"/></svg></button>
+  <a class="btn main small" href="#install" data-t="get">Install</a>
+  <output id="tip" aria-hidden="true"></output>
+</nav>
+<div id="list" popover></div>
+<script src="scene.js"></script>
+<script src="script.js"></script>
+</body>
+</html>

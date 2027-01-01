@@ -145,6 +145,8 @@ Go through all steps without stopping to ask: merge each pull request only once 
 
 **Installers:** `install.sh`, `proxmox/install-alpine.sh` and `proxmox/tapedeck` are POSIX sh sharing `scripts/ui.sh` (gum on a terminal, plain lines otherwise); every prompt has a default that `--yes` takes. `proxmox/create-lxc.sh` is bash with whiptail. CI shellchecks them.
 
+**Website:** `site/public/` is served by GitHub Pages as it is, without a build. It has a look of its own and isn't part of the app: nothing in `web/` or the image uses it. Its texts are in two languages too, `node site/check.mjs` checks them. See [Development](docs/development.md#website).
+
 **Docker:** PID 1 is s6-overlay (`docker/s6-overlay/`): don't add `init: true` to compose. `PUID`/`PGID`/`UMASK` come from `.env`.
 
 ## Design
