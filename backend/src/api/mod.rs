@@ -165,6 +165,7 @@ fn router() -> Router<St> {
         .route("/clips/{id}/file", get(clip_file))
         .route("/history/{id}/bookmarks", get(list_bookmarks).post(add_bookmark))
         .route("/bookmarks/{id}", delete(delete_bookmark).patch(edit_bookmark))
+        .route("/moments", get(list_moments))
         .route("/history/{id}/heatmap", get(chat_heatmap))
         .route("/history/{id}/transcript", get(transcript).delete(delete_transcript))
         .route("/history/{id}/subtitles.vtt", get(subtitles))
