@@ -604,10 +604,10 @@ const FILLED_SECS: &str = concat!(
 );
 
 /// Throws a recording away that is shorter than its channel's `min_minutes` rule, measured by `length` (`FILLED_SECS` or
-/// `video_secs!`).
+/// `video_secs!`), unless it is starred or in a share link that works.
 async fn too_short(s: &St, id: i64, length: &str) -> bool {
     let row = s.db.lock().unwrap().query_row(
-        &format!("SELECT login, COALESCE(display_name, login), file, {length} FROM history WHERE id = ?1"),
+        &format!("SELECT login, COALESCE(display_name, login), file, {length} FROM history WHERE id = ?1 AND NOT {}", kept!()),
         [id],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, i64>(3)?)),
     );
@@ -1302,6 +1302,24 @@ mod tests {
         // nothing came of that: the video is the 20 minutes
         assert!(too_short(&s, 1, video_secs!()).await);
         assert_eq!(texts(&s, "discarded"), ["Chan: a 20 min stream was thrown away, shorter than the channel's minimum"]);
+    }
+
+    #[tokio::test]
+    async fn keeps_a_short_recording_that_is_starred_or_in_a_link_that_works() {
+        for (why, sql, kept) in crate::db::KEEPING {
+            let s = crate::test_state();
+            seed(&s, "INSERT INTO history(id, login, started_at, ended_at, status) VALUES (1, 'chan', 0, 60, 'processing')");
+            seed(&s, sql);
+            crate::set_rules(&s, "chan", &crate::channels::Rules { min_minutes: Some(30), ..Default::default() });
+            // asked before the fetch and after it
+            for length in [FILLED_SECS, video_secs!()] {
+                assert_eq!(too_short(&s, 1, length).await, !kept, "{why}");
+                assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM history"), kept as i64, "{why}");
+                if !kept {
+                    break;
+                }
+            }
+        }
     }
 
     #[tokio::test]
