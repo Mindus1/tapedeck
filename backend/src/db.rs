@@ -404,7 +404,7 @@ const STEPS: &[&str] = &[
         OR substr(resolution, instr(resolution, 'p') + 1)
             IN ('23', '26', '29', '31', '46', '47', '49', '51', '52', '57', '58', '59', '61', '62', '63');",
     // 37: the recordings joined before a part's segments kept their timestamps, with a short gap in the sound at every
-    // segment, so the sound runs ahead of the picture: Settings › Storage offers to repair them (`transcode::fix_sound`)
+    // segment, so the sound runs ahead of the picture: marked for a repair Settings offered until step 47
     "ALTER TABLE history ADD COLUMN sound_gaps INTEGER NOT NULL DEFAULT 0;
      UPDATE history SET sound_gaps = 1 WHERE status = 'done' AND file LIKE '%.mp4';",
     // 38: what 0.1.9rc8's repair did stretched the sound to the picture's gapped timeline, which chat and chapters don't
@@ -452,6 +452,9 @@ const STEPS: &[&str] = &[
      DELETE FROM play_links WHERE shared;
      ALTER TABLE play_links DROP COLUMN shared;
      ALTER TABLE play_links DROP COLUMN clip_id;",
+    // 47: the sound repair of steps 37 and 38 is gone: only versions before the first public one made such recordings
+    "ALTER TABLE history DROP COLUMN sound_gaps;
+     DELETE FROM jobs WHERE kind = 'fix_sound';",
 ];
 
 #[cfg(test)]
@@ -818,16 +821,18 @@ mod tests {
     }
 
     #[test]
-    fn marks_the_sound_0_1_9rc8_stretched_for_another_repair() {
-        let db = at_version(37);
+    fn forgets_the_sound_repair_and_its_jobs() {
+        let db = at_version(46);
         db.execute_batch(
-            "INSERT INTO history(id, login, started_at, status, file, sound_gaps) VALUES
-                (1, 'a', 0, 'done', 'a.mp4', 0), (2, 'a', 0, 'done', 'b.mp4', 1), (3, 'a', 0, 'done', 'c.mp4', 0);
-             INSERT INTO jobs(kind, history_id, state, created_at, updated_at) VALUES ('fix_sound', 1, 'done', 0, 0), ('fix_sound', 2, 'queued', 0, 0);",
+            "INSERT INTO history(id, login, started_at, status, file, sound_gaps) VALUES (1, 'a', 0, 'done', 'a.mp4', 1);
+             INSERT INTO jobs(kind, history_id, state, created_at, updated_at) VALUES
+                ('fix_sound', 1, 'queued', 0, 0), ('fix_sound', 1, 'failed', 0, 0), ('fix_sound', 1, 'done', 0, 0), ('verify', 1, 'done', 0, 0);",
         )
         .unwrap();
         migrate(&db).unwrap();
-        assert_eq!(rows::<i64>(&db, "SELECT sound_gaps FROM history ORDER BY id"), [2, 1, 0]);
+        assert_eq!(rows::<String>(&db, "SELECT kind FROM jobs"), ["verify"]);
+        assert_eq!(rows::<String>(&db, "SELECT file FROM history"), ["a.mp4"]);
+        assert!(db.prepare("SELECT sound_gaps FROM history").is_err());
     }
 
     #[test]
