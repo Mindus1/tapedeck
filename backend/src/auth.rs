@@ -336,6 +336,14 @@ pub fn enroll(db: &rusqlite::Connection, id: &str, name: &str, role: Role) -> ru
             "INSERT OR IGNORE INTO stars(viewer, history_id) SELECT ?1, history_id FROM stars WHERE viewer = ?2",
             rusqlite::params![id, role.name()],
         )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO appearances(viewer, settings) SELECT ?1, settings FROM appearances WHERE viewer = ?2",
+            rusqlite::params![id, role.name()],
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO now_layouts(viewer, layout) SELECT ?1, layout FROM now_layouts WHERE viewer = ?2",
+            rusqlite::params![id, role.name()],
+        )?;
     } else {
         tx.execute("UPDATE users SET name = ?2, role = ?3 WHERE id = ?1", rusqlite::params![id, name, role.name()])?;
         // no longer an admin: neither are the browsers and devices they signed in while they were
@@ -1639,12 +1647,14 @@ mod tests {
     }
 
     #[test]
-    fn a_new_user_starts_with_their_roles_progress_and_stars() {
+    fn a_new_user_starts_with_what_their_role_had() {
         let s = crate::test_state();
         crate::seed(
             &s,
-            "INSERT INTO watch_progress(viewer, history_id, position, updated_at) VALUES ('viewer', 1, 300, 5), ('admin', 1, 50, 5);
-             INSERT INTO stars(viewer, history_id) VALUES ('viewer', 1), ('admin', 2);",
+            r#"INSERT INTO watch_progress(viewer, history_id, position, updated_at) VALUES ('viewer', 1, 300, 5), ('admin', 1, 50, 5);
+             INSERT INTO stars(viewer, history_id) VALUES ('viewer', 1), ('admin', 2);
+             INSERT INTO appearances(viewer, settings) VALUES ('admin', '{"theme":"dark"}');
+             INSERT INTO now_layouts(viewer, layout) VALUES ('admin', '{}');"#,
         );
         let enroll = |name: &str, role: Role| enroll(&s.db.lock().unwrap(), "sso:u-1", name, role).unwrap();
         assert!(enroll("alice", Role::Viewer));
@@ -1657,6 +1667,12 @@ mod tests {
         assert!(!enroll("Alice", Role::Admin));
         assert_eq!((position(), stars().as_str()), (900.0, ""));
         assert_eq!(crate::one::<String>(&s, "SELECT group_concat(name || ' ' || role) FROM users"), "Alice admin");
+        // whoever set Appearance with the admin password and now has a login of their own doesn't set it again
+        super::enroll(&s.db.lock().unwrap(), "sso:u-2", "bob", Role::Admin).unwrap();
+        let kept =
+            "SELECT group_concat(a.viewer || ' ' || settings || ' ' || layout) FROM appearances a JOIN now_layouts n ON n.viewer = a.viewer
+                    WHERE a.viewer GLOB 'sso:*'";
+        assert_eq!(crate::one::<String>(&s, kept), r#"sso:u-2 {"theme":"dark"} {}"#);
     }
 
     #[test]

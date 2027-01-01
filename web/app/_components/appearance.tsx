@@ -303,7 +303,8 @@ function inTurn(work: () => Promise<void>) {
   return done;
 }
 
-let synced = false;
+// who it is kept for, as the server last said: null after the viewer password, undefined until it answered
+let person: string | null | undefined;
 export const syncAppearance = () => inTurn(sync);
 
 async function sync() {
@@ -311,18 +312,29 @@ async function sync() {
   const [had, owner] = [copy(), copyOwner.read()];
   const settled = settle(answer, had, owner, readOwn());
   kept = settled.take ? (await api<KeptAppearance>("/appearance", "POST", settled.show)).settings : settled.show;
-  // nobody's stays as it is: another tab may have picked something since
-  if (answer.person || owner) show();
+  // the viewer password's stays as it is, as another tab may have picked something since; unless this one still shows
+  // what was there before that login
+  if (answer.person || answer.person !== person) show();
   if (!answer.person) ownCopy.write("");
   else if (!owner) ownCopy.write(JSON.stringify(had));
   copyOwner.write(answer.person ?? "");
-  synced = true;
+  person = answer.person;
+}
+
+// The page goes before its last picks are through: they are sent without waiting for their turn or an answer.
+function sendRest() {
+  const rest = { ...sending, ...waiting };
+  if (!copyOwner.read() || Object.keys(rest).length === 0) return;
+  const headers = { "Content-Type": "application/json" };
+  fetch("/api/appearance", { method: "PUT", headers, body: JSON.stringify(rest), keepalive: true }).catch(() => {});
 }
 
 // Applies a pick and saves it, after `pause` ms if more may follow right away. One that can't be saved goes back.
 function usePick() {
   const { toast } = useActions();
   return (pick: Appearance, pause = 0) => {
+    // added once, however often
+    window.addEventListener("pagehide", sendRest);
     kept ??= copy();
     waiting = { ...waiting, ...pick };
     apply(pick);
@@ -332,8 +344,8 @@ function usePick() {
       if (pause) await new Promise((done) => setTimeout(done, pause));
       [sending, waiting] = [waiting, {}];
       try {
-        if (!synced) await sync();
-        if (copyOwner.read()) await api("/appearance", "PUT", sending);
+        if (person === undefined) await sync();
+        if (person) await api("/appearance", "PUT", sending);
         kept = { ...kept, ...sending };
         sending = {};
       } catch (e) {
@@ -366,8 +378,8 @@ export async function loadNowLayout(): Promise<NowLayout> {
 }
 
 async function saveNowLayout(layout: NowLayout) {
-  if (!synced) await syncAppearance();
-  if (copyOwner.read()) await api("/now/layout", "PUT", layout);
+  if (person === undefined) await syncAppearance();
+  if (person) await api("/now/layout", "PUT", layout);
   else localStorage.setItem(LAYOUT, JSON.stringify(layout));
 }
 
