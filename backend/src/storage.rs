@@ -66,25 +66,39 @@ pub struct Candidate {
     pub watched_at: Option<i64>,
 }
 
-/// The recordings (newest first; one somebody wants kept is never passed in) that a channel's rules let go. The
+/// The limit of a channel's rules that lets a recording go, named as in `Policy`.
+#[derive(Serialize, Clone, Copy, PartialEq, Debug)]
+#[serde(tag = "why", content = "limit", rename_all = "snake_case")]
+pub enum Reason {
+    KeepDays(i64),
+    WatchedDays(i64),
+    KeepLast(i64),
+    MaxGb(f64),
+}
+
+/// The recordings (newest first; one somebody wants kept is never passed in) that a channel's rules let go, and why. The
 /// newest are kept first, and one the age or watched rule lets go doesn't count toward the number or size
 /// limits. Once one is over a limit, every older one is too, even a smaller one that would still fit. The
 /// newest stays when it alone is over the size limit: a limit below one stream's size would otherwise let
 /// every recording go the night after it was saved.
-pub fn expired(p: &Policy, recordings: &[Candidate], now: i64) -> Vec<i64> {
+pub fn expired(p: &Policy, recordings: &[Candidate], now: i64) -> Vec<(i64, Reason)> {
     // a limit of 0 is none: taken as a number, it would let go of everything
     let set = |limit: Option<i64>| limit.filter(|n| *n > 0);
     let (keep_last, max_gb) = (set(p.keep_last), p.max_gb.filter(|gb| *gb > 0.0));
-    let older_than = |days: Option<i64>, at: Option<i64>| set(days).zip(at).is_some_and(|(d, at)| now - at > d.saturating_mul(86400));
+    let older_than = |days: Option<i64>, at: Option<i64>| set(days).filter(|d| at.is_some_and(|at| now - at > d.saturating_mul(86400)));
     let (mut count, mut bytes) = (0, 0);
-    let mut over_limit = false;
+    let mut over_limit = None;
     let mut out = Vec::new();
     for r in recordings {
-        let aged = older_than(p.keep_days, Some(r.since)) || older_than(p.watched_days, r.watched_at);
-        over_limit |=
-            !aged && (keep_last.is_some_and(|n| count >= n) || (count > 0 && max_gb.is_some_and(|gb| (bytes + r.bytes) as f64 > gb * 1e9)));
-        if aged || over_limit {
-            out.push(r.id);
+        let aged = older_than(p.keep_days, Some(r.since))
+            .map(Reason::KeepDays)
+            .or_else(|| older_than(p.watched_days, r.watched_at).map(Reason::WatchedDays));
+        if aged.is_none() && over_limit.is_none() {
+            let over_size = |gb: &f64| count > 0 && (bytes + r.bytes) as f64 > gb * 1e9;
+            over_limit = keep_last.filter(|n| count >= *n).map(Reason::KeepLast).or(max_gb.filter(over_size).map(Reason::MaxGb));
+        }
+        if let Some(why) = aged.or(over_limit) {
+            out.push((r.id, why));
         } else {
             count += 1;
             bytes += r.bytes;
@@ -991,6 +1005,41 @@ fn empty_trash(s: &St) {
     }
 }
 
+/// What a channel's rules let go at `at`.
+fn let_go(db: &Connection, login: &str, at: i64) -> rusqlite::Result<Vec<(i64, Reason)>> {
+    Ok(expired(&policy(db, login)?, &candidates(db, login)?, at))
+}
+
+/// Whether cleanup can move a recording. One whose file isn't there frees no space, and its disk may only be away: nothing
+/// would move, and once the trash forgot the recording, its files would stay on that disk unknown. Reads the disk.
+pub fn there(s: &St, id: i64) -> bool {
+    file_of(s, id).is_ok_and(|file| file.is_some_and(|file| file.exists()))
+}
+
+/// Whether someone wants a recording `kept!`.
+fn kept(s: &St, id: i64) -> bool {
+    let kept = concat!("SELECT ", kept!(), " FROM history WHERE id = ?1");
+    s.db.lock().unwrap().query_row(kept, [id], |r| r.get(0)).unwrap_or(true)
+}
+
+/// When the day began, or the one in `days` begins. Cleanup counts ages up to here, whenever in the day it runs: it takes
+/// what the day before showed for the night, and nothing that only got old enough since.
+pub fn start_of_day(days: i64) -> i64 {
+    let now = crate::local(now());
+    now.checked_add(jiff::Span::new().days(days)).and_then(|day| day.start_of_day()).unwrap_or(now).timestamp().as_second()
+}
+
+/// What tonight's cleanup lets go of a channel's recordings, as the rules and stars are now. It moves those whose file is
+/// `there`, which this doesn't look at: a disk that hangs would hold up whoever asks.
+pub fn tonight(db: &Connection, login: &str) -> rusqlite::Result<Vec<(i64, Reason)>> {
+    let_go(db, login, start_of_day(1))
+}
+
+/// The channels with recordings outside the trash.
+pub fn recorded_channels(db: &Connection) -> rusqlite::Result<Vec<String>> {
+    db.prepare("SELECT DISTINCT login FROM history WHERE deleted_at IS NULL")?.query_map([], |r| r.get(0))?.collect()
+}
+
 async fn clean_up(s: &St) {
     let channels: Vec<(String, String)> =
         s.db.lock()
@@ -1002,19 +1051,11 @@ async fn clean_up(s: &St) {
             .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
             .unwrap_or_default();
     for (login, name) in channels {
-        let ids = {
-            let db = s.db.lock().unwrap();
-            match (policy(&db, &login), candidates(&db, &login)) {
-                (Ok(p), Ok(c)) => expired(&p, &c, now()),
-                _ => continue,
-            }
-        };
+        let Ok(gone) = let_go(&s.db.lock().unwrap(), &login, start_of_day(0)) else { continue };
         let mut moved = 0;
-        for id in ids {
-            // one whose file isn't there frees no space, and its disk may only be away: nothing would move, and once the
-            // trash forgot the recording, its files would stay on that disk unknown
-            let there = file_of(s, id).is_ok_and(|file| file.is_some_and(|file| file.exists()));
-            moved += (there && trash(s, id).await.is_ok()) as usize;
+        for (id, _) in gone {
+            // the ones before it took their time to move, and someone may have starred or shared it since
+            moved += (there(s, id) && !kept(s, id) && trash(s, id).await.is_ok()) as usize;
         }
         if moved > 0 {
             s.activity("cleanup", &login, None, format!("{name}: cleanup moved {} to the trash", recordings(moved)));
@@ -1256,7 +1297,7 @@ fn queue_checks(s: &St) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Candidate, Policy, belongs, days_until_full, expired};
+    use super::{Candidate, Policy, Reason, belongs, days_until_full, expired};
     use crate::{St, now, one};
     use rusqlite::params;
     use std::path::{Path, PathBuf};
@@ -1483,6 +1524,31 @@ mod tests {
         assert!(!old.exists() && new.exists());
         assert_eq!(one::<i64>(&s, "SELECT COUNT(*) FROM history WHERE deleted_at IS NOT NULL"), 1);
         assert_eq!(one::<String>(&s, "SELECT text FROM activity"), "Chan: cleanup moved 1 recording to the trash");
+    }
+
+    #[tokio::test]
+    async fn cleanup_counts_ages_up_to_the_days_start_and_heeds_a_star_or_link_made_while_it_runs() {
+        let s = crate::test_state();
+        let root = crate::test_path("cleanup-day");
+        let midnight = super::start_of_day(0);
+        // thirty days old only since a moment after midnight: last night's list didn't have it, tonight's does
+        for (id, started_at) in [(1, midnight - 30 * DAY + 1), (2, midnight - 31 * DAY), (3, midnight - 32 * DAY), (4, midnight - 33 * DAY)]
+        {
+            recording(&s, &root, id, &format!("rec{id}"), 0);
+            crate::exec(&s, "UPDATE history SET started_at = ?2 WHERE id = ?1", params![id, started_at]);
+        }
+        crate::seed(
+            &s,
+            "INSERT INTO retention(login, keep_days) VALUES ('chan', 30);
+             CREATE TRIGGER wanted AFTER UPDATE OF deleted_at ON history WHEN NEW.id = 2 BEGIN
+                INSERT INTO stars VALUES ('admin', 3);
+                INSERT INTO shares VALUES (1, 'a', 'a', '', NULL, 0, '', 0, NULL, 0, NULL);
+                INSERT INTO share_items VALUES (1, 1, 0, 4, NULL);
+             END",
+        );
+        super::clean_up(&s).await;
+        assert_eq!(crate::all::<i64>(&s, "SELECT id FROM history WHERE deleted_at IS NOT NULL"), [2]);
+        assert_eq!(super::tonight(&s.db.lock().unwrap(), "chan").unwrap(), [(1, Reason::KeepDays(30))]);
     }
 
     #[tokio::test]
@@ -2158,6 +2224,7 @@ mod tests {
 
     #[test]
     fn lets_go_of_what_the_rules_say() {
+        use Reason::*;
         let four = || vec![rec(1, 1, 5, None), rec(2, 3, 5, Some(10)), rec(3, 10, 5, None), rec(4, 40, 5, None)];
         let two = || vec![rec(1, 1, 5, Some(10)), rec(2, 40, 5, None)];
         let none = Policy::default();
@@ -2167,19 +2234,44 @@ mod tests {
         let off = Policy { keep_days: Some(0), keep_last: Some(0), max_gb: Some(0.0), watched_days: Some(0) };
         let service = Policy { keep_days: Some(30), keep_last: Some(1), ..none };
         for (why, policy, recordings, gone) in [
-            ("no rules", none, four(), &[][..]),
-            ("older than 30 days", Policy { keep_days: Some(30), ..none }, four(), &[4]),
-            ("older than anything is", Policy { keep_days: Some(106_751_991_167_301), watched_days: Some(i64::MAX), ..none }, four(), &[]),
-            ("all but the last two", Policy { keep_last: Some(2), ..none }, four(), &[3, 4]),
-            ("over 12 GB", Policy { max_gb: Some(12.0), ..none }, four(), &[3, 4]),
-            ("watched a week ago", watched, four(), &[2]),
-            ("one that was watched leaves room for an older one", Policy { keep_last: Some(2), ..watched }, four(), &[2, 4]),
-            ("an older, smaller one that would still fit goes too", max_30, sizes([12, 25, 10], None), &[2, 3]),
-            ("the newest stays even when it alone is over the limit", max_30, sizes([43, 20, 8], None), &[2, 3]),
-            ("one that was watched takes no room", Policy { max_gb: Some(30.0), ..watched }, sizes([12, 25, 10], Some(10)), &[2]),
-            ("a limit of zero is none", off, two(), &[]),
-            ("a channel without limits has its service's", none.or(&service), two(), &[2]),
-            ("a channel's 0 stands against its service's limit", off.or(&service), two(), &[]),
+            ("no rules", none, four(), vec![]),
+            ("older than 30 days", Policy { keep_days: Some(30), ..none }, four(), vec![(4, KeepDays(30))]),
+            (
+                "older than anything is",
+                Policy { keep_days: Some(106_751_991_167_301), watched_days: Some(i64::MAX), ..none },
+                four(),
+                vec![],
+            ),
+            ("all but the last two", Policy { keep_last: Some(2), ..none }, four(), vec![(3, KeepLast(2)), (4, KeepLast(2))]),
+            ("over 12 GB", Policy { max_gb: Some(12.0), ..none }, four(), vec![(3, MaxGb(12.0)), (4, MaxGb(12.0))]),
+            ("watched a week ago", watched, four(), vec![(2, WatchedDays(7))]),
+            (
+                "one that was watched leaves room for an older one",
+                Policy { keep_last: Some(2), ..watched },
+                four(),
+                vec![(2, WatchedDays(7)), (4, KeepLast(2))],
+            ),
+            (
+                "an older, smaller one that would still fit goes too",
+                max_30,
+                sizes([12, 25, 10], None),
+                vec![(2, MaxGb(30.0)), (3, MaxGb(30.0))],
+            ),
+            (
+                "the newest stays even when it alone is over the limit",
+                max_30,
+                sizes([43, 20, 8], None),
+                vec![(2, MaxGb(30.0)), (3, MaxGb(30.0))],
+            ),
+            (
+                "one that was watched takes no room",
+                Policy { max_gb: Some(30.0), ..watched },
+                sizes([12, 25, 10], Some(10)),
+                vec![(2, WatchedDays(7))],
+            ),
+            ("a limit of zero is none", off, two(), vec![]),
+            ("a channel without limits has its service's", none.or(&service), two(), vec![(2, KeepDays(30))]),
+            ("a channel's 0 stands against its service's limit", off.or(&service), two(), vec![]),
         ] {
             assert_eq!(expired(&policy, &recordings, 100 * DAY), gone, "{why}");
         }
@@ -2224,7 +2316,7 @@ mod tests {
         let candidates = super::candidates(&db, "vexa").unwrap();
         // newest first, and "older than 30 days" lets only the one recorded then go
         assert_eq!(candidates.iter().map(|c| c.id).collect::<Vec<_>>(), [1, 2]);
-        assert_eq!(expired(&Policy { keep_days: Some(30), ..Default::default() }, &candidates, now()), [2]);
+        assert_eq!(expired(&Policy { keep_days: Some(30), ..Default::default() }, &candidates, now()), [(2, Reason::KeepDays(30))]);
     }
 
     #[tokio::test]

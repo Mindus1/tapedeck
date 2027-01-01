@@ -1,4 +1,4 @@
-import type { Announced, ChatMessage, Gap, HistoryEntry, Plan, Transcode, Usual } from "./api";
+import type { Announced, ChatMessage, CleanupEntry, Gap, HistoryEntry, Plan, Transcode, Usual } from "./api";
 import type { Locale, T } from "./i18n";
 
 export function duration(secs: number) {
@@ -168,6 +168,15 @@ export function transcodeText(tc: Transcode, now: Pick<HistoryEntry, "bytes" | "
   const bytes = now.bytes == null ? size(tc.original_bytes, lang) : `${size(tc.original_bytes, lang)} \u2192 ${size(now.bytes, lang)}`;
   const change = [resolution, bytes].filter(Boolean).join(" \u00b7 ");
   return t("Transcoded with {encoder} ({args}): {change}", { encoder: tc.encoder, args: tc.args, change });
+}
+
+// Why tonight's cleanup takes a recording.
+export function cleanupReason({ why, limit }: Pick<CleanupEntry, "why" | "limit">, t: T, lang: Locale) {
+  const one = limit === 1;
+  if (why === "keep_days") return one ? t("Older than 1 day") : t("Older than {n} days", { n: limit });
+  if (why === "watched_days") return one ? t("Watched over 1 day ago") : t("Watched over {n} days ago", { n: limit });
+  if (why === "keep_last") return one ? t("Not the newest") : t("Not among the newest {n}", { n: limit });
+  return t("Over the limit of {n} GB", { n: limit.toLocaleString(lang) });
 }
 
 export const dateTime = (unix: number, lang: Locale) =>
