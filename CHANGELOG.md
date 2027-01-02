@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.2](https://github.com/ferrichrome/tapedeck/compare/v0.6.1...v0.6.2) (2027-01-02)
+
+
+### Fixed
+
+* the website is now at tapedeck.ferrichrome.org, and the app links there ([#118](https://github.com/ferrichrome/tapedeck/issues/118)) ([dcb4b0b](https://github.com/ferrichrome/tapedeck/commit/dcb4b0bb2bdfa0abe1f5b6e7b32bbfcad387ee2b))
+
 ## [0.6.1](https://github.com/ferrichrome/tapedeck/compare/v0.6.0...v0.6.1) (2027-01-01)
 
 
